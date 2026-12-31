@@ -1,0 +1,20 @@
+use chat { Message, send }
+keep history 30.days
+
+agent Helper(person: Person) uses model Main {
+  starts and receives Message(m) if m.from == person
+  role file("prompts/helper.txt", person: person)
+  data Chat(line: Text) writer Helper keep 7.days
+
+  allow send(to, _) if to == person
+  forbid send if count(send, in: 1.hour) >= 20
+
+  case Message(m) if m.text.is("stop") { cancel all  handled }
+
+  on Message(m) as reply {
+    Chat.add("Person: {m.text}")
+    let answer = think<Text>(Context(role, Chat.all))?
+    send(person, answer)?
+    Chat.add("Helper: {answer}")
+  }
+}
