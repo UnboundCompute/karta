@@ -1,0 +1,248 @@
+//! Values a running program works with, and the types the checker gives them.
+
+use serde::{Deserialize, Serialize};
+use std::fmt::Write;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Value {
+    Unit,
+    Int(i64),
+    Bool(bool),
+    Text(String),
+    /// Milliseconds.
+    Duration(i64),
+    /// Milliseconds since 1970, UTC.
+    Time(i64),
+    Person(String),
+    Id(String),
+    List(Vec<Value>),
+    Record(Vec<(String, Value)>),
+    /// `Some(x)`, `None`, `Done(r)`, `Blocked(why)` and so on.
+    Variant(String, Option<Box<Value>>),
+    /// What an AI call is given.
+    Context(Vec<Value>),
+}
+
+impl Value {
+    pub fn text(s: impl Into<String>) -> Value {
+        Value::Text(s.into())
+    }
+    pub fn variant(name: &str, inner: Option<Value>) -> Value {
+        Value::Variant(name.into(), inner.map(Box::new))
+    }
+    pub fn some(v: Value) -> Value {
+        Value::variant("Some", Some(v))
+    }
+    pub fn none() -> Value {
+        Value::variant("None", None)
+    }
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        match self {
+            Value::Record(fields) => fields.iter().find(|(n, _)| n == name).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// How a person or an AI reads the value inside a text.
+    pub fn show(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out);
+        out
+    }
+
+    fn write(&self, out: &mut String) {
+        let list = |out: &mut String, items: &[Value], sep: &str| {
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(sep);
+                }
+                v.write(out);
+            }
+        };
+        let _ = match self {
+            Value::Unit => Ok(()),
+            Value::Int(n) => write!(out, "{n}"),
+            Value::Bool(b) => write!(out, "{b}"),
+            Value::Text(s) | Value::Person(s) | Value::Id(s) => write!(out, "{s}"),
+            Value::Duration(ms) => write!(out, "{}", show_duration(*ms)),
+            Value::Time(ms) => write!(out, "{}", show_time(*ms)),
+            Value::List(items) => {
+                list(out, items, "\n");
+                Ok(())
+            }
+            Value::Context(items) => {
+                list(out, items, "\n\n");
+                Ok(())
+            }
+            Value::Record(fields) if fields.len() == 1 => {
+                fields[0].1.write(out);
+                Ok(())
+            }
+            Value::Record(fields) => {
+                for (i, (name, v)) in fields.iter().enumerate() {
+                    let _ = write!(out, "{}{name}: ", if i > 0 { ", " } else { "" });
+                    v.write(out);
+                }
+                Ok(())
+            }
+            Value::Variant(name, None) => write!(out, "{name}"),
+            Value::Variant(name, Some(v)) => {
+                let _ = write!(out, "{name}(");
+                v.write(out);
+                write!(out, ")")
+            }
+        };
+    }
+}
+
+fn show_duration(ms: i64) -> String {
+    for (unit, size) in [
+        ("day", 86_400_000),
+        ("hour", 3_600_000),
+        ("minute", 60_000),
+        ("second", 1000),
+    ] {
+        if ms != 0 && ms % size == 0 {
+            let n = ms / size;
+            return format!("{n} {unit}{}", if n.abs() == 1 { "" } else { "s" });
+        }
+    }
+    format!("{ms} milliseconds")
+}
+
+/// `2026-01-31 09:30:00 UTC`.
+pub fn show_time(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Days since 1970 to a calendar date, counting years from March so that the leap day
+    // comes last.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (h, m, s) = (rest / 3600, rest / 60 % 60, rest % 60);
+    format!("{year:04}-{month:02}-{day:02} {h:02}:{m:02}:{s:02} UTC")
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Type {
+    /// Unknown, after an error or for an empty list. Fits everywhere, and is tested when run.
+    Any,
+    Unit,
+    /// Code that never gets this far, such as a block that ends with `return`.
+    Never,
+    Text,
+    Int,
+    Bool,
+    Duration,
+    Time,
+    Person,
+    Id,
+    Sent,
+    Context,
+    List(Box<Type>),
+    Option(Box<Type>),
+    Record(String, Vec<(String, Type)>),
+    /// How an action ended.
+    Action(Box<Type>),
+    /// How an AI call ended.
+    Think(Box<Type>),
+    Why,
+}
+
+impl Type {
+    pub fn list(t: Type) -> Type {
+        Type::List(Box::new(t))
+    }
+    pub fn option(t: Type) -> Type {
+        Type::Option(Box::new(t))
+    }
+
+    pub fn show(&self) -> String {
+        match self {
+            Type::Any => "unknown".into(),
+            Type::Unit => "nothing".into(),
+            Type::Never => "nothing".into(),
+            Type::List(t) => format!("List<{}>", t.show()),
+            Type::Option(t) => format!("Option<{}>", t.show()),
+            Type::Record(name, _) if !name.is_empty() => name.clone(),
+            Type::Record(_, fields) => {
+                let fs: Vec<String> = fields
+                    .iter()
+                    .map(|(n, t)| format!("{n}: {}", t.show()))
+                    .collect();
+                format!("{{ {} }}", fs.join(", "))
+            }
+            Type::Action(_) => "the result of an action".into(),
+            Type::Think(_) => "the result of an AI call".into(),
+            Type::Why => "the reason an action was blocked".into(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    pub fn fits(&self, other: &Type) -> bool {
+        match (self, other) {
+            (Type::Any | Type::Never, _) | (_, Type::Any | Type::Never) => true,
+            (Type::List(a), Type::List(b))
+            | (Type::Option(a), Type::Option(b))
+            | (Type::Action(a), Type::Action(b))
+            | (Type::Think(a), Type::Think(b)) => a.fits(b),
+            (Type::Record(_, a), Type::Record(_, b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|((n, t), (m, u))| n == m && t.fits(u))
+            }
+            (a, b) => a == b,
+        }
+    }
+
+    /// Prefers the more exact of two types that fit each other.
+    pub fn join(self, other: Type) -> Type {
+        match (self, other) {
+            (Type::Any | Type::Never, t) | (t, Type::Any | Type::Never) => t,
+            (Type::List(a), Type::List(b)) => Type::list(a.join(*b)),
+            (Type::Option(a), Type::Option(b)) => Type::option(a.join(*b)),
+            (a, _) => a,
+        }
+    }
+
+    /// Depth and number of parts. Both are limited, so that types and saved values stay small.
+    pub fn size(&self) -> (usize, usize) {
+        match self {
+            Type::List(t) | Type::Option(t) | Type::Action(t) | Type::Think(t) => {
+                let (d, n) = t.size();
+                (d + 1, n + 1)
+            }
+            Type::Record(_, fields) => fields.iter().fold((1, 1), |(d, n), (_, t)| {
+                let (fd, fn_) = t.size();
+                (d.max(fd + 1), n + fn_)
+            }),
+            _ => (1, 1),
+        }
+    }
+
+    /// The ways a value of this type can look, for `match`.
+    pub fn variants(&self) -> Option<Vec<(&'static str, Option<Type>)>> {
+        Some(match self {
+            Type::Option(t) => vec![("Some", Some((**t).clone())), ("None", None)],
+            Type::Action(t) => vec![
+                ("Done", Some((**t).clone())),
+                ("Failed", Some(Type::Text)),
+                ("Blocked", Some(Type::Why)),
+                ("Unknown", None),
+            ],
+            Type::Think(t) => vec![
+                ("Answer", Some((**t).clone())),
+                ("Refused", None),
+                ("Cut", None),
+                ("Invalid", None),
+                ("Failed", Some(Type::Text)),
+            ],
+            Type::Why => vec![("Limit", Some(Type::option(Type::Time))), ("Rule", None)],
+            _ => return None,
+        })
+    }
+}
