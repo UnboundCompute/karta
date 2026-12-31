@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod adapters;
 pub mod ast;
 pub mod check;
 pub mod diag;
@@ -10,3 +11,9 @@ pub mod parser;
 pub mod program;
 pub mod prompt;
 pub mod value;
+
+pub mod engine;
+pub mod gate;
+pub mod store;
+pub mod turn;
+pub mod work;
