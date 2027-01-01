@@ -31,7 +31,7 @@ use std::sync::{Arc, mpsc};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::adapters::{Chat, Clock, Incoming, Model, SendResult, Thought};
-use crate::program::Program;
+use crate::program::{FORMAT, OLDEST_FORMAT, Program};
 use crate::store;
 use crate::store::{EngineError, json, unjson};
 use crate::work::Programs;
@@ -102,7 +102,7 @@ impl Programs for Library {
             .prepare_cached("SELECT code FROM programs WHERE hash = ?1")?
             .query_row([hash], |r| r.get(0))?;
         let program: Program = unjson(&code)?;
-        if program.format != crate::program::FORMAT {
+        if !(OLDEST_FORMAT..=FORMAT).contains(&program.format) {
             return Err(EngineError::Other(
                 "this file has unfinished work from another version of karta".into(),
             ));

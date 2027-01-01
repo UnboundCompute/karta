@@ -5,41 +5,100 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::program::{Code, FIRST_SLOT, KEY_SLOT, Program, START_SLOT};
-use crate::store::{EngineError, unjson};
+use crate::store::{EngineError, Fault, unjson};
 use crate::value::Value;
 
 /// The place where work stands. This is all there is, and it is saved at each pause.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Frame {
-    pub(super) pc: usize,
-    pub(super) stack: Vec<Value>,
-    pub(super) locals: Vec<Value>,
+    /// The call that runs now.
+    pub(super) now: Call,
+    /// The calls that wait for it, the one that came first at the start.
+    pub(super) callers: Vec<Call>,
     /// What this work has read, and how new the data was then. Used to find a `Conflict`.
     pub(super) reads: BTreeMap<String, i64>,
 }
 
-impl Frame {
-    pub fn new(slots: usize, key: Value, start: Value) -> Frame {
-        let mut locals = vec![Value::Unit; slots.max(FIRST_SLOT)];
-        locals[KEY_SLOT] = key;
-        locals[START_SLOT] = start;
-        Frame {
-            locals,
-            ..Frame::default()
-        }
-    }
-    pub fn set(&mut self, slot: usize, v: Value) {
+/// One call, with its place in its own code.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Call {
+    /// Which of the program's functions runs. `None` for the code that the work began with.
+    pub(super) func: Option<usize>,
+    pub(super) pc: usize,
+    pub(super) stack: Vec<Value>,
+    pub(super) locals: Vec<Value>,
+}
+
+/// The form of frames before there were functions.
+#[derive(Deserialize)]
+struct SingleCall {
+    pc: usize,
+    stack: Vec<Value>,
+    locals: Vec<Value>,
+    reads: BTreeMap<String, i64>,
+}
+
+impl Call {
+    pub(super) fn set(&mut self, slot: usize, v: Value) {
         if self.locals.len() <= slot {
             self.locals.resize(slot + 1, Value::Unit);
         }
         self.locals[slot] = v;
     }
-    pub fn push(&mut self, v: Value) {
-        self.stack.push(v);
+    pub(super) fn local(&self, slot: usize) -> Value {
+        self.locals.get(slot).cloned().unwrap_or(Value::Unit)
     }
-    /// The value a condition or a role has left.
+}
+
+impl Frame {
+    /// For code that is not a function: the code is given to `Turn::run`.
+    pub fn new(slots: usize, key: Value, start: Value) -> Frame {
+        let mut locals = vec![Value::Unit; slots.max(FIRST_SLOT)];
+        locals[KEY_SLOT] = key;
+        locals[START_SLOT] = start;
+        Frame {
+            now: Call {
+                locals,
+                ..Call::default()
+            },
+            ..Frame::default()
+        }
+    }
+    /// Reads a saved frame, also one saved before there were functions.
+    pub fn read(saved: &str) -> Result<Frame, EngineError> {
+        if let Ok(old) = serde_json::from_str::<SingleCall>(saved) {
+            return Ok(Frame {
+                now: Call {
+                    func: None,
+                    pc: old.pc,
+                    stack: old.stack,
+                    locals: old.locals,
+                },
+                reads: old.reads,
+                ..Frame::default()
+            });
+        }
+        unjson(saved)
+    }
+    pub fn set(&mut self, slot: usize, v: Value) {
+        self.now.set(slot, v);
+    }
+    /// Gives a paused frame the value it waits for.
+    pub fn push(&mut self, v: Value) {
+        self.now.stack.push(v);
+    }
+    pub(super) fn pop(&mut self) -> Result<Value, Fault> {
+        let missing = || Fault::Error("The program is damaged: a value is missing".into());
+        self.now.stack.pop().ok_or_else(missing)
+    }
+    pub(super) fn pop_many(&mut self, n: usize) -> Result<Vec<Value>, Fault> {
+        let missing = || Fault::Error("The program is damaged: values are missing".into());
+        let at = self.now.stack.len().checked_sub(n).ok_or_else(missing)?;
+        Ok(self.now.stack.split_off(at))
+    }
+    /// The value that code has left when it ended.
     pub fn result(&mut self) -> Value {
-        self.stack.pop().unwrap_or(Value::Unit)
+        self.now.stack.pop().unwrap_or(Value::Unit)
     }
 }
 

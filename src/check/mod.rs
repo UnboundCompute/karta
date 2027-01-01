@@ -258,6 +258,7 @@ impl Checker<'_> {
             data: std::mem::take(&mut self.data),
             forbids,
             agents,
+            fns: Vec::new(),
         }
     }
 

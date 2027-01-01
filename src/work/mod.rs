@@ -274,7 +274,7 @@ impl Desk<'_> {
     }
 
     pub fn resume(&self, work: i64, frame: &str, value: Value, state: &str) -> Res<()> {
-        let mut frame: Frame = unjson(frame)?;
+        let mut frame = Frame::read(frame)?;
         frame.push(value);
         self.tx
             .prepare_cached(

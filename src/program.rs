@@ -2,9 +2,9 @@
 //!
 //! Work can stop in the middle of a handler for days, and must go on after a crash. So code
 //! is not run by walking a tree, whose position lives on the machine's stack. It is run from
-//! a flat list, where the whole position is one number, a stack of values and the local
-//! values. All of that is plain data (`turn::Frame`) and is saved with the turn that paused.
-//! There are no function calls in this version, so one frame is enough.
+//! a flat list, where the whole position is a stack of calls, each with one number, a stack
+//! of values and its local values. All of that is plain data (`turn::Frame`) and is saved
+//! with the turn that paused, so a function may pause in its middle like any other code.
 //!
 //! The compiled program is saved too, named by its hash. Work that started on an older
 //! version finds the same instructions at the same places when it goes on.
@@ -14,8 +14,10 @@ use crate::value::{Type, Value};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Changes when the meaning of the instructions changes.
-pub const FORMAT: u32 = 1;
+/// Changes when the meaning of the instructions changes. Programs of format 1 had no
+/// functions. Everything they use still means the same, so they still run.
+pub const FORMAT: u32 = 2;
+pub const OLDEST_FORMAT: u32 = 1;
 
 /// Local value 0 is always the agent's key, and 1 the event that started the agent.
 pub const KEY_SLOT: usize = 0;
@@ -103,7 +105,13 @@ pub enum Op {
         work: usize,
         inputs: usize,
     },
+    /// Ends the call that runs now. Its value is on top of its stack, if it has one.
     Return,
+    /// Calls `fns[func]` with its inputs from the stack. Its value comes back on the stack.
+    Call {
+        func: usize,
+        inputs: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +151,19 @@ pub struct Program {
     pub data: Vec<DataDef>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<AgentDef>,
+    /// Every function, also those of agents. Code calls them by their place in this list.
+    #[serde(default)]
+    pub fns: Vec<Fun>,
+}
+
+/// A function. Its inputs are the local values from `FIRST_SLOT` on. The key and the start
+/// event are there as in all code, so a function inside an agent knows its agent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Fun {
+    pub name: String,
+    pub params: Vec<(String, Type)>,
+    pub gives: Type,
+    pub code: Code,
 }
 
 /// An AI model, and where it runs. Holds the name of the key's variable, never the key.

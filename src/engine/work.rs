@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::{Engine, Res};
-use crate::store::{Fault, next_turn, unjson};
+use crate::store::{Fault, next_turn};
 use crate::turn::{End, Frame, Turn, Who, WorkRef};
 use crate::work::Programs;
 
@@ -51,7 +51,7 @@ impl Engine {
                 event,
                 turn: next_turn(desk.tx)?,
             };
-            let mut frame: Frame = unjson(&frame)?;
+            let mut frame = Frame::read(&frame)?;
             let mut turn = Turn::new(desk, &program, &newest, Some(who));
             let end = turn.run(code, &mut frame)?;
             let (state, until, think, action) = match end {

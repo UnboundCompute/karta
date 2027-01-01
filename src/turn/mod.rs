@@ -5,6 +5,7 @@
 //! handler cannot keep a "stop" from being seen.
 
 mod act;
+mod calls;
 mod data;
 mod frame;
 mod run;
@@ -205,11 +206,7 @@ impl<'a> Turn<'a> {
         let Some(code) = program.agent(who.kind).and_then(|a| a.role.as_ref()) else {
             return error("This agent has no role");
         };
-        let mut frame = Frame::new(
-            code.slots,
-            f.locals[KEY_SLOT].clone(),
-            f.locals[START_SLOT].clone(),
-        );
+        let mut frame = Frame::new(code.slots, f.now.local(KEY_SLOT), f.now.local(START_SLOT));
         self.eval(code, &mut frame)
     }
 }

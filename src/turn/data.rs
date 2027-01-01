@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, params};
 use super::frame::Frame;
 use super::{Res, Turn, error, weigh};
 use crate::program::DataOp;
-use crate::store::{Fault, json, unjson};
+use crate::store::{json, unjson};
 use crate::value::Value;
 
 impl<'a> Turn<'a> {
@@ -30,7 +30,6 @@ impl<'a> Turn<'a> {
         };
         let whole = format!("{}/", def.name);
         let one = |key: &str| format!("{}/{key}", def.name);
-        let missing = || Fault::Error("The program is damaged: a value is missing".into());
         match op {
             DataOp::All => {
                 let mut stmt = tx.prepare_cached(
@@ -70,7 +69,7 @@ impl<'a> Turn<'a> {
                 f.push(Value::Int(n));
             }
             DataOp::Has | DataOp::Get => {
-                let value = f.stack.pop().ok_or_else(missing)?;
+                let value = f.pop()?;
                 let row: Option<String> = if def.key.is_some() {
                     let key = json(&value);
                     f.reads.insert(one(&key), newest()?);
@@ -96,8 +95,7 @@ impl<'a> Turn<'a> {
             }
             DataOp::Add | DataOp::Set => {
                 let who = self.who()?;
-                let at = f.stack.len().checked_sub(def.fields.len());
-                let values = f.stack.split_off(at.ok_or_else(missing)?);
+                let values = f.pop_many(def.fields.len())?;
                 let key = def.key.and_then(|k| values.get(k)).map(json);
                 if let Some(key) = &key {
                     let old: Option<(i64, Option<i64>)> = tx
