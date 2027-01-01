@@ -1,0 +1,265 @@
+//! The engine: one thread that owns the database file and does everything in small steps.
+//!
+//! Each step is chosen by looking at what is saved. So there is no separate way to recover:
+//! after a crash the same steps simply go on. Only sending and asking the AI happen on other
+//! threads. They are saved before they begin, and their results come back as messages, so a
+//! slow service never holds up a "stop".
+//!
+//! Waiting for the disk takes far longer than a step, so the steps that are ready are saved
+//! together, as one group in one transaction. Nothing leaves this thread before its group is
+//! saved: no send, no AI call, and no word to a caller that an event was taken. A crash
+//! undoes the whole group, which is as if none of its steps had run yet.
+
+mod events;
+mod group;
+mod handle;
+mod route;
+mod send;
+mod serve;
+mod think;
+mod timers;
+mod work;
+
+pub use handle::Handle;
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::Path;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, mpsc};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::adapters::{Chat, Clock, Incoming, Model, SendResult, Thought};
+use crate::program::Program;
+use crate::store;
+use crate::store::{EngineError, json, unjson};
+use crate::work::Programs;
+use group::Group;
+
+type Res<T> = Result<T, EngineError>;
+
+const SECOND: i64 = 1000;
+const MINUTE: i64 = 60 * SECOND;
+const HOUR: i64 = 60 * MINUTE;
+
+/// `send` of the built-in chat is `within 10.seconds, keyed 24.hours`.
+pub const SEND_WITHIN: i64 = 10 * SECOND;
+/// A little less than the 24 hours of the key, so that a late attempt still arrives in time.
+pub const RESEND_FOR: i64 = 24 * HOUR - 10 * MINUTE;
+/// Waited after the time limit of a model, which should have given up by itself by then.
+pub const THINK_GRACE: i64 = 5 * SECOND;
+pub const HOLD_FOR: i64 = HOUR;
+/// Threads that may be out at once, for sending and for AI calls separately.
+const MAX_OUT: usize = 256;
+
+/// Called before and after everything that must survive a crash, with its name. Several steps
+/// can be saved together: "before saving" a step means that it has run, and "after saving" it
+/// comes once its whole group is saved.
+pub type Hook = Arc<dyn Fn(&str) + Send + Sync>;
+
+pub struct Options {
+    pub chat: Arc<dyn Chat>,
+    pub model: Arc<dyn Model>,
+    pub clock: Arc<dyn Clock>,
+    /// Ask the disk itself to finish each write. Slower, and only matters if power is lost.
+    pub full_sync: bool,
+    pub hook: Option<Hook>,
+}
+
+/// What is left when nothing can be done right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Idle {
+    /// When the next thing is due, if anything still waits for a time.
+    pub next: Option<i64>,
+}
+
+type Look = Box<dyn FnOnce(&Connection) + Send>;
+
+enum Msg {
+    Event(Incoming, Sender<bool>),
+    Sent(i64, i64, SendResult),
+    Thought(i64, Thought),
+    Replace(Box<Program>, Sender<Result<(), String>>),
+    Idle(Sender<Idle>),
+    Look(Look),
+    Wake,
+    Stop,
+}
+
+const GONE: &str = "the engine has stopped";
+
+/// Programs by hash, read from the file when first needed.
+#[derive(Default)]
+struct Library(RefCell<HashMap<String, Arc<Program>>>);
+
+impl Programs for Library {
+    fn get(&self, tx: &Connection, hash: &str) -> Res<Arc<Program>> {
+        if let Some(p) = self.0.borrow().get(hash) {
+            return Ok(p.clone());
+        }
+        let code: String = tx
+            .prepare_cached("SELECT code FROM programs WHERE hash = ?1")?
+            .query_row([hash], |r| r.get(0))?;
+        let program: Program = unjson(&code)?;
+        if program.format != crate::program::FORMAT {
+            return Err(EngineError::Other(
+                "this file has unfinished work from another version of karta".into(),
+            ));
+        }
+        let program = Arc::new(program);
+        self.0.borrow_mut().insert(hash.into(), program.clone());
+        Ok(program)
+    }
+}
+
+struct Engine {
+    conn: Connection,
+    owner: i64,
+    options: Options,
+    library: Library,
+    newest: RefCell<(String, Arc<Program>)>,
+    /// Threads that are out, with the time after which nobody waits for them.
+    sends: RefCell<BTreeMap<(i64, i64), i64>>,
+    thinks: RefCell<BTreeMap<i64, i64>>,
+    back: Sender<Msg>,
+    /// The work that ran last, so that all work gets its turn.
+    last_work: Cell<i64>,
+    group: RefCell<Group>,
+    /// Messages that wait for a group that can take them.
+    later: RefCell<VecDeque<Msg>>,
+    /// Sends are waiting for events to be looked at, so no new event is saved.
+    behind: Cell<bool>,
+}
+
+/// Opens the file, takes it over and starts the engine.
+pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
+    let (conn, owner) = store::open(path, options.full_sync)?;
+    let (to, from) = mpsc::channel();
+    let engine = Engine {
+        conn,
+        owner,
+        options,
+        library: Library::default(),
+        newest: RefCell::new((String::new(), Arc::new(program.clone()))),
+        sends: RefCell::default(),
+        thinks: RefCell::default(),
+        back: to.clone(),
+        last_work: Cell::new(0),
+        group: RefCell::default(),
+        later: RefCell::default(),
+        behind: Cell::new(false),
+    };
+    engine.install(program)?.map_err(EngineError::Other)?;
+    engine.recover()?;
+    engine.save()?;
+    let thread = std::thread::Builder::new()
+        .name("karta engine".into())
+        // Conditions inside conditions use the stack, up to a limit set by the parser.
+        .stack_size(16 << 20)
+        .spawn(move || engine.serve(&from))
+        .map_err(|e| EngineError::Other(e.to_string()))?;
+    Ok(Handle {
+        to,
+        thread: Some(thread),
+    })
+}
+
+impl Engine {
+    fn now(&self) -> i64 {
+        self.options.clock.now()
+    }
+
+    fn hook(&self, what: &str) {
+        if let Some(h) = &self.options.hook {
+            h(what);
+        }
+    }
+
+    fn newest(&self) -> Arc<Program> {
+        self.newest.borrow().1.clone()
+    }
+
+    /// Makes a program the newest one. Refused if saved data has another shape.
+    ///
+    /// Saved by itself, because it must be saved before any step can use it.
+    fn install(&self, program: Program) -> Res<Result<(), String>> {
+        self.save()?;
+        let hash = program.hash();
+        let refused = self.write("the program", |desk| -> Res<Option<String>> {
+            let tx = desk.tx;
+            for def in &program.data {
+                let new = json(def);
+                let old: Option<String> = tx
+                    .query_row("SELECT def FROM shapes WHERE name = ?1", [&def.name], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                let used = || -> Res<bool> {
+                    Ok(tx.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM data WHERE name = ?1)
+                             OR EXISTS (SELECT 1 FROM work WHERE state IN ('queued','ready',
+                                'thinking','acting','recovering','waiting','woken'))
+                             OR EXISTS (SELECT 1 FROM events WHERE stage <> 'done')",
+                        [&def.name],
+                        |r| r.get(0),
+                    )?)
+                };
+                if old.as_ref().is_some_and(|o| *o != new) && used()? {
+                    return Ok(Some(format!(
+                        "The data `{}` has changed, but there are saved records or unfinished work that use the old form. Changing saved data is not supported yet",
+                        def.name
+                    )));
+                }
+                tx.execute(
+                    "INSERT OR REPLACE INTO shapes VALUES (?1, ?2)",
+                    params![def.name, new],
+                )?;
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO programs VALUES (?1, ?2)",
+                params![hash, program.to_json()],
+            )?;
+            Ok(None)
+        })?;
+        self.save()?;
+        if let Some(why) = refused {
+            return Ok(Err(why));
+        }
+        let program = Arc::new(program);
+        self.library
+            .0
+            .borrow_mut()
+            .insert(hash.clone(), program.clone());
+        *self.newest.borrow_mut() = (hash, program);
+        Ok(Ok(()))
+    }
+
+    /// Anything that was being sent when the last owner stopped has an unknown result.
+    fn recover(&self) -> Res<()> {
+        self.write("the recovery", |desk| {
+            let ids: Vec<i64> = desk
+                .tx
+                .prepare("SELECT id FROM actions WHERE state = 'sending' ORDER BY id")?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            for id in ids {
+                desk.lose_action(id, desk.now)?;
+            }
+            // Attempts to send again that were out are lost too, and are due at once.
+            desk.tx.execute(
+                "UPDATE actions SET next = MIN(next, ?1) WHERE state = 'recovering'",
+                [desk.now],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Runs something on its own thread. If there is no thread to be had, `failed` is the
+    /// result.
+    fn launch(&self, failed: Msg, f: impl FnOnce() + Send + 'static) {
+        if std::thread::Builder::new().spawn(f).is_err() {
+            let _ = self.back.send(failed);
+        }
+    }
+}
