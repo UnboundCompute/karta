@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="karta-token" content="{{token}}">
+<title>karta</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div id="lost" role="alert" hidden>
+  <strong>No connection to karta.</strong> <span>Is it still running? Trying again. What you send is kept in this tab until then.</span>
+</div>
+<div id="app">
+  <nav id="side" aria-label="People">
+    <header>
+      <div class="title">
+        <h1 id="file">karta</h1>
+        <p id="model"></p>
+      </div>
+      <button id="show-reports" type="button" aria-expanded="false" aria-controls="reports">Reports<span id="report-count" class="count" hidden></span></button>
+    </header>
+    <ul id="people"></ul>
+    <form id="add" autocomplete="off">
+      <label for="name">Add a person</label>
+      <div class="row">
+        <input id="name" maxlength="60" placeholder="Name" aria-describedby="add-error">
+        <button type="submit">Add</button>
+      </div>
+      <p id="add-error" class="error" role="alert"></p>
+    </form>
+  </nav>
+  <main id="chat" aria-label="Chat">
+    <p id="nobody">Choose a person on the left. You write as that person, and the agent answers them.</p>
+    <div id="talk" hidden>
+      <header>
+        <button id="back" type="button" aria-label="Back to the people">&#8592;</button>
+        <div class="title">
+          <h2 id="who" tabindex="-1"></h2>
+          <p id="role"></p>
+        </div>
+      </header>
+      <div id="scroll" tabindex="0" role="region" aria-label="Messages">
+        <button id="older" type="button" hidden>Show older messages</button>
+        <ol id="messages" role="log" aria-live="polite"></ol>
+        <p id="thinking" role="status"></p>
+      </div>
+      <button id="newest" type="button" hidden>New messages &#8595;</button>
+      <form id="write" autocomplete="off">
+        <label for="text" class="hidden">Message</label>
+        <textarea id="text" rows="1" maxlength="8000" placeholder="Message" aria-describedby="keys write-error"></textarea>
+        <button type="submit">Send</button>
+        <p id="keys">Enter sends, Shift and Enter adds a line.</p>
+        <p id="write-error" class="error" role="alert"></p>
+      </form>
+      <div id="read-only" hidden>
+        <p>An agent wrote to this name, but nobody here uses it. You can read along, or add the name to answer.</p>
+        <button id="join" type="button">Add this person</button>
+        <p id="join-error" class="error" role="alert"></p>
+      </div>
+    </div>
+  </main>
+  <aside id="reports" aria-label="Reports" hidden>
+    <header>
+      <h2>Reports</h2>
+      <button id="hide-reports" type="button" aria-label="Close the reports">&#10005;</button>
+    </header>
+    <p class="about">Why an answer did not come: blocked actions, failed AI calls and messages nobody took. Notes are things the program dealt with itself.</p>
+    <p id="no-reports">Nothing was reported.</p>
+    <ol id="report-list"></ol>
+  </aside>
+</div>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

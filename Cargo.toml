@@ -8,11 +8,17 @@ license = "MIT"
 publish = false
 
 [dependencies]
+# Random numbers for the token of the chat page. The TLS of ureq brings it along anyway.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+# Reads the first lines of a request to the chat page. Also part of ureq.
+httparse = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Names program versions, and lets counts compare action inputs without keeping their text.
 sha2 = "0.10"
+# Ctrl-C. Catching a signal needs unsafe code, which this crate forbids.
+signal-hook = { version = "0.4", default-features = false }
 # Blocking HTTP with TLS and the usual list of trusted certificates. Without gzip.
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 

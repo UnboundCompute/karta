@@ -19,4 +19,6 @@ pub mod engine;
 pub mod gate;
 pub mod store;
 pub mod turn;
+pub mod web;
+pub mod webchat;
 pub mod work;

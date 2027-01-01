@@ -117,6 +117,10 @@ impl Handle {
     pub fn wake(&self) {
         let _ = self.to.send(Msg::Wake);
     }
+    /// False once the engine has ended by itself. `stop` then gives the reason.
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
     /// Stops the engine and gives the error that ended it, if there was one.
     pub fn stop(mut self) -> Res<()> {
         self.end()
@@ -1218,6 +1222,10 @@ impl Engine {
                      WHERE t.id = ?1",
                 )?
                 .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            // The program may pass over a bad result in silence, so there is always a trace.
+            if n > 0 && !matches!(thought.result, ModelResult::Answer(_)) {
+                desk.log(agent, &format!("An AI call ended as {}", value.show()))?;
+            }
             match frame {
                 Some(frame) if n > 0 => desk.resume(work, &frame, value, "ready"),
                 _ => desk.log(agent, "A late AI answer was thrown away"),

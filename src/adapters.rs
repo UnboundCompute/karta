@@ -185,7 +185,7 @@ impl Chat for ConsoleChat {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // A poisoned lock means another thread panicked. The data here is still whole.
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
