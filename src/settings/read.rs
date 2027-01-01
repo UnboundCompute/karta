@@ -201,7 +201,7 @@ impl Reader {
             }
             "send_timeout" => {
                 if let Some(ms) = self.time(node, text, 100, 3_600_000, "") {
-                    l.send_timeout = ms;
+                    l.send_timeout = Some(ms);
                 }
             }
             "send_retry_for" => {

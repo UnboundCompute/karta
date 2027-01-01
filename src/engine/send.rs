@@ -1,5 +1,7 @@
 //! Sends actions, and sends them again when their result was lost.
 
+use std::time::Duration;
+
 use rusqlite::{OptionalExtension, params};
 
 use super::group::After;
@@ -128,9 +130,15 @@ impl Engine {
                 return Ok(None);
             }
             let attempt = attempts + 1;
+            let timeout = limits.send_timeout.filter(|_| action == "send");
             let order = match self.job(desk, id, &action, &inputs, &key, again)? {
-                Some(job) => Order::Code(Box::new(job)),
-                None => Order::Chat(SendRequest { key, bytes }, limits.send_timeout),
+                Some(mut job) => {
+                    if let Some(ms) = timeout {
+                        job.within = Duration::from_millis(ms.unsigned_abs());
+                    }
+                    Order::Code(Box::new(job))
+                }
+                None => Order::Chat(SendRequest { key, bytes }, timeout.unwrap_or(10 * SECOND)),
             };
             desk.tx
                 .prepare_cached(
