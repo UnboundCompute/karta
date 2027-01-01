@@ -26,6 +26,8 @@ impl Checker<'_> {
                 return Type::Any;
             }
             (Type::Text, "is" | "has" | "has_word") => (Type::Text, Type::Bool),
+            (Type::Json, "has") => (Type::Text, Type::Bool),
+            (Type::Record(h, _), "has") if h == "Headers" => (Type::Text, Type::Bool),
             (Type::List(i), "has") => ((**i).clone(), Type::Bool),
             (Type::List(_), "take") => (Type::Int, t.clone()),
             _ => {
@@ -35,6 +37,9 @@ impl Checker<'_> {
                     }
                     Type::List(_) => {
                         "A list has size, is_empty, first, last, has, take, any, all, filter and map"
+                    }
+                    Type::Json => {
+                        "A JSON value has `has`, and the fields id, text, int, bool, list, size and is_null"
                     }
                     Type::Option(_) => "It may be missing. Use `?` or `match` first",
                     _ => "Check the name",

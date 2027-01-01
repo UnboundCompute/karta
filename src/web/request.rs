@@ -9,13 +9,13 @@ use super::answer::{Answer, refuse};
 
 const MAX_HEAD: usize = 16 << 10;
 const MAX_HEADERS: usize = 64;
-const MAX_BODY: usize = 64 << 10;
+pub(super) const MAX_BODY: usize = 64 << 10;
 
 pub(super) struct Request {
     pub(super) method: String,
     pub(super) path: String,
     query: String,
-    headers: Vec<(String, String)>,
+    pub(super) headers: Vec<(String, String)>,
     pub(super) body: Vec<u8>,
 }
 
@@ -70,7 +70,10 @@ impl Write for Timed {
     }
 }
 
-pub(super) fn read_request(stream: &mut Timed) -> io::Result<Result<Request, Answer>> {
+pub(super) fn read_request(
+    stream: &mut Timed,
+    max_body: impl Fn(&Request) -> usize,
+) -> io::Result<Result<Request, Answer>> {
     let mut bytes = Vec::new();
     let mut piece = [0; 4096];
     let (mut request, length, start) = loop {
@@ -91,7 +94,7 @@ pub(super) fn read_request(stream: &mut Timed) -> io::Result<Result<Request, Ans
             return Ok(Err(refuse(431, "The headers are too long")));
         }
     };
-    if length > MAX_BODY {
+    if length > max_body(&request) {
         return Ok(Err(refuse(413, "The request is too long")));
     }
     let mut body = bytes.split_off(start);

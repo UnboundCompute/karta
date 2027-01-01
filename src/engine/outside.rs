@@ -1,0 +1,284 @@
+//! Runs the code of actions and of their `undo`, with the same saved states as every send.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use rusqlite::{OptionalExtension, params};
+
+use super::group::After;
+use super::send::backoff;
+use super::{Engine, MAX_OUT, Msg, RESEND_FOR, Res, SECOND, SEND_WITHIN};
+use crate::adapters::{SendRequest, SendResult};
+use crate::outside::{Job, Part, Ran};
+use crate::program::{Program, Retry, WITHIN};
+use crate::store::{json, unjson};
+use crate::value::Value;
+use crate::work::{Desk, Programs};
+
+/// After its time an action ends by itself. This much later nobody waits for it any more.
+const GRACE: i64 = 2 * SECOND;
+
+/// What goes out once it is saved.
+pub(super) enum Order {
+    Chat(SendRequest),
+    Code(Box<Job>),
+}
+
+impl Order {
+    /// After this time the result counts as lost.
+    pub(super) fn within(&self) -> i64 {
+        match self {
+            Order::Chat(_) => SEND_WITHIN,
+            Order::Code(job) => {
+                i64::try_from(job.within.as_millis()).unwrap_or(i64::MAX / 2) + GRACE
+            }
+        }
+    }
+}
+
+impl From<SendResult> for Ran {
+    fn from(r: SendResult) -> Ran {
+        match r {
+            SendResult::Done => Ran::Done(Value::variant("Sent", None)),
+            SendResult::Failed { why, every_attempt } => Ran::Failed {
+                why,
+                every: every_attempt,
+            },
+            SendResult::Lost => Ran::Lost(String::new()),
+        }
+    }
+}
+
+impl Engine {
+    /// The version whose code an action runs. `None` for the built-in chat.
+    fn program_of(&self, desk: &Desk, id: i64) -> Res<Option<Arc<Program>>> {
+        let hash: Option<String> = desk
+            .tx
+            .prepare_cached("SELECT program FROM outside WHERE action = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?;
+        hash.map(|h| self.library.get(desk.tx, &h)).transpose()
+    }
+
+    /// One attempt of an action, if it runs code.
+    pub(super) fn job(
+        &self,
+        desk: &Desk,
+        id: i64,
+        action: &str,
+        inputs: &[(String, Value)],
+        key: &str,
+        again: bool,
+    ) -> Res<Option<Job>> {
+        let Some(program) = self.program_of(desk, id)? else {
+            return Ok(None);
+        };
+        // `run` has its time as an input.
+        let timeout = inputs
+            .iter()
+            .find(|(n, _)| action == "run" && n == "timeout");
+        let within = match (timeout, program.outside.action(action)) {
+            (Some((_, Value::Duration(ms))), _) => *ms,
+            (_, Some(def)) => def.within,
+            _ => WITHIN,
+        };
+        Ok(Some(Job {
+            program,
+            servers: self.servers.clone(),
+            part: if again { Part::Again } else { Part::Code },
+            action: action.into(),
+            inputs: inputs.to_vec(),
+            key: key.into(),
+            result: None,
+            within: Duration::from_millis(within.max(0).unsigned_abs()),
+        }))
+    }
+
+    /// Only for an order that is saved.
+    pub(super) fn start_send(&self, id: i64, attempt: i64, order: Order) {
+        self.sends
+            .borrow_mut()
+            .insert((id, attempt), self.now().saturating_add(order.within()));
+        let (chat, back, hook) = (
+            self.options.chat.clone(),
+            self.back.clone(),
+            self.options.hook.clone(),
+        );
+        let lost = Ran::Lost("there was no thread to run it on".into());
+        self.launch(Msg::Sent(id, attempt, lost), move || {
+            let hook = |what: &str| hook.iter().for_each(|h| h(what));
+            hook("before sending");
+            let result = match order {
+                Order::Chat(request) => chat.send(&request).into(),
+                Order::Code(job) => crate::outside::run(*job),
+            };
+            hook("after sending");
+            let _ = back.send(Msg::Sent(id, attempt, result));
+        });
+    }
+
+    pub(super) fn finish(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
+        if id < 0 {
+            return self.finish_undo(-id, attempt, result);
+        }
+        self.finish_send(id, attempt, result)
+    }
+
+    /// The result of an action was lost. Only the writer knows if it may run again.
+    pub(super) fn lose(&self, desk: &Desk, id: i64, next: i64, why: &str) -> Res<()> {
+        if let Some(program) = self.program_of(desk, id)? {
+            let action: String = desk
+                .tx
+                .prepare_cached("SELECT action FROM actions WHERE id = ?1")?
+                .query_row([id], |r| r.get(0))?;
+            let again = match program.outside.action(&action) {
+                Some(def) => !matches!(def.retry, Retry::Never),
+                // Reading a file or writing the same text twice changes nothing. Nobody can
+                // know that of a command or of a tool.
+                None => action.starts_with("File."),
+            };
+            if !again {
+                let unknown = Value::variant("Unknown", None);
+                return desk.end_action(id, "unknown", Some(unknown), why);
+            }
+        }
+        desk.lose_action(id, next)
+    }
+
+    /// From here on a finished action can be undone, if the writer said how.
+    pub(super) fn can_undo(&self, desk: &Desk, id: i64) -> Res<()> {
+        let Some(program) = self.program_of(desk, id)? else {
+            return Ok(());
+        };
+        let names = program.outside.actions.iter().filter(|a| a.undo.is_some());
+        let names: Vec<&str> = names.map(|a| a.name.as_str()).collect();
+        desk.tx
+            .prepare_cached(
+                "UPDATE outside SET undo = 'ready' WHERE action = ?1 AND undo IS NULL
+                   AND (SELECT action FROM actions WHERE id = ?1)
+                       IN (SELECT value FROM json_each(?2))",
+            )?
+            .execute(params![id, json(&names)])?;
+        Ok(())
+    }
+
+    /// Runs the next `undo`. They go in the order they were asked for, one at a time for each
+    /// agent, so that the last action can be taken back first.
+    pub(super) fn step_undo(&self) -> Res<bool> {
+        if self.sends_out() >= MAX_OUT {
+            return Ok(false);
+        }
+        let next: Option<i64> = self
+            .conn
+            .prepare_cached(
+                "SELECT o.action FROM outside o JOIN actions a ON a.id = o.action
+                 WHERE (o.undo = 'recovering' AND o.undo_next <= ?1)
+                    OR (o.undo = 'asked' AND NOT EXISTS (
+                         SELECT 1 FROM outside p JOIN actions b ON b.id = p.action
+                         WHERE p.undo = 'sending' AND b.agent = a.agent))
+                 ORDER BY o.undo_order LIMIT 1",
+            )?
+            .query_row([self.now()], |r| r.get(0))
+            .optional()?;
+        let Some(id) = next else { return Ok(false) };
+        let out = self.write("an undo", |desk| self.undo(desk, id))?;
+        if let Some((attempt, job)) = out {
+            self.after(After::Send(-id, attempt, Order::Code(Box::new(job))));
+        }
+        Ok(true)
+    }
+
+    fn undo(&self, desk: &Desk, id: i64) -> Res<Option<(i64, Job)>> {
+        let row: (String, String, Option<String>, String, i64, Option<i64>) = desk
+            .tx
+            .prepare_cached(
+                "SELECT a.action, a.inputs, a.result, o.undo_key, o.undo_tries, o.undo_until
+                 FROM actions a JOIN outside o ON o.action = a.id WHERE a.id = ?1",
+            )?
+            .query_row([id], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?;
+        let (action, inputs, result, key, tries, until) = row;
+        if until.is_some_and(|u| desk.now >= u) {
+            self.end_undo(desk, id, "unknown", "every result was lost for a day")?;
+            return Ok(None);
+        }
+        let inputs: Vec<(String, Value)> = unjson(&inputs)?;
+        let Some(mut job) = self.job(desk, id, &action, &inputs, &key, false)? else {
+            return Ok(None);
+        };
+        job.part = Part::Undo;
+        job.result = match result.map(|r| unjson(&r)).transpose()? {
+            Some(Value::Variant(_, v)) => v.map(|v| *v),
+            _ => None,
+        };
+        let attempt = tries + 1;
+        let within = i64::try_from(job.within.as_millis()).unwrap_or(i64::MAX / 2);
+        desk.tx
+            .prepare_cached(
+                "UPDATE outside SET undo = CASE undo WHEN 'asked' THEN 'sending' ELSE undo END,
+                   undo_tries = ?2, undo_until = COALESCE(undo_until, ?3), undo_next = ?4
+                 WHERE action = ?1",
+            )?
+            .execute(params![
+                id,
+                attempt,
+                desk.now + RESEND_FOR,
+                desk.now.saturating_add(within + GRACE + backoff(attempt))
+            ])?;
+        Ok(Some((attempt, job)))
+    }
+
+    fn finish_undo(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
+        self.write("the result of an undo", |desk| {
+            let (state, tries): (String, i64) = desk
+                .tx
+                .prepare_cached("SELECT undo, undo_tries FROM outside WHERE action = ?1")?
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if !matches!(&*state, "sending" | "recovering") {
+                return Ok(());
+            }
+            match result {
+                Ran::Done(_) => self.end_undo(desk, id, "done", ""),
+                Ran::Failed { why, .. } => self.end_undo(desk, id, "failed", &why),
+                Ran::Unsure(why) => self.end_undo(desk, id, "unknown", &why),
+                Ran::Lost(_) if attempt == tries => {
+                    desk.tx
+                        .prepare_cached(
+                            "UPDATE outside SET undo = 'recovering', undo_next = ?2
+                             WHERE action = ?1",
+                        )?
+                        .execute(params![id, desk.now + backoff(attempt)])?;
+                    Ok(())
+                }
+                Ran::Lost(_) => Ok(()),
+            }
+        })
+    }
+
+    /// An action that could not be taken back needs a person, so that is reported.
+    fn end_undo(&self, desk: &Desk, id: i64, state: &str, why: &str) -> Res<()> {
+        desk.tx
+            .prepare_cached("UPDATE outside SET undo = ?2, undo_next = NULL WHERE action = ?1")?
+            .execute(params![id, state])?;
+        let (agent, action): (i64, String) = desk
+            .tx
+            .prepare_cached("SELECT agent, action FROM actions WHERE id = ?1")?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        match state {
+            "done" => desk.log(agent, &format!("`{action}` was undone")),
+            "failed" => desk.report(agent, &format!("`{action}` could not be undone: {why}")),
+            _ => desk.report(
+                agent,
+                &format!("It is unknown if `{action}` was undone: {why}"),
+            ),
+        }
+    }
+}

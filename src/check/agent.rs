@@ -1,6 +1,6 @@
 //! One agent: its role, cases, handlers and work.
 
-use super::{AgentInfo, Checker, Place, event_type};
+use super::{AgentInfo, Checker, Place};
 use crate::ast::*;
 use crate::program::*;
 use crate::value::{Type, Value};
@@ -28,7 +28,7 @@ impl Checker<'_> {
                 .pattern
                 .bind
                 .clone()
-                .map(|n| (n, event_type(&r.pattern.event.text))),
+                .map(|n| (n, self.event_type(&r.pattern.event.text))),
             _ => None,
         };
         if starts.is_empty() {
@@ -189,7 +189,7 @@ impl Checker<'_> {
 
     fn case(&mut self, c: &ast::Case) -> program::Case {
         self.begin(Place::Case);
-        self.bind_event(&c.pattern, event_type(&c.pattern.event.text));
+        self.bind_event(&c.pattern, self.event_type(&c.pattern.event.text));
         self.condition(c.cond.as_ref());
         let skip = self.op(Op::JumpIfFalse(0));
         self.block(&c.body);
@@ -204,7 +204,7 @@ impl Checker<'_> {
     }
 
     fn on(&mut self, index: usize, o: &ast::On) -> program::On {
-        let event = event_type(&o.pattern.event.text);
+        let event = self.event_type(&o.pattern.event.text);
         self.begin(Place::Condition);
         self.bind_event(&o.pattern, event.clone());
         self.condition(o.cond.as_ref());

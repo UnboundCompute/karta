@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::group::After;
 use super::{Engine, Idle, MINUTE, Msg, Res};
+use crate::store::{EngineError, write_report};
 
 /// Each part of a group ends after this many steps or this much time, whichever is first. So
 /// no part can keep the others waiting, and a caller is not kept waiting for long.
@@ -89,6 +90,7 @@ impl Engine {
         if !self.behind.get() {
             busy |= repeat(SENDS, SENDS_PART, || self.step_send())?;
             busy |= repeat(SENDS, SENDS_PART, || self.step_resend())?;
+            busy |= repeat(SENDS, SENDS_PART, || self.step_undo())?;
         }
         Ok(Some(busy))
     }
@@ -131,13 +133,23 @@ impl Engine {
                 let new = self.save_event(&e)?;
                 self.after(After::Tell(tx, new));
             }
+            Msg::Report(text) => {
+                self.write("a report", |desk| {
+                    write_report(desk.tx, desk.now, "", false, &text)?;
+                    Ok::<_, EngineError>(())
+                })?;
+            }
+            Msg::Undo(id, tx) => {
+                let result = self.write("asking for an undo", |desk| desk.undo_action(id))?;
+                self.after(After::Undoing(tx, result));
+            }
             Msg::Replace(program, tx) => {
                 let result = self.install(*program)?;
                 let _ = tx.send(result);
             }
             Msg::Sent(id, attempt, result) => {
                 self.sends.borrow_mut().remove(&(id, attempt));
-                self.finish_send(id, attempt, result)?;
+                self.finish(id, attempt, result)?;
             }
             Msg::Thought(id, thought) => {
                 self.thinks.borrow_mut().remove(&id);

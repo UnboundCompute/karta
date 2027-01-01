@@ -8,6 +8,7 @@ mod agent;
 mod decl;
 mod expr;
 mod matching;
+mod outside;
 mod stmt;
 mod words;
 

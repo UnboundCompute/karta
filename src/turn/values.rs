@@ -3,6 +3,7 @@
 use super::frame::Frame;
 use super::{Res, error};
 use crate::ast::BinOp;
+use crate::outside::{Hidden, json};
 use crate::program::Pat;
 use crate::value::Value;
 
@@ -27,6 +28,14 @@ pub(super) fn matches(p: &Pat, v: Value, f: &mut Frame) -> bool {
         }
         _ => false,
     }
+}
+
+/// A text with a secret in it is a secret too.
+pub(super) fn join(parts: Vec<Value>) -> Value {
+    if parts.iter().any(|p| matches!(p, Value::Hidden(_))) {
+        return Value::Hidden(Hidden::join(parts));
+    }
+    Value::Text(parts.iter().map(Value::show).collect())
 }
 
 pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
@@ -65,6 +74,9 @@ pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
         (Sub, V::Time(a), V::Duration(b)) => a.checked_sub(b).map(V::Time),
         (Sub, V::Time(a), V::Time(b)) => a.checked_sub(b).map(V::Duration),
         (Add, V::Text(a), V::Text(b)) => Some(V::Text(a + &b)),
+        (Add, l @ (V::Text(_) | V::Hidden(_)), r @ (V::Text(_) | V::Hidden(_))) => {
+            Some(join(vec![l, r]))
+        }
         (Add, V::List(mut a), V::List(b)) => {
             a.extend(b);
             Some(V::List(a))
@@ -84,8 +96,11 @@ pub(super) fn field(v: Value, name: &str) -> Res<Value> {
     };
     let len = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
     Ok(match (v, name) {
+        (Value::Json(j), _) => return json::field(j, name).or_else(error),
         (v @ Value::Record(_), _) => match v.field(name) {
             Some(v) => v.clone(),
+            // The one field that the record of an answer can be without.
+            None if name == "json" => return error("The answer of the service is not JSON"),
             None => return error(format!("The record has no field `{name}`")),
         },
         (Value::Text(s), "size") => len(s.chars().count()),
@@ -101,6 +116,7 @@ pub(super) fn field(v: Value, name: &str) -> Res<Value> {
             .next_back()
             .map_or_else(Value::none, Value::some),
         (Value::Person(p), "address") => Value::Text(p),
+        (Value::Person(p), "id") => Value::Id(p),
         (Value::Int(n), unit) => match crate::parser::unit_ms(unit).map(|ms| n.checked_mul(ms)) {
             Some(Some(ms)) => Value::Duration(ms),
             Some(None) => return error("This length of time is too large"),
@@ -130,6 +146,10 @@ pub(super) fn method(of: Value, name: &str, args: &[Value]) -> Res<Value> {
             let found = !wanted.is_empty() && words(&s).windows(wanted.len()).any(|w| w == wanted);
             Value::Bool(found)
         }
+        (v @ (Value::Json(_) | Value::Record(_)), "has", [Value::Text(n)]) => {
+            Value::Bool(json::has(&v, n))
+        }
+        (v, "as_json", []) => Value::Json(json::write(&v, false)),
         (Value::List(l), "has", [v]) => Value::Bool(l.contains(v)),
         (Value::List(mut l), "take", [Value::Int(n)]) => {
             l.truncate(usize::try_from(*n).unwrap_or(0));

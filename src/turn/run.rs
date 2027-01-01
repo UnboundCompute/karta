@@ -1,8 +1,9 @@
 //! The loop that runs one instruction after another.
 
 use super::frame::Frame;
-use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, matches, method};
+use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, join, matches, method};
 use super::{End, Res, Turn, error, weigh};
+use crate::outside::json;
 use crate::program::{Code, Each, Op};
 use crate::value::Value;
 
@@ -92,8 +93,8 @@ impl<'a> Turn<'a> {
                     f.push(v);
                 }
                 Op::Join(n) => {
-                    let text: String = pop_many(f, *n)?.iter().map(Value::show).collect();
-                    let v = self.checked(Value::Text(text))?;
+                    let parts = pop_many(f, *n)?;
+                    let v = self.checked(join(parts))?;
                     f.push(v);
                 }
                 Op::Some => {
@@ -197,9 +198,35 @@ impl<'a> Turn<'a> {
                     let n = self.count(action, inputs, &values, window)?;
                     f.push(Value::Int(n));
                 }
-                Op::Act { action, read } => {
-                    let args = pop_many(f, 2)?;
-                    let (id, blocked) = self.act(action, args, *read)?;
+                Op::Call { what, names } => {
+                    let args = pop_many(f, names.len())?;
+                    f.push(self.reach(what, names, args)?);
+                }
+                Op::Index => {
+                    let i = pop(f)?;
+                    let of = pop(f)?;
+                    self.spend(weigh(&of).0)?;
+                    f.push(json::index(of, &i).or_else(error)?);
+                }
+                Op::Give => {
+                    let v = pop(f)?;
+                    f.push(v);
+                    return Ok(End::Done);
+                }
+                Op::Fail => {
+                    let why = pop(f)?.show();
+                    if let Some(hands) = &mut self.outside {
+                        hands.said = true;
+                    }
+                    return error(why);
+                }
+                Op::Act {
+                    action,
+                    read,
+                    inputs,
+                } => {
+                    let args = pop_many(f, inputs.as_ref().map_or(2, Vec::len))?;
+                    let (id, blocked) = self.act(action, inputs.as_deref(), args, *read)?;
                     match (read, blocked) {
                         (false, _) => f.push(Value::Unit),
                         (true, None) => return Ok(End::Act(id)),

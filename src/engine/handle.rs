@@ -1,5 +1,6 @@
 //! How everyone else talks to the engine: each call is a message to its thread.
 
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
@@ -7,7 +8,8 @@ use std::thread::JoinHandle;
 use rusqlite::Connection;
 
 use super::{GONE, Idle, Msg, Res};
-use crate::adapters::Incoming;
+use crate::adapters::{Happened, Incoming};
+use crate::outside::mcp::Servers;
 use crate::program::Program;
 use crate::store::EngineError;
 
@@ -15,6 +17,26 @@ use crate::store::EngineError;
 pub struct Handle {
     pub(super) to: Sender<Msg>,
     pub(super) thread: Option<JoinHandle<Res<()>>>,
+    pub(super) servers: Arc<Servers>,
+}
+
+/// A way in for events from other threads. It does not keep the engine running.
+#[derive(Clone)]
+pub struct Door(Sender<Msg>);
+
+impl Door {
+    /// Puts something into the report queue.
+    pub fn report(&self, text: String) -> Res<()> {
+        let gone = |_| EngineError::Other(GONE.into());
+        self.0.send(Msg::Report(text)).map_err(gone)
+    }
+    /// The same as `Handle::event`, for every kind of event.
+    pub fn happened(&self, e: Happened) -> Res<bool> {
+        let (tx, rx) = mpsc::channel();
+        let gone = || EngineError::Other(GONE.into());
+        self.0.send(Msg::Event(e, tx)).map_err(|_| gone())?;
+        rx.recv().map_err(|_| gone())
+    }
 }
 
 impl Handle {
@@ -24,9 +46,21 @@ impl Handle {
         self.to.send(make(tx)).map_err(|_| gone(()))?;
         rx.recv().map_err(|_| gone(()))
     }
+    pub fn door(&self) -> Door {
+        Door(self.to.clone())
+    }
+    /// The connections to MCP servers.
+    pub fn servers(&self) -> Arc<Servers> {
+        self.servers.clone()
+    }
+    /// Takes back an action that is done. Returns once that is saved, and the engine then
+    /// tries until it has an answer. The inner error says why it cannot be undone.
+    pub fn undo(&self, action: i64) -> Res<Result<(), String>> {
+        self.ask(|tx| Msg::Undo(action, tx))
+    }
     /// Saves an event and returns once it is saved. False means that it was saved before.
     pub fn event(&self, e: Incoming) -> Res<bool> {
-        self.ask(|tx| Msg::Event(e, tx))
+        self.ask(|tx| Msg::Event(e.into(), tx))
     }
     /// The same for several, in their order. They can be saved together, so this is faster
     /// than one call for each.
@@ -35,7 +69,7 @@ impl Handle {
         let mut answers = Vec::new();
         for e in all {
             let (tx, rx) = mpsc::channel();
-            self.to.send(Msg::Event(e, tx)).map_err(|_| gone())?;
+            self.to.send(Msg::Event(e.into(), tx)).map_err(|_| gone())?;
             answers.push(rx);
         }
         let answers = answers.into_iter().map(|rx| rx.recv().map_err(|_| gone()));

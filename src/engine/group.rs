@@ -2,8 +2,8 @@
 
 use std::sync::mpsc::Sender;
 
+use super::outside::Order;
 use super::{Engine, Res};
-use crate::adapters::SendRequest;
 use crate::store;
 use crate::store::EngineError;
 use crate::work::Desk;
@@ -20,7 +20,8 @@ pub(super) struct Group {
 
 pub(super) enum After {
     Tell(Sender<bool>, bool),
-    Send(i64, i64, SendRequest),
+    Undoing(Sender<Result<(), String>>, Result<(), String>),
+    Send(i64, i64, Order),
 }
 
 impl Engine {
@@ -80,6 +81,9 @@ impl Engine {
         for after in group.after {
             match after {
                 After::Send(id, attempt, request) => self.start_send(id, attempt, request),
+                After::Undoing(to, result) => {
+                    let _ = to.send(result);
+                }
                 After::Tell(to, new) => {
                     let _ = to.send(new);
                 }

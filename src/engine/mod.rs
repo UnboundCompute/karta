@@ -13,6 +13,7 @@
 mod events;
 mod group;
 mod handle;
+mod outside;
 mod route;
 mod send;
 mod serve;
@@ -20,7 +21,7 @@ mod think;
 mod timers;
 mod work;
 
-pub use handle::Handle;
+pub use handle::{Door, Handle};
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -30,7 +31,9 @@ use std::sync::{Arc, mpsc};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::adapters::{Chat, Clock, Incoming, Model, SendResult, Thought};
+use crate::adapters::{Chat, Clock, Happened, Model, Thought};
+use crate::outside::Ran;
+use crate::outside::mcp::Servers;
 use crate::program::Program;
 use crate::store;
 use crate::store::{EngineError, json, unjson};
@@ -77,9 +80,12 @@ pub struct Idle {
 type Look = Box<dyn FnOnce(&Connection) + Send>;
 
 enum Msg {
-    Event(Incoming, Sender<bool>),
-    Sent(i64, i64, SendResult),
+    Event(Happened, Sender<bool>),
+    /// The action, or the action that is undone with a minus, and which attempt it was.
+    Sent(i64, i64, Ran),
+    Undo(i64, Sender<Result<(), String>>),
     Thought(i64, Thought),
+    Report(String),
     Replace(Box<Program>, Sender<Result<(), String>>),
     Idle(Sender<Idle>),
     Look(Look),
@@ -128,6 +134,7 @@ struct Engine {
     group: RefCell<Group>,
     /// Messages that wait for a group that can take them.
     later: RefCell<VecDeque<Msg>>,
+    servers: Arc<Servers>,
     /// Sends are waiting for events to be looked at, so no new event is saved.
     behind: Cell<bool>,
 }
@@ -136,7 +143,9 @@ struct Engine {
 pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     let (conn, owner) = store::open(path, options.full_sync)?;
     let (to, from) = mpsc::channel();
+    let servers: Arc<Servers> = Arc::default();
     let engine = Engine {
+        servers: servers.clone(),
         conn,
         owner,
         options,
@@ -162,6 +171,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     Ok(Handle {
         to,
         thread: Some(thread),
+        servers,
     })
 }
 
@@ -231,6 +241,7 @@ impl Engine {
             .0
             .borrow_mut()
             .insert(hash.clone(), program.clone());
+        self.servers.open(&program);
         *self.newest.borrow_mut() = (hash, program);
         Ok(Ok(()))
     }
@@ -244,8 +255,13 @@ impl Engine {
                 .query_map([], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
             for id in ids {
-                desk.lose_action(id, desk.now)?;
+                self.lose(desk, id, desk.now, "karta stopped while it was running")?;
             }
+            desk.tx.execute(
+                "UPDATE outside SET undo = 'recovering', undo_next = ?1
+                 WHERE undo IN ('sending','recovering')",
+                [desk.now],
+            )?;
             // Attempts to send again that were out are lost too, and are due at once.
             desk.tx.execute(
                 "UPDATE actions SET next = MIN(next, ?1) WHERE state = 'recovering'",

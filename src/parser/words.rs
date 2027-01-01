@@ -11,8 +11,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("parts", "Parts are"),
     ("import", "Importing other modules is"),
     ("adapter", "Adapters written in Karta are"),
-    ("event", "Declaring your own events is"),
-    ("action", "Declaring your own actions is"),
     ("type", "Declaring your own types is"),
     ("fn", "Functions are"),
     ("trusted", "Trust labels are"),
@@ -30,7 +28,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("start", "Starting other agents is"),
     ("tell", "Sending events to other agents is"),
     ("end", "Ending an agent with `end` is"),
-    ("fail", "Ending an agent with `fail` is"),
     ("close", "Closing goals is"),
     ("later", "`later` is"),
     ("needs", "Approvals are"),
@@ -57,7 +54,8 @@ pub fn reserved(word: &str) -> bool {
         "use", "keep", "model", "agent", "data", "allow", "forbid", "case", "on", "work", "do",
         "let", "var", "if", "else", "match", "for", "return", "wait", "cancel", "handled",
         "report", "think", "role", "starts", "receives", "count", "now", "file", "true", "false",
-        "and", "or", "not", "in", "is", "Context", "Some", "None", "all",
+        "and", "or", "not", "in", "is", "Context", "Some", "None", "all", "action", "event", "mcp",
+        "fail",
     ];
     WORDS.contains(&word)
         || UNSUPPORTED
@@ -67,7 +65,7 @@ pub fn reserved(word: &str) -> bool {
 
 pub const TOP_WORDS: &[&str] = &[
     "use", "keep", "model", "agent", "data", "forbid", "allow", "event", "action", "judge", "goal",
-    "part", "import", "adapter", "type", "fn", "whenever", "every", "budget", "trusted",
+    "part", "import", "adapter", "type", "fn", "whenever", "every", "budget", "trusted", "mcp",
 ];
 pub(super) const AGENT_WORDS: &[&str] = &[
     "starts", "receives", "role", "data", "allow", "forbid", "case", "on", "work", "judge", "goal",

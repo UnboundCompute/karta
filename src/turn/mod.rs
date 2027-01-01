@@ -14,6 +14,7 @@ pub use frame::{Frame, Question, WorkRef};
 
 use std::time::{Duration, Instant};
 
+use crate::outside::{Hands, json as json_value};
 use crate::program::{Code, KEY_SLOT, Program, START_SLOT};
 use crate::store::{Fault, json};
 use crate::value::Value;
@@ -21,6 +22,8 @@ use crate::work::{Desk, Spare};
 
 const STEPS: u64 = 2_000_000;
 const TIME: Duration = Duration::from_secs(1);
+/// The code of an action holds up nobody, so it may do more.
+const STEPS_OUTSIDE: u64 = 50 * STEPS;
 /// Keeps saved values far below the nesting that the reader of saved values accepts.
 const MAX_DEPTH: usize = 24;
 const MAX_FRAME: usize = 8_000_000;
@@ -75,6 +78,8 @@ pub struct Turn<'a> {
     pub handled: bool,
     /// Names that may have become free or have new work.
     pub touched: Vec<String>,
+    /// Set for the code of an action, which runs outside a turn. Nothing else may reach out.
+    pub outside: Option<Box<Hands>>,
     steps: u64,
     since: Instant,
 }
@@ -95,6 +100,8 @@ fn weigh(v: &Value) -> (usize, usize) {
     };
     match v {
         Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => (1 + s.len() / 16, 1),
+        // Four levels of JSON take the room of one level of our own when saved.
+        Value::Json(j) => (json_value::parts(j), 1 + json_value::depth(j) / 4),
         Value::List(items) | Value::Context(items) => many(&mut items.iter()),
         Value::Record(fields) => many(&mut fields.iter().map(|(_, v)| v)),
         Value::Variant(_, Some(v)) => many(&mut std::iter::once(&**v)),
@@ -123,6 +130,7 @@ impl<'a> Turn<'a> {
             ends: None,
             handled: false,
             touched: Vec::new(),
+            outside: None,
             steps: 0,
             since: Instant::now(),
         }
@@ -149,6 +157,15 @@ impl<'a> Turn<'a> {
     fn spend(&mut self, n: usize) -> Res<()> {
         let before = self.steps;
         self.steps += n as u64;
+        if let Some(hands) = &mut self.outside {
+            if self.steps > STEPS_OUTSIDE {
+                return error("This action did too much");
+            }
+            if before / 256 != self.steps / 256 && Instant::now() > hands.deadline {
+                return error(hands.late());
+            }
+            return Ok(());
+        }
         if self.steps > STEPS {
             return error("This turn did too much. A turn must be short");
         }

@@ -1,7 +1,12 @@
 //! The shape of a parsed program.
 //!
 //! `Expr` and `Block` know how deep they are. The parser refuses anything too deep, so every
-//! later step, and dropping the tree, can use plain recursion without risking the stack.
+//! later step, and dropping the tree, can use plain recursion without
+//! risking the stack.
+
+mod outside;
+
+pub use outside::*;
 
 use crate::diag::Span;
 
@@ -21,6 +26,7 @@ pub struct File {
     pub data: Vec<Data>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<Agent>,
+    pub outside: Outside,
 }
 
 /// `model Main = claude("...", timeout: 2.minutes)`.
@@ -184,6 +190,9 @@ pub enum StmtKind {
         body: Block,
     },
     Return,
+    /// `return VALUE`, in code that gives one.
+    Give(Expr),
+    Fail(Expr),
     Wait(Expr),
     CancelAll,
     CancelName(Name),
@@ -242,6 +251,7 @@ pub enum ExprKind {
     List(Vec<Expr>),
     Record(Vec<(Name, Expr)>),
     Field(Box<Expr>, Name),
+    Index(Box<Expr>, Box<Expr>),
     Call(Box<Expr>, Vec<Arg>),
     Lambda(Name, Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),

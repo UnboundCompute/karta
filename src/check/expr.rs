@@ -51,6 +51,9 @@ impl Checker<'_> {
                     "Put it in a `work`, and start that with `do`",
                 );
             }
+            Place::Outside => {
+                self.wrong(span, format!("The code of an action cannot use `{what}`"));
+            }
             _ => {
                 self.wrong(span, format!("A condition cannot use `{what}`"));
             }
@@ -58,7 +61,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn changes(&mut self, span: Span, what: &str) {
-        if self.lambda > 0 || !matches!(self.place, Place::Case | Place::Work) {
+        if self.place == Place::Outside {
+            self.wrong(span, format!("The code of an action cannot {what}"));
+        } else if self.lambda > 0 || !matches!(self.place, Place::Case | Place::Work) {
             self.wrong(span, format!("A condition cannot {what}"));
         }
     }
@@ -83,6 +88,7 @@ impl Checker<'_> {
                     self.op(Op::Const(Value::Text(s.clone())));
                     return Type::Text;
                 }
+                let mut secret = false;
                 for p in parts {
                     match p {
                         Part::Plain(s) => {
@@ -90,12 +96,14 @@ impl Checker<'_> {
                         }
                         Part::Value(v) => {
                             let t = self.expr(v);
+                            secret |= t == Type::Secret;
                             self.showable(&t, v.span);
                         }
                     }
                 }
                 self.op(Op::Join(parts.len()));
-                Type::Text
+                // A text with a secret in it is a secret too.
+                if secret { Type::Secret } else { Type::Text }
             }
             ExprKind::Name(n) => self.name(n, e.span),
             ExprKind::List(items) => {
@@ -123,6 +131,7 @@ impl Checker<'_> {
                 Type::Record(String::new(), types)
             }
             ExprKind::Field(of, name) => self.field(of, name),
+            ExprKind::Index(of, i) => self.index(of, i),
             ExprKind::Call(f, args) => self.call(e.span, f, args),
             ExprKind::Lambda(..) => {
                 self.op(Op::Const(Value::Unit));
@@ -264,6 +273,7 @@ impl Checker<'_> {
         let n = name.text.as_str();
         match (&t, n) {
             (Type::Any, _) => return Type::Any,
+            (Type::Json, _) => return self.json_field(name),
             (Type::Record(_, fields), _) => {
                 if let Some((_, ty)) = fields.iter().find(|(f, _)| f == n) {
                     return ty.clone();
@@ -281,6 +291,7 @@ impl Checker<'_> {
             (Type::Text, "lower" | "upper" | "trim") => return Type::Text,
             (Type::List(t), "first" | "last") => return Type::Option(t.clone()),
             (Type::Person, "address") => return Type::Text,
+            (Type::Person, "id") => return Type::Id,
             (Type::Int, _) if unit_ms(n).is_some() => return Type::Duration,
             _ => {}
         }
@@ -339,6 +350,7 @@ impl Checker<'_> {
             (Add | Sub, T::Time, T::Duration) => T::Time,
             (Sub, T::Time, T::Time) => T::Duration,
             (Add, T::Text, T::Text) => T::Text,
+            (Add, T::Secret | T::Text, T::Secret | T::Text) => T::Secret,
             (Add, T::List(x), T::List(y)) if x.fits(y) => lt.clone().join(rt.clone()),
             _ => {
                 let sign = match op {

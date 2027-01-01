@@ -4,7 +4,8 @@ use rusqlite::OptionalExtension;
 
 use super::events::end_event;
 use super::{Engine, HOLD_FOR, Res};
-use crate::adapters::{ModelResult, SendResult};
+use crate::adapters::ModelResult;
+use crate::outside::Ran;
 use crate::store::write_report;
 
 impl Engine {
@@ -54,7 +55,7 @@ impl Engine {
         for (id, attempt) in late {
             busy = true;
             self.sends.borrow_mut().remove(&(id, attempt));
-            self.finish_send(id, attempt, SendResult::Lost)?;
+            self.finish(id, attempt, Ran::Lost("no result came in time".into()))?;
         }
         let late: Vec<i64> = {
             let thinks = self.thinks.borrow();
@@ -77,6 +78,7 @@ impl Engine {
             "SELECT MIN(t) FROM (
                SELECT MIN(until) AS t FROM work WHERE state = 'waiting'
                UNION ALL SELECT MIN(next) FROM actions WHERE state = 'recovering'
+               UNION ALL SELECT MIN(undo_next) FROM outside WHERE undo = 'recovering'
                UNION ALL SELECT MIN(at) + ?1 FROM events WHERE stage = 'held')",
             [HOLD_FOR],
             |r| r.get(0),

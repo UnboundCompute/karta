@@ -115,18 +115,18 @@ impl Parser {
                 let (s, d) = (e.span.to(self.last_span()), e.depth);
                 e = self.make(ExprKind::Try(Box::new(e)), s, d)?;
             } else if self.is("[") && !fresh {
-                let span = self.span();
-                return self.error(
-                    Diag::new(span, "Picking an item by its place is not supported yet")
-                        .hint("Use `for`, `first`, `last` or `take`"),
-                );
+                self.next();
+                let i = self.expr()?;
+                self.need("]")?;
+                let (s, d) = (e.span.to(self.last_span()), e.depth.max(i.depth));
+                e = self.make(ExprKind::Index(Box::new(e), Box::new(i)), s, d)?;
             } else {
                 return Ok(e);
             }
         }
     }
 
-    fn args(&mut self) -> Res<Vec<Arg>> {
+    pub(super) fn args(&mut self) -> Res<Vec<Arg>> {
         self.need("(")?;
         let mut args = Vec::new();
         while !self.is(")") {
@@ -198,7 +198,7 @@ impl Parser {
                 self.next();
                 let mut fields = Vec::new();
                 while !self.is("}") {
-                    let n = self.name("the name of a field")?;
+                    let n = self.field_name()?;
                     self.need(":")?;
                     fields.push((n, self.expr()?));
                     if !self.eat(",") {
@@ -259,6 +259,19 @@ impl Parser {
             },
             _ => self.unexpected("a value"),
         }
+    }
+
+    /// A name, or a text for names that are no words, such as `"Content-Type"`.
+    fn field_name(&mut self) -> Res<Name> {
+        let span = self.span();
+        if let Tok::Text(pieces) = &self.token().tok
+            && let [Piece::Plain(text)] = pieces.as_slice()
+        {
+            let text = text.clone();
+            self.next();
+            return Ok(Name { text, span });
+        }
+        self.name("the name of a field")
     }
 
     fn text_parts(&mut self, pieces: Vec<Piece>, whole: Span) -> Res<(Vec<Part>, usize)> {

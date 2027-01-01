@@ -9,6 +9,10 @@
 //! The compiled program is saved too, named by its hash. Work that started on an older
 //! version finds the same instructions at the same places when it goes on.
 
+mod outside;
+
+pub use outside::*;
+
 use crate::ast::{BinOp, Policy, RouteKind};
 use crate::value::{Type, Value};
 use serde::{Deserialize, Serialize};
@@ -91,7 +95,21 @@ pub enum Op {
     Act {
         action: String,
         read: bool,
+        /// The names of its inputs. `None` for the `send` of the built-in chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inputs: Option<Vec<String>>,
     },
+    /// Reaches another service from inside the code of an action. An empty name marks an
+    /// input without one.
+    Call {
+        what: String,
+        names: Vec<String>,
+    },
+    Index,
+    /// Ends the code with the value on the stack.
+    Give,
+    /// Ends the code as failed, with the text on the stack as the reason.
+    Fail,
     Think,
     Wait,
     CancelAll,
@@ -143,6 +161,9 @@ pub struct Program {
     pub data: Vec<DataDef>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<AgentDef>,
+    /// Left out when empty, so that programs saved by older versions keep their hash.
+    #[serde(default, skip_serializing_if = "Outside::is_empty")]
+    pub outside: Outside,
 }
 
 /// An AI model, and where it runs. Holds the name of the key's variable, never the key.
@@ -183,6 +204,9 @@ pub struct Rule {
     pub action: String,
     /// Where each input goes. `None` for `_`.
     pub inputs: Vec<Option<usize>>,
+    /// For a tool of an MCP server, whose inputs have names and no fixed order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
     pub cond: Code,
     pub text: String,
     pub line: usize,

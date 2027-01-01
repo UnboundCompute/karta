@@ -33,13 +33,14 @@ impl Checker<'_> {
             "Time" => Type::Time,
             "Person" => Type::Person,
             "Id" => Type::Id,
+            "Json" => Type::Json,
             "Money" => return self.wrong(t.name.span, "Money is not supported yet"),
             "Stream" => return self.wrong(t.name.span, "Streams are not supported yet"),
             other => {
                 return self.wrong_hint(
                     t.name.span,
                     format!("There is no type `{other}`"),
-                    "The types are Text, Int, Bool, Duration, Time, Person, Id, List and Option",
+                    "The types are Text, Int, Bool, Duration, Time, Person, Id, Json, List and Option",
                 );
             }
         };
@@ -109,6 +110,12 @@ impl Checker<'_> {
     pub(super) fn reads_data(&mut self, span: Span) {
         if let Place::Plain(what) = self.place {
             self.wrong(span, format!("{what} cannot read data yet"));
+        } else if self.place == Place::Outside {
+            self.wrong_hint(
+                span,
+                "The code of an action cannot use data",
+                "Give the action what it needs as an input",
+            );
         }
     }
 

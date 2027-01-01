@@ -23,6 +23,21 @@ impl Checker<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt) -> bool {
+        if self.place == Place::Outside
+            && matches!(
+                s.kind,
+                StmtKind::CancelAll
+                    | StmtKind::CancelName(_)
+                    | StmtKind::CancelSelf
+                    | StmtKind::Do { .. }
+            )
+        {
+            self.wrong(
+                s.span,
+                "The code of an action only reaches other services. It has no work",
+            );
+            return false;
+        }
         match &s.kind {
             StmtKind::Let {
                 name,
@@ -113,7 +128,37 @@ impl Checker<'_> {
                 self.scopes.pop();
             }
             StmtKind::Return => {
+                if let Some((ty, false)) = &self.known.gives
+                    && *ty != Type::Unit
+                {
+                    let what = a(ty);
+                    self.wrong(s.span, format!("`return` must give {what} here"));
+                }
                 self.op(Op::Return);
+                return true;
+            }
+            StmtKind::Give(e) => {
+                match self.known.gives.clone() {
+                    Some((Type::Unit, _)) => {
+                        self.value(e);
+                        self.wrong_hint(
+                            s.span,
+                            "This code gives nothing, so `return` takes no value here",
+                            "An action that gives something says so: `action NAME(...) -> Text`",
+                        );
+                    }
+                    Some((ty, _)) => self.want(e, &ty, "What this gives"),
+                    None => {
+                        self.value(e);
+                        self.wrong(s.span, "`return` takes no value here");
+                    }
+                }
+                self.op(Op::Give);
+                return true;
+            }
+            StmtKind::Fail(e) => {
+                self.want(e, &Type::Text, "The reason after `fail`");
+                self.op(Op::Fail);
                 return true;
             }
             StmtKind::Wait(e) => {
@@ -198,7 +243,10 @@ impl Checker<'_> {
     /// result.
     pub(super) fn discard(&mut self, e: &Expr) -> Type {
         let t = match &e.kind {
-            ExprKind::Call(f, args) if self.as_action(f).is_some() => self.action(f, args, false),
+            ExprKind::Call(f, args) if self.as_action(f).is_some() => {
+                let name = self.as_action(f).unwrap_or_default();
+                self.action(&name, f, args, false)
+            }
             ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, false),
             ExprKind::Think(..) => {
                 self.expr(e);
@@ -221,7 +269,14 @@ impl Checker<'_> {
         if let ExprKind::Call(f, _) = &e.kind
             && !matches!(t, Type::Unit | Type::Any)
         {
-            self.wrong(f.span, "The value this gives is not used");
+            match t {
+                Type::Action(_) => self.wrong_hint(
+                    f.span,
+                    "Nothing looks at how this ends",
+                    "Add `?` to fail with it, or use `match`",
+                ),
+                _ => self.wrong(f.span, "The value this gives is not used"),
+            };
         }
         self.op(Op::Pop);
         t

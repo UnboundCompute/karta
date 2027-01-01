@@ -8,11 +8,14 @@ mod agent;
 mod call;
 mod code;
 mod data;
+mod deeds;
 mod expr;
 mod matching;
 mod methods;
 mod model;
 mod names;
+mod outside;
+mod reach;
 mod rules;
 mod stmt;
 mod words;
@@ -37,16 +40,6 @@ pub fn event_fields(event: &str) -> Option<Vec<(&'static str, Type)>> {
 }
 pub fn action_inputs(action: &str) -> Option<Vec<(&'static str, Type)>> {
     (action == "send").then(|| vec![("to", Type::Person), ("text", Type::Text)])
-}
-
-fn event_type(event: &str) -> Type {
-    match event_fields(event) {
-        Some(fs) => Type::Record(
-            event.into(),
-            fs.into_iter().map(|(n, t)| (n.into(), t)).collect(),
-        ),
-        None => Type::Any,
-    }
 }
 
 /// Builds a program from source text. Role files are looked up from `folder`.
@@ -77,6 +70,7 @@ fn compile_here(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
         lambda: 0,
         code: Code::default(),
         scopes: Vec::new(),
+        known: outside::Known::default(),
     };
     let program = c.file(&file);
     let mut errors = c.errors;
@@ -100,6 +94,8 @@ enum Place {
     Condition,
     Case,
     Work,
+    /// The code of an action or a webhook. It reaches other services and nothing else.
+    Outside,
 }
 
 struct Var {
@@ -132,6 +128,7 @@ struct Checker<'a> {
     lambda: usize,
     code: Code,
     scopes: Vec<Vec<Var>>,
+    known: outside::Known,
 }
 
 impl Checker<'_> {
@@ -186,6 +183,7 @@ impl Checker<'_> {
                 self.wrong(n.span, format!("`{}` is already in use", n.text));
             }
         }
+        self.known(&file.outside);
         self.unique(
             file.models
                 .iter()
@@ -230,6 +228,7 @@ impl Checker<'_> {
                 self.data_def(d, Some(&a.name.text), &agents);
             }
         }
+        let outside = self.outside(&file.outside);
         let forbids = file.forbids.iter().map(|r| self.rule(r)).collect();
         let agents: Vec<AgentDef> = file.agents.iter().map(|a| self.agent(a)).collect();
         if file.agents.is_empty() && self.errors.is_empty() {
@@ -251,6 +250,16 @@ impl Checker<'_> {
                 }
             }
         }
+        for n in file.outside.hooks.iter().map(|h| &h.name) {
+            let mut routes = file.agents.iter().flat_map(|a| &a.routes);
+            if !routes.any(|r| r.pattern.event.text == n.text) && !file.agents.is_empty() {
+                self.wrong_hint(
+                    n.span,
+                    format!("No agent receives `{}`, so nothing handles it", n.text),
+                    "Add `receives` to an agent, or remove the event",
+                );
+            }
+        }
         Program {
             format: FORMAT,
             name: self.source.name.clone(),
@@ -258,6 +267,7 @@ impl Checker<'_> {
             data: std::mem::take(&mut self.data),
             forbids,
             agents,
+            outside,
         }
     }
 

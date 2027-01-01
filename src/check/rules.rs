@@ -1,6 +1,7 @@
 //! What decides if something may happen: `allow`, `forbid` and the conditions of `receives`.
 
-use super::{Checker, Place, action_inputs, event_type};
+use super::deeds::From;
+use super::{Checker, Place};
 use crate::ast::*;
 use crate::program::*;
 use crate::value::{Type, Value};
@@ -36,7 +37,7 @@ impl Checker<'_> {
 
     pub(super) fn route(&mut self, r: &ast::Route) -> program::Route {
         let what = "The condition of `receives`";
-        let ty = event_type(&r.pattern.event.text);
+        let ty = self.event_type(&r.pattern.event.text);
         let is_start = r.kind == RouteKind::StartsOn;
         let (key_name, key_type) = self
             .agent
@@ -123,23 +124,31 @@ impl Checker<'_> {
     pub(super) fn rule(&mut self, r: &ast::Rule) -> program::Rule {
         self.begin(Place::Rule);
         let mut inputs = Vec::new();
+        let mut names = Vec::new();
         let action = &r.action.text;
-        match action_inputs(action).filter(|_| self.used.contains(action)) {
+        let params = r.params.as_deref().unwrap_or_default();
+        match self.deed(action) {
             None => {
                 self.unknown(r.action.span, action, "action");
-                for n in r.params.iter().flatten().flatten() {
+                for n in params.iter().flatten() {
                     self.declare(n, Type::Any, false);
                 }
             }
-            Some(expected) => {
-                if let Some(params) = &r.params {
-                    if params.len() != expected.len() {
-                        self.input_count(r.action.span, action, &expected, params.len());
-                    }
-                    for (i, p) in params.iter().enumerate() {
-                        let ty = expected.get(i).map_or(Type::Any, |(_, t)| t.clone());
-                        inputs.push(p.as_ref().map(|n| self.declare(n, ty, false)));
-                    }
+            // Only the server knows the inputs of its tools, so they are found by name.
+            Some(deed) if deed.from == From::Server => {
+                for n in params.iter().flatten() {
+                    inputs.push(Some(self.declare(n, Type::Json, false)));
+                    names.push(n.text.clone());
+                }
+            }
+            Some(deed) => {
+                let expected = deed.wanted();
+                if r.params.is_some() && !(deed.least()..=expected.len()).contains(&params.len()) {
+                    self.input_count(r.action.span, action, &expected, params.len());
+                }
+                for (i, p) in params.iter().enumerate() {
+                    let ty = expected.get(i).map_or(Type::Any, |(_, t)| t.clone());
+                    inputs.push(p.as_ref().map(|n| self.declare(n, ty, false)));
                 }
             }
         }
@@ -149,6 +158,7 @@ impl Checker<'_> {
             allow: r.allow,
             action: action.clone(),
             inputs,
+            names,
             cond,
             text: self.source.text[r.span.start..r.span.end].to_string(),
             line: self.source.line_col(r.span.start).0,
@@ -181,7 +191,7 @@ fn mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Record(fs) => fs.iter().any(|(_, e)| mentions(e, name)),
         ExprKind::Field(e, _) | ExprKind::Lambda(_, e) => mentions(e, name),
         ExprKind::Not(e) | ExprKind::Neg(e) | ExprKind::Try(e) => mentions(e, name),
-        ExprKind::Bin(_, a, b) => mentions(a, name) || mentions(b, name),
+        ExprKind::Bin(_, a, b) | ExprKind::Index(a, b) => mentions(a, name) || mentions(b, name),
         ExprKind::Call(f, args) => {
             mentions(f, name) || args.iter().any(|a| mentions(&a.value, name))
         }
