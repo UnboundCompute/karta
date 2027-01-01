@@ -442,6 +442,7 @@ impl Dice {
 const WORDS: &[&str] = &[
     "model",
     "claude",
+    "openai",
     "openai_compatible",
     "key",
     "timeout",
@@ -671,9 +672,10 @@ fn models_are_read_with_their_settings() {
         "model Main = claude(\"claude-opus-5-6\")
 model Local = openai_compatible(\"http://localhost:11434/v1/\", \"llama-3.3:70b\",)
 model Other = openai_compatible(\"https://host/v1\", \"org/Some-Model-4x7B-Instruct\",
-  key: \"MY_KEY_2\", timeout: 90.seconds, max_tokens: 500)",
+  key: \"MY_KEY_2\", timeout: 90.seconds, max_tokens: 500)
+model Gpt = openai(\"gpt-6-luna\", timeout: 60.seconds)",
     ));
-    let [main, local, other] = &program.models[..] else {
+    let [main, local, other, gpt] = &program.models[..] else {
         panic!("{:?}", program.models);
     };
     assert_eq!(main.provider, Provider::Claude);
@@ -687,6 +689,10 @@ model Other = openai_compatible(\"https://host/v1\", \"org/Some-Model-4x7B-Instr
     assert_eq!(other.model, "org/Some-Model-4x7B-Instruct");
     assert_eq!(other.key.as_deref(), Some("MY_KEY_2"));
     assert_eq!((other.max_tokens, other.timeout), (500, 90_000));
+    assert_eq!(gpt.provider, Provider::OpenAi);
+    assert_eq!(gpt.key.as_deref(), Some("OPENAI_API_KEY"));
+    assert_eq!((gpt.max_tokens, gpt.timeout), (16_000, 60_000));
+    assert_eq!(gpt.host(), "api.openai.com");
 }
 
 #[test]
@@ -726,6 +732,9 @@ fn wrong_models_are_refused() {
         ("claude(\"m\", timeout: 2.pounds)", "This is not a unit"),
         ("claude(\"m\", max_tokens: \"5\")", "`max_tokens` must be a"),
         ("claude(\"m\", max_tokens: 0)", "`max_tokens` must be from"),
+        ("openai()", "`openai` takes one text"),
+        ("openai(\"https://host\", \"m\")", "`openai` takes one text"),
+        ("openai(\"m\", key: \"A_KEY\")", "`openai` takes no `key`"),
         ("openai_compatible(\"m\")", "`openai_compatible` takes two"),
     ] {
         let got = errors(&models(&format!("model Main = {settings}")));

@@ -252,21 +252,24 @@ impl Checker<'_> {
     /// Errors here never repeat a value: it may be a key in the wrong place.
     fn model(&mut self, m: &ModelDecl) -> Option<ModelDef> {
         let before = self.errors.len();
-        let claude = match m.provider.text.as_str() {
-            "claude" => true,
-            "openai_compatible" => false,
+        let provider = m.provider.text.as_str();
+        // A service with a fixed address has a fixed variable for its key too.
+        let fixed = match provider {
+            "claude" => Some((Provider::Claude, model::CLAUDE_KEY, "claude-opus-5-6")),
+            "openai" => Some((Provider::OpenAi, model::OPENAI_KEY, "gpt-6-luna")),
+            "openai_compatible" => None,
             _ => {
                 self.wrong_hint(
                     m.provider.span,
                     "This version does not know this provider of models",
-                    "Use `claude(\"model\")` or `openai_compatible(\"address\", \"model\")`",
+                    "Use `claude(\"model\")`, `openai(\"model\")` or `openai_compatible(\"address\", \"model\")`",
                 );
                 return None;
             }
         };
         let mut plain = Vec::new();
-        let mut key = claude.then(|| model::CLAUDE_KEY.to_string());
-        let mut max_tokens = if claude { 16_000 } else { 4096 };
+        let mut key = fixed.as_ref().map(|f| f.1.to_string());
+        let mut max_tokens = if fixed.is_some() { 16_000 } else { 4096 };
         let mut timeout = 5 * 60_000;
         let mut seen = BTreeSet::new();
         for s in &m.settings {
@@ -305,11 +308,12 @@ impl Checker<'_> {
                         "Write `timeout: 2.minutes`, for example",
                     );
                 }
-                ("key", _) if claude => {
+                ("key", _) if fixed.is_some() => {
+                    let variable = fixed.as_ref().map_or("", |f| f.1);
                     self.wrong_hint(
                         name.span,
-                        "`claude` takes no `key`",
-                        "It always uses the key in the environment variable ANTHROPIC_API_KEY",
+                        format!("`{provider}` takes no `key`"),
+                        format!("It always uses the key in the environment variable {variable}"),
                     );
                 }
                 ("key", Literal::Text(v)) if secret::is_variable(v) => key = Some(v.clone()),
@@ -324,7 +328,7 @@ impl Checker<'_> {
                     self.wrong_hint(
                         name.span,
                         "A model has no setting with this name",
-                        if claude {
+                        if fixed.is_some() {
                             "The settings are `max_tokens` and `timeout`"
                         } else {
                             "The settings are `key`, `max_tokens` and `timeout`"
@@ -333,19 +337,19 @@ impl Checker<'_> {
                 }
             }
         }
-        let (wanted, hint) = if claude {
-            (1, "Write `claude(\"claude-opus-5-6\")`, for example")
+        let (wanted, hint) = if let Some((_, _, example)) = &fixed {
+            (1, format!("Write `{provider}(\"{example}\")`, for example"))
         } else {
             (
                 2,
-                "Write `openai_compatible(\"https://host/v1\", \"model\")`, for example",
+                "Write `openai_compatible(\"https://host/v1\", \"model\")`, for example".into(),
             )
         };
         if plain.len() != wanted {
-            let message = if claude {
-                "`claude` takes one text: the name of a model"
+            let message = if fixed.is_some() {
+                format!("`{provider}` takes one text: the name of a model")
             } else {
-                "`openai_compatible` takes two texts: an address and the name of a model"
+                "`openai_compatible` takes two texts: an address and the name of a model".into()
             };
             self.wrong_hint(m.provider.span, message, hint);
             return None;
@@ -362,19 +366,20 @@ impl Checker<'_> {
                     );
                 }
                 _ => {
-                    self.wrong_hint(s.span, "This must be a text", hint);
+                    self.wrong_hint(s.span, "This must be a text", hint.clone());
                 }
             }
         }
-        let provider = match texts.first() {
-            Some((url, span)) if !claude => {
+        let provider = match (fixed, texts.first()) {
+            (Some((provider, ..)), _) => provider,
+            (None, Some((url, span))) => {
                 let url = url.trim_end_matches('/');
                 if let Err((message, hint)) = model::address(url) {
                     self.wrong_hint(*span, message, hint);
                 }
                 Provider::OpenAiCompatible(url.into())
             }
-            _ => Provider::Claude,
+            (None, None) => return None,
         };
         let (name, span) = *texts.last()?;
         let fits = (1..=200).contains(&name.len()) && name.chars().all(|c| c.is_ascii_graphic());

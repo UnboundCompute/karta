@@ -34,6 +34,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     c.args(args)
         .current_dir(dir)
         .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
         .env("KARTA_TEST_KEY", KEY)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

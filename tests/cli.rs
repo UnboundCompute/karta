@@ -20,6 +20,7 @@ fn start(dir: &Path, args: &[&str], keys: &[(&str, &str)]) -> Child {
         .args(args)
         .current_dir(dir)
         .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
         .env_remove(VARIABLE)
         // Nobody listens there. A proxy from the environment must not be used.
         .env("ALL_PROXY", "http://127.0.0.1:1")
@@ -224,6 +225,20 @@ fn a_missing_key_stops_the_start() {
         "{out}"
     );
     assert!(!out.contains(KEY) && !on_disk(&dir, KEY));
+    // A key for one service is not taken for another.
+    let text = std::fs::read_to_string(example()).unwrap();
+    let text = text.replace("claude(\"claude-opus-5-6\")", "openai(\"gpt-6-luna\")");
+    example_at(&dir, &Server::start([]), "");
+    std::fs::write(dir.join("helper.kr"), text).unwrap();
+    let (_, err, ok) = karta_with(&dir, &["run", "helper.kr"], &keys, "");
+    assert!(!ok && err.contains("OPENAI_API_KEY is not set"), "{err}");
+    let keys = [("OPENAI_API_KEY", KEY)];
+    let (out, err, ok) = karta_with(&dir, &["run", "helper.kr"], &keys, "");
+    assert!(ok, "{err}");
+    assert!(
+        out.contains("sent to api.openai.com, with the key in OPENAI_API_KEY."),
+        "{out}"
+    );
 }
 
 #[test]

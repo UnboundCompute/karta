@@ -236,7 +236,7 @@ impl Model {
         let number = |w: &str| w.len() <= 9 && w.bytes().all(|b| b.is_ascii_digit() || b == b'_');
         match self.sign {
             _ if !self.values => true,
-            '=' => ["claude", "openai_compatible"].contains(&word),
+            '=' => ["claude", "openai", "openai_compatible"].contains(&word),
             '(' | ',' => ["key", "max_tokens", "timeout"].contains(&word),
             ':' => ["max_tokens", "timeout"].contains(&self.word.as_str()) && number(word),
             '.' => number(&self.word) && crate::parser::unit_ms(word).is_some(),

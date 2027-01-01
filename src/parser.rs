@@ -359,7 +359,7 @@ impl Parser {
         self.next();
         let name = self.name("the name of the model")?;
         self.need("=")?;
-        let provider = self.name("`claude` or `openai_compatible`")?;
+        let provider = self.name("`claude`, `openai` or `openai_compatible`")?;
         self.need("(")?;
         let mut settings = Vec::new();
         while !self.is(")") {

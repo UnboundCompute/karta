@@ -6,7 +6,7 @@ mod common;
 use common::server::{Reply, Request, Server, chat, say};
 use common::{agent, compile};
 use karta::adapters::{Model, ModelRequest, ModelResult, Thought, Usage};
-use karta::model::{Claude, OpenAiCompatible, Providers};
+use karta::model::{Claude, OpenAi, OpenAiCompatible, Providers};
 use karta::program::ModelDef;
 use karta::secret::Secret;
 use serde_json::{Value as Json, json};
@@ -141,6 +141,43 @@ fn openai_gets_a_system_and_a_user_message() {
             ],
         })
     );
+}
+
+#[test]
+fn openai_itself_gets_the_names_its_newer_models_want() {
+    let at = |s: &Server| OpenAi::at(&def(), key(), &format!("{}/v1", s.url())).unwrap();
+    let (thought, seen) = ask(|s| Box::new(at(s)), vec![chat("Hello")]);
+    assert_eq!(thought.result, answer("Hello"));
+    assert!(thought.usage.is_some());
+    assert_eq!(seen[0].path, "POST /v1/chat/completions HTTP/1.1");
+    let bearer = format!("Bearer {KEY}");
+    assert_eq!(seen[0].header("authorization"), Some(bearer.as_str()));
+    assert_eq!(
+        seen[0].body,
+        json!({
+            "model": "test-model",
+            "max_completion_tokens": 16000,
+            "stream": false,
+            "store": false,
+            "messages": [
+                { "role": "developer", "content": "Be kind." },
+                { "role": "user", "content": "Hi" },
+            ],
+        })
+    );
+    // Trying again does not help when the money is used up.
+    for code in [
+        "credit_balance_exhausted",
+        "organization_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+    ] {
+        let spent = json!({ "error": { "type": "insufficient_quota", "code": code } });
+        let (thought, seen) = ask(|s| Box::new(at(s)), vec![say(429, spent), chat("no")]);
+        assert!(why(&thought).contains(code));
+        assert_eq!(seen.len(), 1);
+    }
 }
 
 #[test]

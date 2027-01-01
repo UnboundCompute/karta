@@ -163,6 +163,7 @@ pub struct ModelDef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Provider {
     Claude,
+    OpenAi,
     /// Anything that understands the chat completions of OpenAI, at this address.
     OpenAiCompatible(String),
 }

@@ -15,7 +15,9 @@ use std::time::Duration;
 use ureq::http::{HeaderValue, Uri};
 
 pub const CLAUDE_KEY: &str = "ANTHROPIC_API_KEY";
+pub const OPENAI_KEY: &str = "OPENAI_API_KEY";
 const CLAUDE: &str = "https://api.anthropic.com";
+const OPENAI: &str = "https://api.openai.com/v1";
 const CLAUDE_VERSION: &str = "2026-10-21";
 
 /// Checks the address of a service. Gives what is wrong with it and a hint, neither of which
@@ -61,6 +63,7 @@ impl ModelDef {
     pub fn host(&self) -> String {
         let url = match &self.provider {
             Provider::Claude => CLAUDE,
+            Provider::OpenAi => OPENAI,
             Provider::OpenAiCompatible(url) => url,
         };
         let host = address(url).ok();
@@ -94,7 +97,8 @@ impl Providers {
             };
             let model: Box<dyn Model> = match (&def.provider, key) {
                 (Provider::Claude, Some(key)) => Box::new(Claude::new(def, key)),
-                (Provider::Claude, None) => {
+                (Provider::OpenAi, Some(key)) => Box::new(OpenAi::new(def, key)),
+                (Provider::Claude | Provider::OpenAi, None) => {
                     return Err(format!("The model `{}` has no key.", def.name));
                 }
                 (Provider::OpenAiCompatible(url), key) => {
@@ -277,29 +281,72 @@ fn read_claude(reply: &Json) -> Thought {
     Thought { result, usage }
 }
 
-/// Any service with the chat completions of OpenAI, such as a server on this machine.
+/// OpenAI itself, over Chat Completions.
+pub struct OpenAi(Common);
+
+impl OpenAi {
+    pub fn new(def: &ModelDef, key: Secret) -> OpenAi {
+        Self::at(def, key, OPENAI).expect("a fixed address")
+    }
+
+    /// The same service at another address, for a test. Nothing in a program leads to this.
+    pub fn at(def: &ModelDef, key: Secret, url: &str) -> Result<OpenAi, String> {
+        openai(def, url, Some(key)).map(OpenAi)
+    }
+}
+
+impl Model for OpenAi {
+    fn think(&self, request: &ModelRequest) -> Thought {
+        let Some(messages) = messages(request, "developer") else {
+            return empty();
+        };
+        // Its newer models refuse `max_tokens`. This limit counts their reasoning too.
+        self.0.ask(
+            &json!({
+                "model": self.0.model,
+                "max_completion_tokens": self.0.max_tokens,
+                "messages": messages,
+                "stream": false,
+                "store": false,
+            }),
+            read_openai,
+        )
+    }
+}
+
+fn openai(def: &ModelDef, url: &str, key: Option<Secret>) -> Result<Common, String> {
+    let url = endpoint(url, "chat/completions")?;
+    let bearer = key.iter().map(|k| ("authorization", k.header("Bearer ")));
+    let headers = bearer.collect();
+    Ok(Common::new(def, url, headers, key))
+}
+
+/// The role goes first, under the name the service has for instructions. `None` if there is
+/// nothing to ask.
+fn messages(request: &ModelRequest, instructions: &str) -> Option<Vec<Json>> {
+    let (role, question) = split(request);
+    if question.trim().is_empty() {
+        return None;
+    }
+    let role = role.map(|r| json!({ "role": instructions, "content": r }));
+    let question = json!({ "role": "user", "content": question });
+    Some(role.into_iter().chain([question]).collect())
+}
+
+/// Any other service with the chat completions of OpenAI, such as a server on this machine.
 pub struct OpenAiCompatible(Common);
 
 impl OpenAiCompatible {
     pub fn new(def: &ModelDef, url: &str, key: Option<Secret>) -> Result<Self, String> {
-        let url = endpoint(url, "chat/completions")?;
-        let bearer = key.iter().map(|k| ("authorization", k.header("Bearer ")));
-        let headers = bearer.collect();
-        Ok(Self(Common::new(def, url, headers, key)))
+        openai(def, url, key).map(Self)
     }
 }
 
 impl Model for OpenAiCompatible {
     fn think(&self, request: &ModelRequest) -> Thought {
-        let (role, question) = split(request);
-        if question.trim().is_empty() {
+        let Some(messages) = messages(request, "system") else {
             return empty();
-        }
-        let mut messages = Vec::new();
-        if let Some(role) = role {
-            messages.push(json!({ "role": "system", "content": role }));
-        }
-        messages.push(json!({ "role": "user", "content": question }));
+        };
         let body = json!({
             "model": self.0.model,
             "max_tokens": self.0.max_tokens,

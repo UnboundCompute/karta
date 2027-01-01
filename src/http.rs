@@ -123,7 +123,15 @@ impl Http {
         // Waiting does not help when the money is used up.
         let spent = matches!(
             kind,
-            Some("insufficient_quota" | "enforced_spend_limit_reached")
+            Some(
+                "insufficient_quota"
+                    | "enforced_spend_limit_reached"
+                    | "credit_balance_exhausted"
+                    | "organization_spend_limit_exceeded"
+                    | "project_spend_limit_exceeded"
+                    | "api_key_spend_limit_exceeded"
+                    | "organization_usage_limit_exceeded"
+            )
         );
         let mut why = format!("The AI service answered with error {status}");
         if let Some(kind) = kind {
@@ -194,6 +202,12 @@ fn error_kind(body: &[u8]) -> Option<&'static str> {
         "timeout_error",
         "overloaded_error",
         "insufficient_quota",
+        "credit_balance_exhausted",
+        "organization_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+        "slow_down",
         "rate_limit_exceeded",
         "invalid_api_key",
         "model_not_found",
