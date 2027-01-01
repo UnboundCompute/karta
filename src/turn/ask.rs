@@ -59,7 +59,7 @@ impl Turn<'_> {
 
     /// Records go to the AI with their fields, as the person for whom this runs may see them.
     fn add(&mut self, f: &mut Frame, question: &mut Question, parts: Vec<Value>) -> Res<()> {
-        match self.open(f, Value::Context(parts))? {
+        match self.open_ids(f, Value::Context(parts))? {
             Value::Context(parts) => question.add(&parts),
             other => question.add(&[other]),
         }
@@ -75,6 +75,7 @@ impl Turn<'_> {
         let asker = Asker {
             agent: who.agent,
             work: who.work,
+            event: who.event,
         };
         Ok(self.desk.ask(asker, question)?)
     }
@@ -106,7 +107,7 @@ impl Turn<'_> {
                 question.tools.push(ToolInfo {
                     name: name.clone(),
                     what: tool.what.clone(),
-                    inputs: Shape::inputs(&tool.inputs).schema(),
+                    inputs: Shape::inputs(&tool.inputs, &self.program.data).schema(),
                 });
             }
         }
@@ -155,6 +156,7 @@ impl Turn<'_> {
             person,
             event: who.event.unwrap_or(i64::MAX),
             last: self.desk.settings.of(who.kind).chat_context,
+            keeper: self.secret_keeper(),
         };
         let text = ai::history(self.desk, &of)?;
         self.spend(text.len() / 16)?;

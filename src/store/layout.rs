@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS karta_thinks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, work INTEGER NOT NULL, model TEXT NOT NULL,
   request TEXT NOT NULL,
   -- asked, tools while it uses some, answered or dropped
-  state TEXT NOT NULL, answer TEXT, agent INTEGER);
+  state TEXT NOT NULL, answer TEXT, agent INTEGER, event INTEGER);
 CREATE INDEX IF NOT EXISTS karta_thinks_open ON karta_thinks(id) WHERE state = 'asked';
 CREATE INDEX IF NOT EXISTS karta_thinks_work ON karta_thinks(work);
 -- What each AI call used, also one whose answer came too late. A call that a crash cut off
@@ -126,12 +126,13 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 6] = [
+const ADDED: [(&str, &str, &str); 7] = [
     ("karta_events", "frame", "TEXT"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
     ("karta_work", "result", "TEXT"),
     ("karta_thinks", "agent", "INTEGER"),
+    ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
 ];
 

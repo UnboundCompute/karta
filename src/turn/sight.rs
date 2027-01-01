@@ -7,10 +7,18 @@ use super::{Res, Turn, Who, error};
 use crate::program::{DataDef, FIRST_SLOT, SeenBy};
 use crate::records::private;
 use crate::records::table::Row;
+use crate::store::Fault;
 use crate::value::Value;
 
 /// A record inside a record is shown with its fields, and one further inside only by name.
 const INSIDE: usize = 2;
+
+/// Who gets to see something, and whether with the ids of the records.
+#[derive(Clone, Copy)]
+struct To<'p> {
+    person: Option<&'p str>,
+    ids: bool,
+}
 
 impl<'a> Turn<'a> {
     /// The person for whom this code runs. Rules and code that nobody has asked for run for
@@ -97,10 +105,39 @@ impl<'a> Turn<'a> {
         self.open_for(f, v, person.as_deref())
     }
 
+    /// The same with the id of each record, for the AI and for code outside, which give a
+    /// record back by its id.
+    pub(super) fn open_ids(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
+        let person = self.viewer()?;
+        self.opened(f, v, person.as_deref(), true)
+    }
+
+    /// Fails unless every record in this value is there, for the one for whom this runs. The
+    /// AI gave the ids, so it may be told, but not whether a hidden record exists.
+    pub(crate) fn check_refs(&mut self, v: &Value) -> Res<()> {
+        match v {
+            Value::Ref(data, id) => match self.follow(data, id) {
+                Err(Fault::Error(_)) => {
+                    let short = self.def(data)?.short();
+                    error(format!("There is no `{short}` with the id {id}"))
+                }
+                other => other.map(drop),
+            },
+            Value::List(items) => items.iter().try_for_each(|v| self.check_refs(v)),
+            Value::Record(all) => all.iter().try_for_each(|(_, v)| self.check_refs(v)),
+            Value::Variant(_, Some(v)) => self.check_refs(v),
+            _ => Ok(()),
+        }
+    }
+
     /// The same, as this person may see it. A list leaves out what they may not see. A single
     /// record that they may not see is an error.
     pub fn open_for(&mut self, f: &mut Frame, v: Value, person: Option<&str>) -> Res<Value> {
-        match self.shown(f, v, person, 0)? {
+        self.opened(f, v, person, false)
+    }
+
+    fn opened(&mut self, f: &mut Frame, v: Value, person: Option<&str>, ids: bool) -> Res<Value> {
+        match self.shown(f, v, To { person, ids }, 0)? {
             Some(v) => self.checked(v),
             None => error(match person {
                 Some(p) => format!("`{p}` may not see this record"),
@@ -109,32 +146,29 @@ impl<'a> Turn<'a> {
         }
     }
 
-    fn shown(
-        &mut self,
-        f: &mut Frame,
-        v: Value,
-        person: Option<&str>,
-        depth: usize,
-    ) -> Res<Option<Value>> {
+    fn shown(&mut self, f: &mut Frame, v: Value, to: To, depth: usize) -> Res<Option<Value>> {
         Ok(Some(match v {
             Value::Ref(data, id) if depth < INSIDE => {
                 // This also fails if the record is gone, or hidden from who this runs for.
                 let def = self.def(&data)?;
                 let row = match self.follow(&data, &id) {
                     Ok((_, row)) => row,
-                    Err(crate::store::Fault::Error(_)) if depth > 0 => {
+                    Err(Fault::Error(_)) if depth > 0 => {
                         return Ok(Some(Value::Ref(data, id)));
                     }
                     Err(e) => return Err(e),
                 };
-                if !self.sees(def, &row, person)? {
+                if !self.sees(def, &row, to.person)? {
                     return Ok((depth > 0).then_some(Value::Ref(data, id)));
                 }
                 let mut fields = Vec::new();
+                if to.ids && def.field("id").is_none() {
+                    fields.extend(row.always("id").map(|v| ("id".into(), v)));
+                }
                 for (i, v) in row.values.into_iter().enumerate() {
                     self.note_private(def, i, &v)?;
                     self.mark(f, def, &id, &def.fields[i].0)?;
-                    let v = match self.shown(f, v.clone(), person, depth + 1)? {
+                    let v = match self.shown(f, v.clone(), to, depth + 1)? {
                         Some(v) => v,
                         None => v,
                     };
@@ -150,28 +184,28 @@ impl<'a> Turn<'a> {
             Value::List(items) => {
                 let mut out = Vec::new();
                 for v in items {
-                    out.extend(self.shown(f, v, person, depth)?);
+                    out.extend(self.shown(f, v, to, depth)?);
                 }
                 Value::List(out)
             }
             Value::Context(items) => {
                 let mut out = Vec::new();
                 for v in items {
-                    match self.shown(f, v, person, depth)? {
+                    match self.shown(f, v, to, depth)? {
                         Some(v) => out.push(v),
                         None => return Ok(None),
                     }
                 }
                 Value::Context(out)
             }
-            Value::Variant(n, Some(v)) => match self.shown(f, *v, person, depth)? {
+            Value::Variant(n, Some(v)) => match self.shown(f, *v, to, depth)? {
                 Some(v) => Value::Variant(n, Some(Box::new(v))),
                 None => return Ok(None),
             },
             Value::Record(fields) => {
                 let mut out = Vec::new();
                 for (n, v) in fields {
-                    match self.shown(f, v, person, depth)? {
+                    match self.shown(f, v, to, depth)? {
                         Some(v) => out.push((n, v)),
                         None => return Ok(None),
                     }

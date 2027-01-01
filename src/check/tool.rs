@@ -31,38 +31,16 @@ impl<'a> Checker<'a> {
 
     /// The type of an input that the AI fills in.
     fn input_type(&mut self, ty: &Type, span: Span) {
-        // JOIN(Data): a record of a table is given by its ID, and Karta looks the row up.
-        // `Shape` then needs a form for it: the schema of a text, and a read through the desk.
-        if self.has_row(ty) {
-            self.wrong_hint(
-                span,
-                "A record of data as the input of a tool is not supported yet",
-                "Take one of its fields, and look the record up in the tool",
-            );
-            return;
-        }
         self.shape(ty, span);
-    }
-
-    fn has_row(&self, ty: &Type) -> bool {
-        match ty {
-            Type::Record(name, _) => {
-                let full = self.full_type(name);
-                full.is_some_and(|n| self.data.iter().any(|d| d.name == n))
-            }
-            Type::List(of) | Type::Option(of) => self.has_row(of),
-            _ => false,
-        }
     }
 
     /// What the AI must write to give this type.
     fn shape(&mut self, ty: &Type, span: Span) -> Shape {
-        match Shape::of(ty) {
+        match Shape::of(ty, &self.data) {
             Ok(shape) => shape,
             Err(Type::Any) => Shape::Text,
             Err(part) => {
-                let hint =
-                    "It can give Text, Int, Bool, Person, and lists, options and records of them";
+                let hint = "It can give Text, Int, Decimal, Bool, Person, Id, saved records, and lists, options and types of them";
                 self.wrong_hint(span, format!("The AI cannot give {}", a(&part)), hint);
                 Shape::Text
             }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{FileRef, Shape};
 use crate::adapters::ToolInfo;
+use crate::records::private::Pairs;
 use crate::store::{EngineError, unjson};
 use crate::value::Value;
 
@@ -92,6 +93,19 @@ impl Question {
             });
         }
         unjson(saved)
+    }
+
+    /// The same without private values. Every question goes through this before it is saved.
+    pub fn hidden(&self, pairs: &Pairs) -> Question {
+        let mut q = self.clone();
+        q.role = pairs.hide(&q.role);
+        for part in &mut q.parts {
+            match part {
+                Piece::Text(text) => *text = pairs.hide(text),
+                Piece::File(file) => file.name = pairs.hide(&file.name),
+            }
+        }
+        q
     }
 
     /// About how much there is to read, for the limit on steps.

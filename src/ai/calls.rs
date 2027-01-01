@@ -14,6 +14,7 @@ use super::{Shape, give};
 use crate::adapters::{Call, Calls, ModelResult, Round};
 use crate::gate;
 use crate::program::Program;
+use crate::records::private::Pairs;
 use crate::store::{EngineError, Fault, json, unjson};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
@@ -42,23 +43,33 @@ impl Desk<'_> {
     /// Takes one answer of the AI: gives it to the work, runs the tools it asks for, or asks
     /// again when its form is wrong. An answer for cancelled work is thrown away.
     pub fn take_answer(&self, newest: &Program, think: i64, result: &ModelResult) -> Res<()> {
-        let (state, request, agent, kind): (String, String, i64, String) = self
+        let (state, request, work, event, agent, kind) = self
             .tx
             .prepare_cached(
-                "SELECT t.state, t.request, a.id, a.kind FROM karta_thinks t
+                "SELECT t.state, t.request, w.id, COALESCE(w.event, t.event), a.id, a.kind FROM karta_thinks t
                  LEFT JOIN karta_work w ON w.id = t.work
                  JOIN karta_agents a ON a.id = COALESCE(t.agent, w.agent) WHERE t.id = ?1",
             )?
             .query_row([think], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                let (state, request): (String, String) = (r.get(0)?, r.get(1)?);
+                let (work, event): (Option<i64>, Option<i64>) = (r.get(2)?, r.get(3)?);
+                let (agent, kind): (i64, String) = (r.get(4)?, r.get(5)?);
+                Ok((state, request, work, event, agent, kind))
             })?;
         if state != "asked" {
             return self.log(agent, "A late AI answer was thrown away");
         }
         let question = super::Question::read(&request)?;
+        let who = Who {
+            agent,
+            kind: &kind,
+            work,
+            event,
+            turn: 0,
+        };
         let failed = |why: String| Value::variant("Failed", Some(Value::Text(why)));
         let value = match result {
-            ModelResult::Answer(text) => match question.answer.read_answer(text) {
+            ModelResult::Answer(text) => match self.read_answer(newest, &question, &who, text)? {
                 Ok(v) => Value::variant("Answer", Some(v)),
                 Err(why) => {
                     let rounds = self.rounds(think)?;
@@ -94,6 +105,34 @@ impl Desk<'_> {
             ModelResult::Failed(why) => failed(why.clone()),
         };
         self.end_think(think, value)
+    }
+
+    /// The answer as a value, or what is wrong with it.
+    fn read_answer(
+        &self,
+        newest: &Program,
+        question: &super::Question,
+        who: &Who,
+        text: &str,
+    ) -> Res<Result<Value, String>> {
+        let pairs = self.pairs(who)?;
+        let v = match question.answer.read_answer(text, &pairs) {
+            Ok(v) => v,
+            Err(why) => return Ok(Err(why)),
+        };
+        match Turn::new(self, newest, newest, Some(*who)).check_refs(&v) {
+            Ok(()) => Ok(Ok(v)),
+            Err(Fault::Error(why)) => Ok(Err(why)),
+            Err(Fault::Engine(e)) => Err(e),
+        }
+    }
+
+    /// The private values of this work, or of the cases of this event.
+    fn pairs(&self, who: &Who) -> Res<Pairs> {
+        Ok(match who.work.or(who.event.map(|e| -e)) {
+            Some(keeper) => Pairs::of(self.tx, keeper)?,
+            None => Pairs::default(),
+        })
     }
 
     /// What happened in this AI call so far.
@@ -163,8 +202,16 @@ impl Desk<'_> {
             "SELECT call, result, state = 'failed' FROM karta_calls
              WHERE think = ?1 AND state IN ('done','failed') ORDER BY id",
         )?;
+        let work: i64 = self
+            .tx
+            .prepare_cached("SELECT work FROM karta_thinks WHERE id = ?1")?
+            .query_row([think], |r| r.get(0))?;
+        let pairs = Pairs::of(self.tx, work)?;
         let results = stmt
-            .query_map([think], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([think], |r| {
+                let result: String = r.get(1)?;
+                Ok((r.get(0)?, pairs.hide(&result), r.get(2)?))
+            })?
             .collect::<Result<_, _>>()?;
         self.add_round(think, &Round::Results(results))?;
         self.tx
@@ -218,7 +265,24 @@ impl Desk<'_> {
         let Some(tool) = tools.iter().find(|t| t.name == call.tool) else {
             return Ok(Err(format!("There is no tool called `{}`", call.tool)));
         };
-        let given = match Shape::inputs(&tool.inputs).read(&unjson(&call.input)?, "input") {
+        let who = Who {
+            agent: w.agent,
+            kind: &w.kind,
+            work: Some(w.work),
+            event: w.event,
+            turn: 0,
+        };
+        let mut input = unjson(&call.input)?;
+        self.pairs(&who)?.restore_json(&mut input);
+        let given = Shape::inputs(&tool.inputs, &program.data).read(&input, "input");
+        if let Ok(v) = &given {
+            match Turn::new(self, &program, newest, Some(who)).check_refs(v) {
+                Ok(()) => {}
+                Err(Fault::Error(why)) => return Ok(Err(why)),
+                Err(Fault::Engine(e)) => return Err(e),
+            }
+        }
+        let given = match given {
             Ok(Value::Record(fields)) => fields,
             Ok(_) => Vec::new(),
             Err(why) => return Ok(Err(format!("The inputs are wrong. {why}"))),
@@ -228,13 +292,6 @@ impl Desk<'_> {
             self.log(w.agent, &text)?;
             return Ok(Err("The rules do not allow this call".into()));
         }
-        let who = Who {
-            agent: w.agent,
-            kind: &w.kind,
-            work: Some(w.work),
-            event: w.event,
-            turn: 0,
-        };
         let mut frame = Frame::read(&w.frame)?;
         let inputs = given.into_iter().map(|(_, v)| v).collect();
         let mut turn = Turn::new(self, &program, newest, Some(who));

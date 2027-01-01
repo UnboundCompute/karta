@@ -6,6 +6,7 @@ use super::{Engine, MAX_OUT, MINUTE, Msg, Res, THINK_GRACE};
 use crate::adapters::{ModelRequest, ModelResult, Part, Thought};
 use crate::ai::{Piece, Question, attached, spent};
 use crate::program::ModelDef;
+use crate::records::private::Pairs;
 
 const DAY: i64 = 86_400_000;
 
@@ -65,6 +66,13 @@ impl Engine {
             tools: question.tools.clone(),
             rounds: crate::ai::rounds(&self.conn, id)?,
         };
+        let keeper: i64 = self
+            .conn
+            .prepare_cached(
+                "SELECT CASE work WHEN 0 THEN -event ELSE work END FROM karta_thinks WHERE id = ?1",
+            )?
+            .query_row([id], |r| Ok(r.get::<_, Option<i64>>(0)?.unwrap_or(0)))?;
+        let pairs = Pairs::of(&self.conn, keeper)?;
         let (ai, chat, back, hook) = (
             self.options.model.clone(),
             self.options.chat.clone(),
@@ -80,7 +88,18 @@ impl Engine {
             hook("before asking the AI");
             let thought = match &question.live {
                 Some(to) => {
-                    let mut live = |text: Option<&str>| chat.live(to, id, text);
+                    // They see the real values, also when one comes in two pieces.
+                    let mut held = String::new();
+                    let mut live = |text: Option<&str>| match text {
+                        Some(text) => match &*pairs.restore_next(&mut held, text) {
+                            "" => {}
+                            text => chat.live(to, id, Some(text)),
+                        },
+                        None => {
+                            held.clear();
+                            chat.live(to, id, None);
+                        }
+                    };
                     let thought = ai.think_live(&request, &mut live);
                     chat.live_end(id);
                     thought

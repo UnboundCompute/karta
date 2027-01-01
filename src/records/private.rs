@@ -5,8 +5,10 @@
 //! From then on it is found in any text, however it got there.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value as Json;
 
-use crate::value::Value;
+use crate::store::json;
+use crate::work::ACTIVE;
 
 type Res<T> = Result<T, rusqlite::Error>;
 
@@ -43,19 +45,49 @@ pub fn note(conn: &Connection, work: i64, field: &str, value: &str) -> Res<Strin
             ))?
             .execute(params![work, value, stand_in])?;
         if new > 0 {
+            // It may stand in older messages of this chat, which the AI can get later.
+            tag(conn, CHAT_OF, work, field, value)?;
             return Ok(stand_in);
         }
     }
     Ok(format!("[{field}]"))
 }
 
+/// The messages of the chat that this work belongs to.
+const CHAT_OF: &str = "(agent, person) IN (SELECT agent, person FROM karta_chat
+   WHERE event = COALESCE((SELECT event FROM karta_work WHERE id = ?1), -?1))";
+
+/// Writes down that some messages of a chat hold a private value.
+fn tag(conn: &Connection, which: &str, of: i64, field: &str, value: &str) -> Res<()> {
+    conn.prepare_cached(&format!(
+        "UPDATE karta_chat SET private = json_insert(COALESCE(private, '[]'), '$[#]',
+           json_array(?2, ?3))
+         WHERE {which} AND instr(text, ?3) AND instr(COALESCE(private, ''), ?4) = 0"
+    ))?
+    .execute(params![of, field, value, json(&(field, value))])
+    .map(drop)
+}
+
+/// The same for one message, with all that the work or case knows that has sent it.
+pub fn tag_message(conn: &Connection, keeper: i64, message: i64) -> Res<()> {
+    for (value, stand_in) in known(conn, keeper)? {
+        tag(conn, "id = ?1", message, field_of(&stand_in), &value)?;
+    }
+    Ok(())
+}
+
+/// `phone` of `[phone 1]`.
+fn field_of(stand_in: &str) -> &str {
+    let inner = stand_in.trim_matches(['[', ']']);
+    inner.rsplit_once(' ').map_or(inner, |(field, _)| field)
+}
+
 /// Gives new work the values that it was handed, so that they stay private there too.
 pub fn hand_on(conn: &Connection, from: i64, to: i64, inputs: &str) -> Res<()> {
     for (value, stand_in) in known(conn, from)? {
-        let quoted = serde_json::to_string(&value).unwrap_or_default();
+        let quoted = json(&value);
         if inputs.contains(&value) || inputs.contains(quoted.trim_matches('"')) {
-            conn.prepare_cached("INSERT OR IGNORE INTO karta_private VALUES (?1, ?2, ?3)")?
-                .execute(params![to, value, stand_in])?;
+            note(conn, to, field_of(&stand_in), &value)?;
         }
     }
     Ok(())
@@ -64,63 +96,64 @@ pub fn hand_on(conn: &Connection, from: i64, to: i64, inputs: &str) -> Res<()> {
 /// Clears what belongs to work that has ended, so nothing more can come back from the AI.
 pub fn clear(conn: &Connection) -> Res<()> {
     conn.execute(
-        "DELETE FROM karta_private WHERE NOT EXISTS (
-           SELECT 1 FROM karta_work w WHERE w.state IN ('queued','ready','thinking','acting',
-             'recovering','waiting','woken') AND (w.id = work OR w.event = -work))
-         AND NOT EXISTS (
-           SELECT 1 FROM karta_events e WHERE e.stage <> 'done' AND e.seq = -work)",
+        &format!(
+            "DELETE FROM karta_private WHERE NOT EXISTS (
+               SELECT 1 FROM karta_work w WHERE (w.state IN {ACTIVE} OR w.state IN ('queued','held'))
+                 AND (w.id = work OR w.event = -work))
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_events e WHERE e.stage <> 'done' AND e.seq = -work)
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_thinks t WHERE t.state IN ('asked','tools') AND t.event = -work)
+             -- What is sent goes into the chat, and is marked there.
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_actions a WHERE a.state IN ('held','asked','sending','recovering')
+                 AND (a.work = karta_private.work OR a.event = -karta_private.work))"
+        ),
         [],
     )
     .map(drop)
 }
 
-/// The text as the AI may see it.
-pub fn hide(conn: &Connection, work: i64, text: &str) -> Res<String> {
-    Ok(replace(text, &known(conn, work)?))
-}
+/// The private values that a piece of work, or with a minus the cases of an event, have read.
+#[derive(Default)]
+pub struct Pairs(Vec<(String, String)>);
 
-/// The text with the real values in place of the stand-ins.
-pub fn restore(conn: &Connection, work: i64, text: &str) -> Res<String> {
-    Ok(put_back(text, &known(conn, work)?))
-}
+impl Pairs {
+    pub fn of(conn: &Connection, keeper: i64) -> Res<Pairs> {
+        known(conn, keeper).map(Pairs)
+    }
 
-/// Like `hide`, for a value of any kind.
-pub fn hide_value(conn: &Connection, work: i64, v: &Value) -> Res<Value> {
-    let known = known(conn, work)?;
-    Ok(each_text(v, &|v| {
-        let text = v.show();
-        let hidden = replace(&text, &known);
-        if hidden == text {
-            v.clone()
-        } else {
-            Value::Text(hidden)
+    /// The text as the AI may see it.
+    pub fn hide(&self, text: &str) -> String {
+        replace(text, &self.0)
+    }
+
+    /// The text with the real values in place of the stand-ins.
+    pub fn restore(&self, text: &str) -> String {
+        put_back(text, &self.0)
+    }
+
+    /// The same for all texts in a JSON value.
+    pub fn restore_json(&self, v: &mut Json) {
+        match v {
+            Json::String(s) => *s = self.restore(s),
+            Json::Array(items) => items.iter_mut().for_each(|v| self.restore_json(v)),
+            Json::Object(fields) => fields.values_mut().for_each(|v| self.restore_json(v)),
+            _ => {}
         }
-    }))
-}
+    }
 
-/// Like `restore`, for a value of any kind.
-pub fn restore_value(conn: &Connection, work: i64, v: &Value) -> Res<Value> {
-    let known = known(conn, work)?;
-    Ok(each_text(v, &|v| match v {
-        Value::Text(s) => Value::Text(put_back(s, &known)),
-        Value::Person(s) => Value::Person(put_back(s, &known)),
-        Value::Id(s) => Value::Id(put_back(s, &known)),
-        other => other.clone(),
-    }))
-}
-
-fn each_text(v: &Value, f: &dyn Fn(&Value) -> Value) -> Value {
-    let all = |items: &[Value]| items.iter().map(|v| each_text(v, f)).collect();
-    match v {
-        Value::Text(_) | Value::Person(_) | Value::Id(_) | Value::Role(_) | Value::Int(_) => f(v),
-        Value::List(items) => Value::List(all(items)),
-        Value::Context(items) => Value::Context(all(items)),
-        Value::Record(fields) => {
-            let fields = fields.iter();
-            Value::Record(fields.map(|(n, v)| (n.clone(), each_text(v, f))).collect())
-        }
-        Value::Variant(n, Some(v)) => Value::Variant(n.clone(), Some(Box::new(each_text(v, f)))),
-        other => other.clone(),
+    /// The next piece of a text that comes bit by bit. The beginning of what may become a
+    /// stand-in is held back in `held`.
+    pub fn restore_next(&self, held: &mut String, new: &str) -> String {
+        held.push_str(new);
+        let longest = self.0.iter().map(|(_, s)| s.len()).max().unwrap_or(0);
+        let open = held.rfind('[').filter(|at| {
+            let rest = &held[*at..];
+            !rest.contains(']') && rest.len() < longest
+        });
+        let rest = held.split_off(open.unwrap_or(held.len()));
+        self.restore(&std::mem::replace(held, rest))
     }
 }
 
@@ -181,7 +214,7 @@ fn swap(text: &str, at: impl Fn(&str, Option<char>) -> Option<(usize, String)>) 
 
 #[cfg(test)]
 mod tests {
-    use super::{put_back, replace};
+    use super::{Pairs, put_back, replace};
 
     fn known() -> Vec<(String, String)> {
         [
@@ -203,5 +236,13 @@ mod tests {
         );
         assert_eq!(put_back(&hidden, &known()), text);
         assert_eq!(put_back("[Phone 1]!", &known()), "+91 99!");
+    }
+
+    #[test]
+    fn a_text_in_pieces_is_restored() {
+        let (pairs, mut held) = (Pairs(known()), String::new());
+        let pieces = ["Call [pho", "ne 1", "] or [x] [", "1, 2, 3, 4, 5"];
+        let out = pieces.map(|p| pairs.restore_next(&mut held, p));
+        assert_eq!(out, ["Call ", "", "+91 99 or [x] ", "[1, 2, 3, 4, 5"]);
     }
 }

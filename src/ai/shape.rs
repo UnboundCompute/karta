@@ -7,7 +7,9 @@ use serde_json::{Map, Value as Json, json};
 
 use rust_decimal::Decimal;
 
-use crate::value::{Type, Value};
+use crate::program::DataDef;
+use crate::records::private::Pairs;
+use crate::value::{RowId, Type, Value};
 
 /// The name around an answer, because services want an object at the top.
 const ANSWER: &str = "answer";
@@ -30,6 +32,13 @@ pub enum Shape {
     Option(Box<Shape>),
     Record(Vec<(String, Shape)>),
     Variant(Vec<(String, Option<Shape>)>),
+    /// A saved record, by its id. `Turn::check_refs` looks whether it is there.
+    Row {
+        data: String,
+        short: String,
+        /// Is the id a text. In a table of Karta it is a number.
+        text: bool,
+    },
 }
 
 impl Shape {
@@ -40,7 +49,7 @@ impl Shape {
     /// The form of a type, or the part of it that the AI cannot give.
     ///
     /// A new type of the language needs one line here, one in `schema` and one in `read`.
-    pub fn of(ty: &Type) -> Result<Shape, Type> {
+    pub fn of(ty: &Type, data: &[DataDef]) -> Result<Shape, Type> {
         Ok(match ty {
             Type::Text => Shape::Text,
             Type::Int => Shape::Int,
@@ -49,24 +58,37 @@ impl Shape {
             Type::Id => Shape::Id,
             Type::Union(_, all) => {
                 let one = |(n, t): &(String, Option<Type>)| {
-                    Ok((n.clone(), t.as_ref().map(Shape::of).transpose()?))
+                    Ok((
+                        n.clone(),
+                        t.as_ref().map(|t| Shape::of(t, data)).transpose()?,
+                    ))
                 };
                 Shape::Variant(all.iter().map(one).collect::<Result<_, Type>>()?)
             }
             Type::Person => Shape::Person,
-            Type::List(of) => Shape::List(Box::new(Shape::of(of)?)),
-            Type::Option(of) => Shape::Option(Box::new(Shape::of(of)?)),
+            Type::List(of) => Shape::List(Box::new(Shape::of(of, data)?)),
+            Type::Option(of) => Shape::Option(Box::new(Shape::of(of, data)?)),
             Type::Record(_, fields) => {
-                let all = fields.iter().map(|(n, t)| Ok((n.clone(), Shape::of(t)?)));
+                let all = fields
+                    .iter()
+                    .map(|(n, t)| Ok((n.clone(), Shape::of(t, data)?)));
                 Shape::Record(all.collect::<Result<_, Type>>()?)
             }
+            Type::Data(name) => match data.iter().find(|d| d.name == *name) {
+                Some(def) => Shape::Row {
+                    data: name.clone(),
+                    short: def.short().into(),
+                    text: def.always("id") == Some(Type::Text),
+                },
+                None => return Err(ty.clone()),
+            },
             other => return Err(other.clone()),
         })
     }
 
     /// The form of a tool's inputs. The compiler lets only types through that have one.
-    pub fn inputs(all: &[(String, Type)]) -> Shape {
-        let one = |(n, t): &(String, Type)| (n.clone(), Shape::of(t).unwrap_or_default());
+    pub fn inputs(all: &[(String, Type)], data: &[DataDef]) -> Shape {
+        let one = |(n, t): &(String, Type)| (n.clone(), Shape::of(t, data).unwrap_or_default());
         Shape::Record(all.iter().map(one).collect())
     }
 
@@ -78,6 +100,10 @@ impl Shape {
             Shape::Decimal => json!({ "type": "number" }),
             Shape::Int => json!({ "type": "integer" }),
             Shape::Bool => json!({ "type": "boolean" }),
+            Shape::Row { short, text, .. } => {
+                let kind = if *text { "string" } else { "integer" };
+                json!({ "type": kind, "description": format!("The id of the {short}") })
+            }
             Shape::List(of) => json!({ "type": "array", "items": of.schema() }),
             Shape::Option(of) => json!({ "anyOf": [of.schema(), { "type": "null" }] }),
             Shape::Record(fields) => object(fields.iter().map(|(n, s)| (&**n, s.schema()))),
@@ -105,12 +131,14 @@ impl Shape {
     }
 
     /// Reads a whole answer. The error says what is wrong in words that the AI can act on.
-    pub fn read_answer(&self, text: &str) -> Result<Value, String> {
+    /// Stand-ins for private values are replaced by the values.
+    pub fn read_answer(&self, text: &str, pairs: &Pairs) -> Result<Value, String> {
         if self.is_text() {
-            return Ok(Value::Text(text.into()));
+            return Ok(Value::Text(pairs.restore(text)));
         }
-        let all: Json = serde_json::from_str(text.trim())
+        let mut all: Json = serde_json::from_str(text.trim())
             .map_err(|_| "It is not one JSON value".to_string())?;
+        pairs.restore_json(&mut all);
         match all.get(ANSWER) {
             Some(answer) => self.read(answer, ANSWER),
             None => Err(format!("It is not an object with the field `{ANSWER}`")),
@@ -128,8 +156,23 @@ impl Shape {
                 Some(name) if !name.trim().is_empty() => Ok(Value::Person(name.into())),
                 _ => wrong("the name of a person"),
             },
+            Shape::Row { data, short, text } => {
+                let id = match v {
+                    Json::String(s) if *text && !s.is_empty() => Some(RowId::Text(s.clone())),
+                    Json::Number(n) if !*text => n.as_i64().map(RowId::Int),
+                    // Some services write numbers as texts.
+                    Json::String(s) if !*text => s.trim().parse().ok().map(RowId::Int),
+                    _ => None,
+                };
+                match id {
+                    Some(id) => Ok(Value::Ref(data.clone(), id)),
+                    None => wrong(&format!("the id of a {short}")),
+                }
+            }
             Shape::Int => v
                 .as_i64()
+                // A stand-in for a private number is a text until it is put back.
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
                 .map_or_else(|| wrong("a whole number"), |n| Ok(Value::Int(n))),
             Shape::Id => match v.as_str() {
                 Some(id) if !id.is_empty() => Ok(Value::Id(id.into())),
@@ -226,28 +269,40 @@ mod tests {
     #[test]
     fn a_record_is_read_and_checked() {
         let good = r#"{"answer":{"item":"tea","count":2,"note":null}}"#;
-        let v = order().read_answer(good).unwrap();
+        let v = order().read_answer(good, &Pairs::default()).unwrap();
         assert_eq!(v.field("count"), Some(&Value::Int(2)));
         let bad = r#"{"answer":{"item":"tea","count":"two","note":null}}"#;
-        let why = order().read_answer(bad).unwrap_err();
+        let why = order().read_answer(bad, &Pairs::default()).unwrap_err();
         assert_eq!(why, "`answer.count` must be a whole number");
-        assert!(order().read_answer(r#"{"answer":{"item":"tea"}}"#).is_err());
-        assert!(order().read_answer("tea").is_err());
+        assert!(
+            order()
+                .read_answer(r#"{"answer":{"item":"tea"}}"#, &Pairs::default())
+                .is_err()
+        );
+        assert!(order().read_answer("tea", &Pairs::default()).is_err());
     }
 
     #[test]
     fn variants_are_names_or_objects() {
         let plain = Shape::Variant(vec![("Small".into(), None), ("Big".into(), None)]);
         assert_eq!(plain.schema()["enum"], json!(["Small", "Big"]));
-        let v = plain.read_answer(r#"{"answer":"Big"}"#).unwrap();
+        let v = plain
+            .read_answer(r#"{"answer":"Big"}"#, &Pairs::default())
+            .unwrap();
         assert_eq!(v, Value::variant("Big", None));
         let rich = Shape::Variant(vec![
             ("Small".into(), None),
             ("Big".into(), Some(Shape::Int)),
         ]);
-        let v = rich.read_answer(r#"{"answer":{"kind":"Big","value":3}}"#);
+        let v = rich.read_answer(r#"{"answer":{"kind":"Big","value":3}}"#, &Pairs::default());
         assert_eq!(v, Ok(Value::variant("Big", Some(Value::Int(3)))));
-        assert!(rich.read_answer(r#"{"answer":{"kind":"Big"}}"#).is_err());
-        assert!(rich.read_answer(r#"{"answer":"Huge"}"#).is_err());
+        assert!(
+            rich.read_answer(r#"{"answer":{"kind":"Big"}}"#, &Pairs::default())
+                .is_err()
+        );
+        assert!(
+            rich.read_answer(r#"{"answer":"Huge"}"#, &Pairs::default())
+                .is_err()
+        );
     }
 }

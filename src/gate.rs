@@ -104,11 +104,13 @@ impl Asked<'_> {
     /// what cannot change or depend on the inputs counts.
     fn always(&self, rule: &Rule, inside: bool, wanted: bool) -> Res<bool> {
         let changes = |op: &Op| match op {
-            Op::Data { .. } | Op::Count { .. } | Op::Now => true,
+            Op::Data { .. } | Op::Rows { .. } | Op::Changes | Op::Count { .. } => true,
+            Op::Now | Op::Call { .. } => true,
             Op::Load(slot) => rule.inputs.contains(&Some(*slot)),
             _ => false,
         };
-        if rule.cond.ops.iter().any(changes) {
+        let record = matches!(self.key, Value::Ref(..));
+        if record || rule.cond.ops.iter().any(changes) {
             return Ok(false);
         }
         let now = Try {

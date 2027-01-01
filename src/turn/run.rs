@@ -33,7 +33,7 @@ impl<'a> Turn<'a> {
                 return Ok(End::Moved);
             }
             let Some(op) = code.ops.get(f.now.pc) else {
-                if let Some(end) = self.give_back(f) {
+                if let Some(end) = self.give_back(f)? {
                     return Ok(end);
                 }
                 code = self.code(f, main)?;
@@ -310,7 +310,7 @@ impl<'a> Turn<'a> {
                     self.changed(f, Undo::Work(id));
                 }
                 Op::Return => {
-                    if let Some(end) = self.give_back(f) {
+                    if let Some(end) = self.give_back(f)? {
                         return Ok(end);
                     }
                     code = self.code(f, main)?;

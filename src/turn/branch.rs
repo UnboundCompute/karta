@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, params};
 use super::frame::Frame;
 use super::{Res, Turn, Undo};
 use crate::program::{KEY_SLOT, START_SLOT};
+use crate::records::private;
 use crate::store::{self, EngineError, json, unjson};
 use crate::value::Value;
 use crate::work::{ACTIVE, Desk};
@@ -48,10 +49,11 @@ impl<'a> Turn<'a> {
                 hash,
                 who.event,
                 who.turn,
-                frame,
+                &frame,
                 work,
                 i
             ])?;
+            private::hand_on(tx, work, tx.last_insert_rowid(), &frame)?;
         }
         Ok(())
     }
@@ -103,6 +105,7 @@ impl Desk<'_> {
             .collect::<Result<_, _>>()?;
         let mut results = Vec::new();
         for (child, result) in rows {
+            private::hand_on(self.tx, child, parent, &result)?;
             results.push(unjson(&result)?);
             frame.changes = self.adopt(child, parent, frame.changes, frame.may_go_back())?;
             frame.noted = true;

@@ -90,16 +90,22 @@ impl<'a> Turn<'a> {
 
     /// Ends the call that runs now. Gives a reason to stop if the code below must not go on:
     /// because there is none, or because the engine made this call.
-    pub(super) fn give_back(&mut self, f: &mut Frame) -> Option<End> {
-        let Some(caller) = f.callers.pop() else {
-            return Some(End::Done);
-        };
-        let (v, guard) = (f.result(), f.now.guard);
-        f.now = caller;
+    pub(super) fn give_back(&mut self, f: &mut Frame) -> Res<Option<End>> {
+        if f.callers.is_empty() {
+            return Ok(Some(End::Done));
+        }
+        let (mut v, guard) = (f.result(), f.now.guard);
         if guard.is_some() {
-            return Some(End::Given(Value::variant("Done", Some(v))));
+            // While the call is still there, so that a failure takes its changes back.
+            v = self.open_ids(f, v)?;
+        }
+        if let Some(caller) = f.callers.pop() {
+            f.now = caller;
+        }
+        if guard.is_some() {
+            return Ok(Some(End::Given(Value::variant("Done", Some(v)))));
         }
         f.push(v);
-        None
+        Ok(None)
     }
 }

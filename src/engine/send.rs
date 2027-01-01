@@ -156,10 +156,13 @@ impl Engine {
 
     pub(super) fn finish_send(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
         self.write("the result of a send", |desk| {
-            let (agent, state, attempts): (i64, String, i64) = desk
+            let (agent, state, attempts, by): (i64, String, i64, Option<i64>) = desk
                 .tx
-                .prepare_cached("SELECT agent, state, attempts FROM karta_actions WHERE id = ?1")?
-                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                .prepare_cached(
+                    "SELECT agent, state, attempts, COALESCE(work, -event) FROM karta_actions
+                     WHERE id = ?1",
+                )?
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             let open = matches!(&*state, "sending" | "recovering");
             match result {
                 Ran::Done(v) if open || state == "unknown" => {
@@ -168,7 +171,7 @@ impl Engine {
                         desk.log(agent, "A send whose result was unknown did happen")?;
                     }
                     if let Some(letter) = self.letter(id)? {
-                        crate::ai::said(desk, agent, &letter.to, &letter.text)?;
+                        crate::ai::said(desk, agent, &letter.to, &letter.text, by)?;
                     }
                     desk.end_action(id, "done", Some(done), "")?;
                     self.can_undo(desk, id)

@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::Question;
+use crate::records::private::Pairs;
 use crate::store::{EngineError, json};
 use crate::value::Value;
 use crate::work::Desk;
@@ -26,8 +27,11 @@ CREATE TABLE IF NOT EXISTS karta_chat (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent INTEGER NOT NULL, person TEXT NOT NULL,
   -- was it written by the agent
   mine INTEGER NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
-  event INTEGER);
+  event INTEGER,
+  -- private values in it, as pairs of a field and a value
+  private TEXT);
 CREATE INDEX IF NOT EXISTS karta_chat_person ON karta_chat(agent, person, id);
+CREATE INDEX IF NOT EXISTS karta_chat_event ON karta_chat(event) WHERE event IS NOT NULL;
 CREATE TABLE IF NOT EXISTS karta_files (
   hash TEXT PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID;
 ";
@@ -50,20 +54,29 @@ pub struct Asker {
     /// The work that goes on with the answer. Without one the answer is only kept, and
     /// `Desk::answer` gives it.
     pub work: Option<i64>,
+    /// The event for which it is asked. Together with the work it says which private values
+    /// must not reach the AI.
+    pub event: Option<i64>,
 }
 
 impl Desk<'_> {
     /// Saves one AI call. It is made once the transaction is saved.
     pub fn ask(&self, asker: Asker, question: &Question) -> Res<i64> {
+        let keeper = asker.work.or(asker.event.map(|e| -e));
+        let question = match keeper {
+            Some(keeper) => question.hidden(&Pairs::of(self.tx, keeper)?),
+            None => question.clone(),
+        };
         self.tx
             .prepare_cached(
-                "INSERT INTO karta_thinks (work, agent, model, request, state)
-                 VALUES (?1, ?2, '', ?3, 'asked')",
+                "INSERT INTO karta_thinks (work, agent, event, model, request, state)
+                 VALUES (?1, ?2, ?3, '', ?4, 'asked')",
             )?
             .execute(params![
                 asker.work.unwrap_or(0),
                 asker.agent,
-                json(question)
+                asker.event,
+                json(&question)
             ])?;
         Ok(self.tx.last_insert_rowid())
     }

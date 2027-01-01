@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value as Json, json};
 
-use crate::value::Value;
+use crate::value::{RowId, Value};
 
 /// A text stays as it is, and everything else becomes JSON in the same form in which the AI
 /// gives values back.
@@ -42,6 +42,9 @@ fn plain(v: &Value) -> Json {
         Value::Variant(name, Some(v)) if name == "Some" => plain(v),
         Value::Variant(name, None) => json!(name),
         Value::Variant(name, Some(v)) => json!({ "kind": name, "value": plain(v) }),
+        // By its id, as the AI gives one back.
+        Value::Ref(_, RowId::Int(n)) => json!(n),
+        Value::Ref(_, RowId::Text(s)) => json!(s),
         other => json!(other.show()),
     }
 }
