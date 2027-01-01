@@ -223,7 +223,9 @@ pub struct Case {
     pub cond: Option<Expr>,
     pub body: Block,
     pub cleanup: Option<Block>,
+    /// How it matches, which is the part before its code.
     pub span: Span,
+    pub whole: Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -39,6 +39,10 @@ impl<'a> Turn<'a> {
             }
         };
         self.desk.add_wait(work, who.agent, event, cond)?;
+        // Nobody can do what it waits for without having been told.
+        if let Some(flow) = f.flow_id() {
+            self.desk.let_go(flow, None)?;
+        }
         Ok(End::Wait(time))
     }
 }

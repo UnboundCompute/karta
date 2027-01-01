@@ -41,6 +41,7 @@ impl Parser {
             cond,
             body,
             cleanup,
+            whole: span.to(self.last_span()),
             span,
         })
     }

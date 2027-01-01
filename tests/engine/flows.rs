@@ -189,3 +189,43 @@ fn a_list_is_answered_by_hand_in_one_go() {
     b.idle();
     assert_eq!(b.texts()[1], "2");
 }
+
+const WAITS: &str = "    step a {
+      send(customer, \"Write a code\")
+      wait Message(m) if m.text.starts_with(\"c\") for 1.hour
+      Paid.add(1)
+      if m.text == \"c0\" { fail \"wrong code\" }
+    }
+    step b = ask<Int>(customer, \"How many?\", exact: true)
+    cleanup { send(customer, \"Over with {Paid.size}\") }";
+
+#[test]
+fn a_case_waits_for_a_message_and_cleans_up_at_its_end() {
+    let mut b = Bench::new("flow waits", &shop(WAITS));
+    b.tell("buy");
+    b.tell("hello");
+    assert_eq!(b.texts(), ["Write a code", "0 paid"]);
+    // The new condition decides, also for a wait that began before it.
+    b.restart(&shop(&WAITS.replace("\"c\")", "\"k\")")));
+    b.tell("c1");
+    b.tell("k1");
+    assert_eq!(b.texts()[2..], ["0 paid", "How many?"]);
+    b.tell("3");
+    assert_eq!(b.texts()[4..], ["Over with 1"]);
+    assert_eq!(flow(&b).1, "done");
+}
+
+#[test]
+fn a_case_cleans_up_after_it_was_taken_back_or_cancelled() {
+    let b = Bench::new("flow cleans", &shop(WAITS));
+    b.tell("buy");
+    b.tell("c0");
+    assert_eq!(flow(&b).1, "reverted");
+    assert_eq!(b.texts().last().unwrap(), "Over with 0");
+
+    let b = Bench::new("flow cancelled", &shop(WAITS));
+    b.tell("buy");
+    b.tell("c1");
+    change(&b, Change::Cancel).unwrap();
+    assert!(b.texts().contains(&"Over with 0".to_string()));
+}

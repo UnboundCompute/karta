@@ -253,22 +253,22 @@ impl Engine {
                     _ => {}
                 }
                 let frame = frame.as_deref().map(Frame::read).transpose()?;
-                if let Some(mut frame) = frame.filter(Frame::is_at_top) {
-                    if now.is_some() {
-                        // The new case may ask in another way, or not at all.
-                        frame.look_again();
-                        desk.tx
-                            .prepare_cached(
-                                "UPDATE karta_work SET state = 'ready', frame = ?2
+                if now.is_some()
+                    && let Some(mut frame) = frame.filter(Frame::is_at_top)
+                {
+                    // The new case may ask in another way, or not at all.
+                    frame.look_again();
+                    desk.tx
+                        .prepare_cached(
+                            "UPDATE karta_work SET state = 'ready', frame = ?2
                                  WHERE id = ?1 AND (state = 'asking' OR state = 'waiting'
                                    AND id IN (SELECT work FROM karta_waits))",
-                            )?
-                            .execute(params![work, json(&frame)])?;
-                        desk.drop_wait(work)?;
-                        desk.tx
-                            .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
-                            .execute(params![work, hash])?;
-                    }
+                        )?
+                        .execute(params![work, json(&frame)])?;
+                    desk.drop_wait(work)?;
+                    desk.tx
+                        .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
+                        .execute(params![work, hash])?;
                 }
                 if let Some(how) = changed(was.map(|w| w.1), now.map(|n| n.1)) {
                     let line = format!("`{name}` of {kind} {how}");
@@ -291,8 +291,8 @@ fn changed(was: Option<&Case>, now: Option<&Case>) -> Option<String> {
         return Some("is not in this program any more, so they wait".into());
     };
     let was = was?;
-    let code = |c: &Case| json(&c.code);
-    if was.text == now.text && code(was) == code(now) {
+    let text = |c: &Case| c.plan.as_ref().map(|p| p.text.clone());
+    if text(was) == text(now) {
         return None;
     }
     let names = |c: &Case| -> Vec<String> {
