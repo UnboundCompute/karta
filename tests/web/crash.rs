@@ -113,7 +113,7 @@ fn run(dir: &Path, die_at: &str) -> (Vec<String>, bool) {
     child.wait().unwrap();
     // Whatever the page was told is there, whenever the process dies.
     if !accepted.is_empty() {
-        let typed = column(dir, "-chat", "SELECT text FROM messages WHERE mine");
+        let typed = column(dir, "-chat", "SELECT text FROM karta_messages WHERE mine");
         for i in accepted {
             assert!(typed.contains(&SCRIPT[i].1.to_string()), "{i} {typed:?}");
         }
@@ -132,7 +132,7 @@ fn check(dir: &Path, about: &str) {
     for name in ["Ann", "Bob"] {
         let sql = |mine: &str| {
             format!(
-                "SELECT m.text FROM messages m JOIN people p ON p.id = m.person
+                "SELECT m.text FROM karta_messages m JOIN karta_people p ON p.id = m.person
                  WHERE p.name = '{name}' AND {mine} ORDER BY seq"
             )
         };
@@ -147,7 +147,7 @@ fn check(dir: &Path, about: &str) {
         got.sort();
         assert_eq!(got, want, "{about}");
     }
-    let open = "SELECT text FROM messages WHERE NOT taken";
+    let open = "SELECT text FROM karta_messages WHERE NOT taken";
     assert!(column(dir, "-chat", open).is_empty(), "{about}");
     let states = column(dir, "", "SELECT stage || outcome FROM karta_events");
     assert_eq!(states, ["donehandled"; 5], "{about}");

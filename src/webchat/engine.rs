@@ -32,7 +32,7 @@ impl WebChat {
                 self.hook("after handing over");
                 let marked = self.write("that it was taken", move |tx| {
                     let mut mark =
-                        tx.prepare_cached("UPDATE messages SET taken = 1 WHERE event = ?1")?;
+                        tx.prepare_cached("UPDATE karta_messages SET taken = 1 WHERE event = ?1")?;
                     for id in ids {
                         mark.execute([id])?;
                     }
@@ -66,7 +66,7 @@ impl WebChat {
 }
 
 const INCOMING: &str =
-    "SELECT m.event, p.name, m.text FROM messages m JOIN people p ON p.id = m.person";
+    "SELECT m.event, p.name, m.text FROM karta_messages m JOIN karta_people p ON p.id = m.person";
 
 fn incoming(r: &Row) -> Result<Incoming, rusqlite::Error> {
     Ok(Incoming {
@@ -117,7 +117,7 @@ impl Chat for WebChat {
         let saved = self.write("a delivery", move |tx| {
             let person = enter(tx, &letter.to, false)?;
             tx.prepare_cached(
-                "INSERT INTO messages (person, mine, text, at, action) VALUES (?1, 0, ?2, ?3, ?4)
+                "INSERT INTO karta_messages (person, mine, text, at, action) VALUES (?1, 0, ?2, ?3, ?4)
                  ON CONFLICT (action) DO NOTHING",
             )?
             .execute(params![person, letter.text, SystemClock.now(), key])?;
@@ -139,11 +139,14 @@ impl Chat for WebChat {
         let name = person.to_string();
         let done = self.write("that a person is forgotten", move |tx| {
             tx.execute(
-                "DELETE FROM messages WHERE taken <> 0
-                 AND person = (SELECT id FROM people WHERE name = ?1)",
+                "DELETE FROM karta_messages WHERE taken <> 0
+                 AND person = (SELECT id FROM karta_people WHERE name = ?1)",
                 [&name],
             )?;
-            tx.execute("DELETE FROM people WHERE name = ?1 AND NOT member", [&name])?;
+            tx.execute(
+                "DELETE FROM karta_people WHERE name = ?1 AND NOT member",
+                [&name],
+            )?;
             Ok(())
         });
         done.map_err(|no| match no {

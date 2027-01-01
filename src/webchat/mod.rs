@@ -44,7 +44,7 @@ const LAYOUT: i64 = 1;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS karta_meta (name TEXT PRIMARY KEY, value) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS people (
+CREATE TABLE IF NOT EXISTS karta_people (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
   -- the name without what the eye does not tell apart
   same TEXT NOT NULL,
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS people (
   member INTEGER NOT NULL,
   -- the last message that was looked at
   seen INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS messages (
+CREATE TABLE IF NOT EXISTS karta_messages (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL,
   -- was it typed by the person
   mine INTEGER NOT NULL,
@@ -62,8 +62,8 @@ CREATE TABLE IF NOT EXISTS messages (
   -- from an agent: the key of the action
   action TEXT UNIQUE,
   taken INTEGER NOT NULL DEFAULT 1);
-CREATE INDEX IF NOT EXISTS messages_person ON messages(person, seq);
-CREATE INDEX IF NOT EXISTS messages_open ON messages(seq) WHERE taken = 0;
+CREATE INDEX IF NOT EXISTS karta_messages_person ON karta_messages(person, seq);
+CREATE INDEX IF NOT EXISTS karta_messages_open ON karta_messages(seq) WHERE taken = 0;
 ";
 
 /// Why the page was told no.
@@ -112,10 +112,15 @@ impl WebChat {
             conn.pragma_update(None, "checkpoint_fullfsync", true)?;
         }
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
-        // Older files have the same table without the prefix.
-        if has_table(&tx, "meta")? && !has_table(&tx, "karta_meta")? {
-            tx.execute_batch("ALTER TABLE meta RENAME TO karta_meta")?;
+        // Older files have the same tables without the prefix.
+        for name in ["meta", "people", "messages"] {
+            if has_table(&tx, name)? && !has_table(&tx, &format!("karta_{name}"))? {
+                tx.execute_batch(&format!("ALTER TABLE {name} RENAME TO karta_{name}"))?;
+            }
         }
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS messages_person; DROP INDEX IF EXISTS messages_open;",
+        )?;
         tx.execute_batch(SCHEMA)?;
         match crate::store::meta(&tx, "layout")? {
             None => set_meta(&tx, "layout", LAYOUT)?,
@@ -127,7 +132,7 @@ impl WebChat {
             }
         }
         let known: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM people WHERE member)",
+            "SELECT EXISTS (SELECT 1 FROM karta_people WHERE member)",
             [],
             |r| r.get(0),
         )?;
@@ -135,9 +140,11 @@ impl WebChat {
             Some(names) => {
                 for name in names {
                     let there: Option<bool> = tx
-                        .query_row("SELECT member FROM people WHERE name = ?1", [name], |r| {
-                            r.get(0)
-                        })
+                        .query_row(
+                            "SELECT member FROM karta_people WHERE name = ?1",
+                            [name],
+                            |r| r.get(0),
+                        )
                         .optional()?;
                     if there != Some(true) {
                         add(&tx, name)?;
@@ -193,7 +200,7 @@ impl WebChat {
         let client = client.to_string();
         let seq = self.write("a typed message", move |tx| {
             let old: Option<(i64, i64, String)> = tx
-                .prepare_cached("SELECT seq, person, text FROM messages WHERE client = ?1")?
+                .prepare_cached("SELECT seq, person, text FROM karta_messages WHERE client = ?1")?
                 .query_row([&client], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()?;
             if let Some((seq, who, what)) = old {
@@ -203,7 +210,7 @@ impl WebChat {
                 return Err(No::Clash("This ID was used for a different message".into()));
             }
             let member: Option<bool> = tx
-                .prepare_cached("SELECT member FROM people WHERE id = ?1")?
+                .prepare_cached("SELECT member FROM karta_people WHERE id = ?1")?
                 .query_row([person], |r| r.get(0))
                 .optional()?;
             if member != Some(true) {
@@ -212,12 +219,12 @@ impl WebChat {
             // Random, and not the number of the row: if this file is deleted and the one of
             // the engine is not, a new message must never look like an old one.
             tx.prepare_cached(
-                "INSERT INTO messages (person, mine, text, at, event, client, taken)
+                "INSERT INTO karta_messages (person, mine, text, at, event, client, taken)
                  VALUES (?1, 1, ?2, ?3, 'web-' || lower(hex(randomblob(16))), ?4, 0)",
             )?
             .execute(params![person, text, SystemClock.now(), client])?;
             let seq = tx.last_insert_rowid();
-            tx.prepare_cached("UPDATE people SET seen = ?2 WHERE id = ?1")?
+            tx.prepare_cached("UPDATE karta_people SET seen = ?2 WHERE id = ?1")?
                 .execute([person, seq])?;
             Ok(seq)
         })?;
@@ -230,8 +237,8 @@ impl WebChat {
         self.write("what was seen", move |tx| {
             // Never past the last message, or later ones would count as seen.
             tx.prepare_cached(
-                "UPDATE people SET seen = MAX(seen, MIN(?2, (SELECT COALESCE(MAX(seq), 0)
-                   FROM messages WHERE person = ?1))) WHERE id = ?1",
+                "UPDATE karta_people SET seen = MAX(seen, MIN(?2, (SELECT COALESCE(MAX(seq), 0)
+                   FROM karta_messages WHERE person = ?1))) WHERE id = ?1",
             )?
             .execute([person, upto])?;
             Ok(())
@@ -241,7 +248,7 @@ impl WebChat {
 
 fn add(tx: &Connection, name: &str) -> Result<i64, No> {
     let twin: Option<String> = tx
-        .prepare_cached("SELECT name FROM people WHERE member AND same = ?1")?
+        .prepare_cached("SELECT name FROM karta_people WHERE member AND same = ?1")?
         .query_row([same(name)], |r| r.get(0))
         .optional()?;
     if let Some(twin) = twin {
@@ -251,14 +258,14 @@ fn add(tx: &Connection, name: &str) -> Result<i64, No> {
 }
 
 fn enter(tx: &Connection, name: &str, member: bool) -> Result<i64, No> {
-    let n: i64 = tx.query_row("SELECT COUNT(*) FROM people", [], |r| r.get(0))?;
+    let n: i64 = tx.query_row("SELECT COUNT(*) FROM karta_people", [], |r| r.get(0))?;
     let found: Option<i64> = tx
-        .prepare_cached("SELECT id FROM people WHERE name = ?1")?
+        .prepare_cached("SELECT id FROM karta_people WHERE name = ?1")?
         .query_row([name], |r| r.get(0))
         .optional()?;
     if let Some(id) = found {
         if member {
-            tx.prepare_cached("UPDATE people SET member = 1 WHERE id = ?1")?
+            tx.prepare_cached("UPDATE karta_people SET member = 1 WHERE id = ?1")?
                 .execute([id])?;
         }
         return Ok(id);
@@ -268,7 +275,7 @@ fn enter(tx: &Connection, name: &str, member: bool) -> Result<i64, No> {
             "The list is full, with {MAX_PEOPLE} names"
         )));
     }
-    tx.prepare_cached("INSERT INTO people (name, same, member) VALUES (?1, ?2, ?3)")?
+    tx.prepare_cached("INSERT INTO karta_people (name, same, member) VALUES (?1, ?2, ?3)")?
         .execute(params![name, same(name), member])?;
     Ok(tx.last_insert_rowid())
 }

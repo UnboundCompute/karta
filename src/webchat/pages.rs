@@ -40,12 +40,12 @@ impl WebChat {
     pub fn people(&self) -> Res<Vec<Person>> {
         let conn = lock(&self.reader);
         let mut stmt = conn.prepare_cached(
-            "SELECT id, name, member, (SELECT COUNT(*) FROM messages m
+            "SELECT id, name, member, (SELECT COUNT(*) FROM karta_messages m
                WHERE m.person = p.id AND m.seq > p.seen AND NOT m.mine)
-             FROM people p ORDER BY id",
+             FROM karta_people p ORDER BY id",
         )?;
         let mut last = conn.prepare_cached(
-            "SELECT seq, mine, substr(text, 1, 80), at, client FROM messages WHERE person = ?1
+            "SELECT seq, mine, substr(text, 1, 80), at, client FROM karta_messages WHERE person = ?1
              ORDER BY seq DESC LIMIT 1",
         )?;
         let people = stmt.query_map([], |r| {
@@ -66,7 +66,7 @@ impl WebChat {
         self.page(
             person,
             seq,
-            "SELECT seq, mine, text, at, client FROM messages WHERE person = ?1 AND seq > ?2
+            "SELECT seq, mine, text, at, client FROM karta_messages WHERE person = ?1 AND seq > ?2
              ORDER BY seq",
         )
     }
@@ -76,7 +76,7 @@ impl WebChat {
         let mut page = self.page(
             person,
             seq,
-            "SELECT seq, mine, text, at, client FROM messages WHERE person = ?1 AND seq < ?2
+            "SELECT seq, mine, text, at, client FROM karta_messages WHERE person = ?1 AND seq < ?2
              ORDER BY seq DESC",
         )?;
         page.messages.reverse();
@@ -115,7 +115,7 @@ impl WebChat {
             return Ok(report.into());
         };
         let text: Option<String> = lock(&self.reader)
-            .prepare_cached("SELECT substr(text, 1, 61) FROM messages WHERE event = ?1")?
+            .prepare_cached("SELECT substr(text, 1, 61) FROM karta_messages WHERE event = ?1")?
             .query_row([id], |r| r.get(0))
             .optional()?;
         Ok(match text {
