@@ -17,7 +17,7 @@ pub(super) struct UserType<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Decl<'a> {
     Type(&'a TypeDecl),
-    Data(&'a Data),
+    Data,
 }
 
 impl<'a> Checker<'a> {
@@ -69,13 +69,8 @@ impl<'a> Checker<'a> {
         let decl = t.decl;
         let short = name.rsplit('.').next().unwrap_or(name).to_string();
         let ty = match decl {
-            Decl::Data(d) => Type::Record(
-                short,
-                d.fields
-                    .iter()
-                    .map(|(n, t, _)| (n.text.clone(), self.type_of(t)))
-                    .collect(),
-            ),
+            // Only its name, so that data can point to itself and to each other.
+            Decl::Data => Type::Data(name.into()),
             Decl::Type(t) => match &t.kind {
                 TypeKind::Record(fields, _) => Type::Record(short, self.fields(fields)),
                 TypeKind::Variants(all) => {
@@ -157,7 +152,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
             },
-            Decl::Data(_) => return None,
+            Decl::Data => return None,
         };
         let params = self.params(fields);
         self.fill(span, name, &params, args);

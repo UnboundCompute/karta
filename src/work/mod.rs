@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::program::Program;
+use crate::records::outside::Outsides;
 use crate::settings::Settings;
 use crate::store::{EngineError, json, unjson, write_report};
 use crate::turn::{Frame, WorkRef};
@@ -42,6 +43,10 @@ pub trait Programs {
 pub struct Desk<'a> {
     pub tx: &'a Connection,
     pub programs: &'a dyn Programs,
+    /// The data in the file has the form of this one.
+    pub newest: &'a Program,
+    /// Tables in other databases.
+    pub outside: &'a Outsides,
     pub now: i64,
     /// Set from outside when long code must end.
     pub stop: &'a AtomicBool,
@@ -68,13 +73,13 @@ fn action_row(r: &Row) -> rusqlite::Result<ActionRow> {
 
 pub const ACTIVE: &str =
     "('ready','moved','thinking','acting','branching','recovering','waiting','woken')";
-const BUSY: &str = "('ready','moved','thinking','acting','branching')";
+pub const BUSY: &str = "('ready','moved','thinking','acting','branching')";
 
 impl Desk<'_> {
     pub fn agent_name(&self, agent: i64) -> Res<String> {
         let row: Option<(String, String)> = self
             .tx
-            .prepare_cached("SELECT kind, key FROM agents WHERE id = ?1")?
+            .prepare_cached("SELECT kind, key FROM karta_agents WHERE id = ?1")?
             .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         Ok(match row {
@@ -115,7 +120,7 @@ impl Desk<'_> {
             let busy: Option<(i64, i64)> = self
                 .tx
                 .prepare_cached(&format!(
-                    "SELECT id, turns FROM work WHERE agent = ?1 AND name = ?2 AND state IN {BUSY}"
+                    "SELECT id, turns FROM karta_work WHERE agent = ?1 AND name = ?2 AND state IN {BUSY}"
                 ))?
                 .query_row(params![agent, name], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
@@ -124,7 +129,7 @@ impl Desk<'_> {
                     && self
                         .tx
                         .prepare_cached(
-                            "SELECT EXISTS (SELECT 1 FROM work WHERE agent = ?1 AND name = ?2
+                            "SELECT EXISTS (SELECT 1 FROM karta_work WHERE agent = ?1 AND name = ?2
                                AND state = 'queued' AND policy = 'Interrupt')",
                         )?
                         .query_row(params![agent, name], |r| r.get(0))?;
@@ -138,14 +143,16 @@ impl Desk<'_> {
             let woken: Option<i64> = self
                 .tx
                 .prepare_cached(
-                    "SELECT id FROM work WHERE agent = ?1 AND name = ?2 AND state = 'woken'
+                    "SELECT id FROM karta_work WHERE agent = ?1 AND name = ?2 AND state = 'woken'
                      ORDER BY id LIMIT 1",
                 )?
                 .query_row(params![agent, name], |r| r.get(0))
                 .optional()?;
             if let Some(id) = woken {
                 self.tx
-                    .prepare_cached("UPDATE work SET state = 'ready', turns = 0 WHERE id = ?1")?
+                    .prepare_cached(
+                        "UPDATE karta_work SET state = 'ready', turns = 0 WHERE id = ?1",
+                    )?
                     .execute([id])?;
                 return Ok(());
             }
@@ -164,7 +171,7 @@ impl Desk<'_> {
             event: Option<i64>,
         }
         let mut stmt = self.tx.prepare_cached(
-            "SELECT id, is_on, place, program, policy, inputs, event FROM work
+            "SELECT id, is_on, place, program, policy, inputs, event FROM karta_work
              WHERE agent = ?1 AND name = ?2 AND state = 'queued' ORDER BY id",
         )?;
         let mut rows = stmt.query_map(params![agent, name], |r| {
@@ -196,7 +203,7 @@ impl Desk<'_> {
                 all.extend(unjson::<Vec<Value>>(&next.inputs)?);
                 event = event.max(next.event);
                 self.tx
-                    .prepare_cached("UPDATE work SET state = 'merged' WHERE id = ?1")?
+                    .prepare_cached("UPDATE karta_work SET state = 'merged' WHERE id = ?1")?
                     .execute([next.id])?;
             }
             inputs = vec![Value::List(all)];
@@ -204,7 +211,7 @@ impl Desk<'_> {
         let program = self.programs.get(self.tx, &first.program)?;
         let (kind, key, start): (String, String, String) = self
             .tx
-            .prepare_cached("SELECT kind, key, start FROM agents WHERE id = ?1")?
+            .prepare_cached("SELECT kind, key, start FROM karta_agents WHERE id = ?1")?
             .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         let code = WorkRef {
             is_on: first.is_on,
@@ -217,7 +224,7 @@ impl Desk<'_> {
         }
         self.tx
             .prepare_cached(
-                "UPDATE work SET state = 'ready', turns = 0, frame = ?2, event = ?3 WHERE id = ?1",
+                "UPDATE karta_work SET state = 'ready', turns = 0, frame = ?2, event = ?3 WHERE id = ?1",
             )?
             .execute(params![first.id, json(&frame), event])?;
         Ok(())
@@ -228,17 +235,17 @@ impl Desk<'_> {
     pub fn end_action(&self, id: i64, state: &str, result: Option<Value>, why: &str) -> Res<()> {
         self.tx
             .prepare_cached(
-                "UPDATE actions SET state = ?2, result = ?3, next = NULL WHERE id = ?1",
+                "UPDATE karta_actions SET state = ?2, result = ?3, next = NULL WHERE id = ?1",
             )?
             .execute(params![id, state, result.as_ref().map(json)])?;
         if matches!(state, "blocked" | "failed" | "cancelled") {
             self.tx
-                .prepare_cached("DELETE FROM places WHERE action = ?1")?
+                .prepare_cached("DELETE FROM karta_places WHERE action = ?1")?
                 .execute([id])?;
         }
         let (agent, action): (i64, String) = self
             .tx
-            .prepare_cached("SELECT agent, action FROM actions WHERE id = ?1")?
+            .prepare_cached("SELECT agent, action FROM karta_actions WHERE id = ?1")?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         if state == "cancelled" {
             return self.log(
@@ -267,8 +274,8 @@ impl Desk<'_> {
         let row: Option<(i64, i64, String, String, String)> = self
             .tx
             .prepare_cached(
-                "SELECT id, agent, name, state, frame FROM work
-                 WHERE id = (SELECT work FROM actions WHERE id = ?1) AND action = ?1
+                "SELECT id, agent, name, state, frame FROM karta_work
+                 WHERE id = (SELECT work FROM karta_actions WHERE id = ?1) AND action = ?1
                    AND state IN ('acting','recovering')",
             )?
             .query_row([action], |r| {
@@ -289,7 +296,7 @@ impl Desk<'_> {
         frame.push(value);
         self.tx
             .prepare_cached(
-                "UPDATE work SET state = ?2, frame = ?3, think = NULL, action = NULL WHERE id = ?1",
+                "UPDATE karta_work SET state = ?2, frame = ?3, think = NULL, action = NULL WHERE id = ?1",
             )?
             .execute(params![work, state, json(&frame)])?;
         Ok(())
@@ -300,7 +307,7 @@ impl Desk<'_> {
     pub fn lose_action(&self, id: i64, next: i64) -> Res<()> {
         let stop: bool = self
             .tx
-            .prepare_cached("SELECT stop FROM actions WHERE id = ?1")?
+            .prepare_cached("SELECT stop FROM karta_actions WHERE id = ?1")?
             .query_row([id], |r| r.get(0))?;
         if stop {
             return self.end_action(
@@ -311,18 +318,20 @@ impl Desk<'_> {
             );
         }
         self.tx
-            .prepare_cached("UPDATE actions SET state = 'recovering', next = ?2 WHERE id = ?1")?
+            .prepare_cached(
+                "UPDATE karta_actions SET state = 'recovering', next = ?2 WHERE id = ?1",
+            )?
             .execute(params![id, next])?;
         let row: Option<(i64, i64, String)> = self
             .tx
             .prepare_cached(
-                "SELECT id, agent, name FROM work WHERE action = ?1 AND state = 'acting'",
+                "SELECT id, agent, name FROM karta_work WHERE action = ?1 AND state = 'acting'",
             )?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         if let Some((work, agent, name)) = row {
             self.tx
-                .prepare_cached("UPDATE work SET state = 'recovering' WHERE id = ?1")?
+                .prepare_cached("UPDATE karta_work SET state = 'recovering' WHERE id = ?1")?
                 .execute([work])?;
             self.settle(agent, &name)?;
         }

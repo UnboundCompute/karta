@@ -9,6 +9,8 @@ use karta::diag::{Source, clean};
 use karta::engine::{self, Options};
 use karta::model::{self, Providers};
 use karta::program::Program;
+use karta::records::migrate::{Done, migrate};
+use karta::records::shape::Loss;
 use karta::settings::Settings;
 use karta::value::show_time;
 use karta::web::About;
@@ -25,6 +27,8 @@ const USAGE: &str = "Usage:
   karta run FILE --web [--port N] [--people \"Name, Name\"] [--db PATH]
                                 talk to it on a page in the browser
   karta run FILE [--port N]     a program with webhooks also listens on a port
+  karta migrate FILE [--db PATH]
+                                change saved records that do not fit FILE any more
   karta reports --db PATH       show what went wrong or was reported";
 
 fn main() -> ExitCode {
@@ -33,6 +37,8 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         ["check", file] => check_file(Path::new(file)),
         ["run", rest @ ..] => run_options(rest).and_then(run),
+        ["migrate", file] => change_over(Path::new(file), None),
+        ["migrate", file, "--db", db] => change_over(Path::new(file), Some(Path::new(db))),
         ["reports", "--db", db] => print::reports(Path::new(db)),
         ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
@@ -97,9 +103,40 @@ fn check_file(path: &Path) -> Result<(), String> {
             println!("  guidance  the `role` text: the AI may not follow it");
         }
     }
-    if !program.data.is_empty() {
-        println!("\nNote: records older than their `keep` time are not deleted yet.");
+    Ok(())
+}
+
+/// The file that a program is saved in if nothing else is said.
+fn database(program: &Path) -> PathBuf {
+    let stem = program.file_stem().unwrap_or_default();
+    PathBuf::from(stem).with_extension("db")
+}
+
+fn change_over(file: &Path, db: Option<&Path>) -> Result<(), String> {
+    let (program, _) = load(file)?;
+    let db = db.map_or_else(|| database(file), Path::to_path_buf);
+    let shown = db.display();
+    if !db.is_file() {
+        return Err(format!("There is no file {shown}"));
     }
+    let ask = |lost: &[Loss]| {
+        println!("This changes the records in {shown}, and cannot be undone:");
+        for l in lost {
+            println!("  {}: {}", clean(&l.data), clean(&l.text));
+        }
+        println!("Go on? Type yes or no.");
+        let mut answer = String::new();
+        let read = std::io::stdin().read_line(&mut answer);
+        read.is_ok() && answer.trim().eq_ignore_ascii_case("yes")
+    };
+    println!(
+        "{}",
+        match migrate(&db, &program, SystemClock.now(), ask)? {
+            Done::Fits => "The saved records fit the program. Nothing is lost.",
+            Done::Changed => "Done.",
+            Done::Left => "Nothing was changed.",
+        }
+    );
     Ok(())
 }
 
@@ -193,10 +230,7 @@ fn run(options: Run) -> Result<(), String> {
         ));
         names.push((m.name.clone(), m.model.clone()));
     }
-    let db = options.db.unwrap_or_else(|| {
-        let stem = path.file_stem().unwrap_or_default();
-        PathBuf::from(stem).with_extension("db")
-    });
+    let db = options.db.unwrap_or_else(|| database(path));
     let shown = db.display().to_string();
     let clock = Arc::new(SystemClock);
     let started = clock.now();
@@ -258,7 +292,7 @@ fn run(options: Run) -> Result<(), String> {
     }
     let n: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM reports WHERE NOT log AND at >= ?1",
+            "SELECT COUNT(*) FROM karta_reports WHERE NOT log AND at >= ?1",
             [started],
             |r| r.get(0),
         )

@@ -8,23 +8,28 @@ mod ask;
 mod branch;
 mod calls;
 mod catch;
+mod change;
 mod data;
 mod frame;
 mod methods;
 mod more;
 mod parts;
 mod run;
+mod sight;
 mod slice;
 mod undo;
 mod values;
 
 pub use frame::{Frame, WorkRef};
-pub use undo::{OldRow, Undo};
+pub use undo::Undo;
+
+use std::collections::HashMap;
 
 use crate::outside::{Hands, json as json_value};
 use crate::program::{Code, KEY_SLOT, Program, START_SLOT};
+use crate::records::table::Row;
 use crate::store::Fault;
-use crate::value::Value;
+use crate::value::{RowId, Value};
 use crate::work::{Desk, Spare};
 
 /// Keeps saved values far below the nesting that the reader of saved values accepts.
@@ -101,6 +106,10 @@ pub struct Turn<'a> {
     /// Changes that are not in the file yet, with their numbers.
     notes: Vec<(i64, Undo)>,
     clock: slice::Clock,
+    /// Records this turn has read or written, so that following one again costs nothing.
+    rows: HashMap<(String, RowId), Row>,
+    /// The person this runs for, once it was looked up.
+    viewer: Option<Option<String>>,
     /// Set for the code of an action, which runs outside a turn. Nothing else may reach out.
     pub outside: Option<Box<Hands>>,
 }
@@ -154,10 +163,15 @@ impl<'a> Turn<'a> {
             handled: false,
             touched: Vec::new(),
             notes: Vec::new(),
-            clock: slice::Clock::new(match who {
-                Some(w) => desk.settings.limits(w.kind),
-                None => &desk.settings.common.limits,
-            }),
+            clock: slice::Clock::new(
+                match who {
+                    Some(w) => desk.settings.limits(w.kind),
+                    None => &desk.settings.common.limits,
+                },
+                desk.outside.spent(),
+            ),
+            rows: HashMap::new(),
+            viewer: None,
             outside: None,
         }
     }
@@ -204,7 +218,7 @@ impl<'a> Turn<'a> {
         Ok(self
             .desk
             .tx
-            .prepare_cached("SELECT state = 'cancelled' FROM work WHERE id = ?1")?
+            .prepare_cached("SELECT state = 'cancelled' FROM karta_work WHERE id = ?1")?
             .query_row([work], |r| r.get(0))?)
     }
 

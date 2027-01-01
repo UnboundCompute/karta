@@ -15,6 +15,7 @@ pub use outside::*;
 
 use crate::ai::Shape;
 use crate::ast::{BinOp, Policy, RouteKind};
+pub use crate::records::def::*;
 use crate::value::{Type, Value};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -54,6 +55,8 @@ pub enum Op {
     List(usize),
     Record(Vec<String>),
     Join(usize),
+    /// Keeps the parts of a text apart until it is known who will read it.
+    Parts(usize),
     Context(usize),
     Some,
     Field(String),
@@ -88,6 +91,17 @@ pub enum Op {
         table: usize,
         op: DataOp,
     },
+    /// Works with the records of `data`.
+    Rows {
+        table: usize,
+        op: RowOp,
+    },
+    /// Takes a record with the new values, and the record to change.
+    Change,
+    Remove,
+    Changes,
+    /// Takes a person, and deletes what is saved about them.
+    Forget,
     /// Takes the time window, if there is one, then the values of `inputs`.
     Count {
         action: String,
@@ -152,6 +166,8 @@ pub enum Op {
     Append(usize),
     /// Takes the list of keys, then the list to sort by them.
     SortBy,
+    /// The lines from here on are a test, or no longer one.
+    Quiet(bool),
     /// Changes a part of a local value. A `None` in the path takes its place from the stack,
     /// where the new value is on top.
     Put {
@@ -254,15 +270,6 @@ pub enum Provider {
     OpenAi,
     /// Anything that understands the chat completions of OpenAI, at this address.
     OpenAiCompatible(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DataDef {
-    /// `Chat` for shared data, `Helper.Chat` for the private data of an agent.
-    pub name: String,
-    pub fields: Vec<(String, Type)>,
-    pub key: Option<usize>,
-    pub private: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

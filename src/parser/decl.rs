@@ -200,7 +200,7 @@ impl Parser {
             }
             let mut ty = TypeName { name, of };
             // `Text?` is a short form of `Option<Text>`.
-            while p.is("?") {
+            while p.is("?") && !p.token().fresh {
                 let name = Name {
                     text: "Option".into(),
                     span: ty.name.span.to(p.span()),
@@ -209,54 +209,6 @@ impl Parser {
                 ty = TypeName { name, of: vec![ty] };
             }
             Ok(ty)
-        })
-    }
-
-    pub(super) fn data(&mut self) -> Res<Data> {
-        self.next();
-        let name = self.name("a name for the data")?;
-        self.need("(")?;
-        let mut fields = Vec::new();
-        while !self.is(")") {
-            let n = self.name("the name of a field")?;
-            self.need(":")?;
-            let t = self.type_name()?;
-            let key = self.eat_word("key");
-            fields.push((n, t, key));
-            if !self.eat(",") {
-                break;
-            }
-        }
-        self.need(")")?;
-        let mut writers = Vec::new();
-        if self.eat_word("writer") {
-            loop {
-                writers.push(self.name("the agent that may write this data")?);
-                if !self.eat(",") {
-                    break;
-                }
-            }
-        }
-        let mut has_keep = false;
-        if self.eat_word("keep") {
-            has_keep = true;
-            if !self.eat_word("forever") {
-                self.time()?;
-            }
-        }
-        let mut fns = Vec::new();
-        if self.eat("{") {
-            while self.is_word("fn") {
-                fns.push(self.fun()?);
-            }
-            self.need("}")?;
-        }
-        Ok(Data {
-            name,
-            fields,
-            writers,
-            has_keep,
-            fns,
         })
     }
 

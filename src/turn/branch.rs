@@ -23,7 +23,7 @@ impl<'a> Turn<'a> {
         };
         let tx = self.desk.tx;
         let (name, base): (String, String) = tx
-            .prepare_cached("SELECT name, base FROM work WHERE id = ?1")?
+            .prepare_cached("SELECT name, base FROM karta_work WHERE id = ?1")?
             .query_row([work], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let hash = self.program.hash();
         for (i, item) in items.into_iter().enumerate() {
@@ -37,7 +37,7 @@ impl<'a> Turn<'a> {
             let frame = self.save(&frame)?;
             self.spend(64 + frame.len() / 16)?;
             tx.prepare_cached(
-                "INSERT INTO work (agent, name, base, is_on, place, policy, program, state, event,
+                "INSERT INTO karta_work (agent, name, base, is_on, place, policy, program, state, event,
                                    turn, by_case, inputs, frame, parent, branch)
                  VALUES (?1, ?2, ?3, 0, 0, 'Queue', ?4, 'ready', ?5, ?6, 0, '[]', ?7, ?8, ?9)",
             )?
@@ -65,7 +65,9 @@ impl Desk<'_> {
             self.take_back(agent, id, 0)?;
         }
         self.tx
-            .prepare_cached("UPDATE work SET state = ?2, frame = NULL, result = ?3 WHERE id = ?1")?
+            .prepare_cached(
+                "UPDATE karta_work SET state = ?2, frame = NULL, result = ?3 WHERE id = ?1",
+            )?
             .execute(params![
                 id,
                 if failed { "failed" } else { "done" },
@@ -73,17 +75,17 @@ impl Desk<'_> {
             ])?;
         let parent: i64 = self
             .tx
-            .prepare_cached("SELECT parent FROM work WHERE id = ?1")?
+            .prepare_cached("SELECT parent FROM karta_work WHERE id = ?1")?
             .query_row([id], |r| r.get(0))?;
         let more: bool = self
             .tx
             .prepare_cached(&format!(
-                "SELECT EXISTS (SELECT 1 FROM work WHERE parent = ?1 AND state IN {ACTIVE})"
+                "SELECT EXISTS (SELECT 1 FROM karta_work WHERE parent = ?1 AND state IN {ACTIVE})"
             ))?
             .query_row([parent], |r| r.get(0))?;
         let waits: Option<String> = self
             .tx
-            .prepare_cached("SELECT frame FROM work WHERE id = ?1 AND state = 'branching'")?
+            .prepare_cached("SELECT frame FROM karta_work WHERE id = ?1 AND state = 'branching'")?
             .query_row([parent], |r| r.get(0))
             .optional()?;
         let (false, Some(frame)) = (more, waits) else {
@@ -94,7 +96,7 @@ impl Desk<'_> {
         let rows: Vec<(i64, String)> = self
             .tx
             .prepare_cached(
-                "SELECT id, result FROM work WHERE parent = ?1 AND result IS NOT NULL
+                "SELECT id, result FROM karta_work WHERE parent = ?1 AND result IS NOT NULL
                  ORDER BY branch",
             )?
             .query_map([parent], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -105,12 +107,12 @@ impl Desk<'_> {
             frame.changes = self.adopt(child, parent, frame.changes, frame.may_go_back())?;
             frame.noted = true;
             self.tx
-                .prepare_cached("UPDATE work SET result = NULL WHERE id = ?1")?
+                .prepare_cached("UPDATE karta_work SET result = NULL WHERE id = ?1")?
                 .execute([child])?;
         }
         frame.push(Value::List(results));
         self.tx
-            .prepare_cached("UPDATE work SET state = 'ready', frame = ?2 WHERE id = ?1")?
+            .prepare_cached("UPDATE karta_work SET state = 'ready', frame = ?2 WHERE id = ?1")?
             .execute(params![parent, store::json(&frame)])?;
         Ok(())
     }
@@ -120,15 +122,15 @@ impl Desk<'_> {
     fn adopt(&self, child: i64, parent: i64, next: i64, keep: bool) -> Result<i64, EngineError> {
         let notes: Vec<String> = self
             .tx
-            .prepare_cached("SELECT what FROM undo WHERE owner = ?1 ORDER BY n")?
+            .prepare_cached("SELECT what FROM karta_undo WHERE owner = ?1 ORDER BY n")?
             .query_map([child], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         let mut next = next;
         for what in notes {
             let what: Undo = unjson(&what)?;
-            if let Undo::Data { new: Some(seq), .. } = &what {
+            if let Undo::Row(seq) = &what {
                 self.tx
-                    .prepare_cached("UPDATE data SET work = ?2 WHERE seq = ?1")?
+                    .prepare_cached("UPDATE karta_changes SET work = ?2 WHERE seq = ?1")?
                     .execute([*seq, parent])?;
             }
             if keep {

@@ -8,7 +8,7 @@ pub(super) fn a(t: &Type) -> String {
     match t {
         Type::Any | Type::Unit | Type::Never => s,
         _ if s.starts_with("the ") => s,
-        _ if s.starts_with(['A', 'E', 'I', 'O']) => format!("an {s}"),
+        _ if s.starts_with(['A', 'E', 'I', 'O', 'U']) => format!("an {s}"),
         _ => format!("a {s}"),
     }
 }

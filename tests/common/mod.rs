@@ -37,12 +37,16 @@ pub fn try_compile(text: &str, folder: &Path) -> Result<Program, String> {
         name: "test.kr".into(),
         text: text.into(),
     };
-    check::compile(&source, folder).map_err(|e| source.render_all(&e))
+    let known = settings(STAFF);
+    check::compile_with(&source, folder, &known).map_err(|e| source.render_all(&e))
 }
 
 pub fn compile(text: &str) -> Program {
     try_compile(text, Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{e}"))
 }
+
+/// What the tests have next to their program.
+const STAFF: &str = "groups: { Staff: [bo] }\n";
 
 pub fn settings(yaml: &str) -> Arc<Settings> {
     Arc::new(karta::settings::read(yaml).unwrap_or_else(|e| panic!("{e:?}")))
@@ -82,7 +86,7 @@ impl Bench {
         Bench::start(name, text, None, settings(yaml))
     }
     pub fn with(name: &str, text: &str, hook: Option<Hook>) -> Bench {
-        Bench::start(name, text, hook, Arc::default())
+        Bench::start(name, text, hook, settings(STAFF))
     }
     fn start(name: &str, text: &str, hook: Option<Hook>, settings: Arc<Settings>) -> Bench {
         let mut b = Bench {
@@ -171,10 +175,10 @@ impl Bench {
             .unwrap()
     }
     pub fn reports(&self) -> Vec<String> {
-        self.rows("SELECT text FROM reports WHERE NOT log ORDER BY id")
+        self.rows("SELECT text FROM karta_reports WHERE NOT log ORDER BY id")
     }
     pub fn logs(&self) -> Vec<String> {
-        self.rows("SELECT text FROM reports WHERE log ORDER BY id")
+        self.rows("SELECT text FROM karta_reports WHERE log ORDER BY id")
     }
 }
 

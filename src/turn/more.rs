@@ -49,7 +49,18 @@ impl<'a> Turn<'a> {
                 f.push(v);
             }
             Op::Part(slot, name) => {
-                let of = f.now.locals.get(*slot).unwrap_or(&Value::Unit);
+                let mut of = f.now.locals.get(*slot).unwrap_or(&Value::Unit);
+                if let Value::Variant(n, Some(v)) = of
+                    && n == "Some"
+                {
+                    of = v;
+                }
+                if let Value::Ref(..) = of {
+                    let of = of.clone();
+                    let v = self.part_of(f, of, name)?;
+                    f.push(v);
+                    return Ok(());
+                }
                 let v = match (of, name.as_str()) {
                     (Value::List(l), "size") => {
                         Value::Int(i64::try_from(l.len()).unwrap_or(i64::MAX))
@@ -89,6 +100,28 @@ impl<'a> Turn<'a> {
                 let items = as_list(f.pop()?)?;
                 self.spend(keys.len() * 2)?;
                 f.push(Value::List(sort_by(items, keys)?));
+            }
+            Op::Quiet(on) => {
+                let n = f.now.quiet;
+                f.now.quiet = if *on { n + 1 } else { n.saturating_sub(1) };
+            }
+            Op::Change => {
+                let v = self.change_record(f)?;
+                f.push(v);
+            }
+            Op::Remove => {
+                self.remove_record(f)?;
+                f.push(Value::Unit);
+            }
+            Op::Changes => {
+                let v = self.record_changes(f)?;
+                let v = self.checked(v)?;
+                f.push(v);
+            }
+            Op::Forget => {
+                let person = f.pop()?;
+                self.forget(&person)?;
+                f.push(Value::Unit);
             }
             Op::Put { slot, path, op } => {
                 let new = f.pop()?;

@@ -28,7 +28,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("export", "`export` is"),
     ("suppress", "`suppress` is"),
     ("asker", "Rules about who asked, with `asker`, are"),
-    ("forget", "`forget` is"),
 ];
 
 pub fn unsupported(word: &str) -> Option<String> {

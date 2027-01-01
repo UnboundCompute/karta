@@ -2,9 +2,11 @@
 
 use rusqlite::params;
 
+use super::frame::Frame;
 use super::{Res, Turn, error, weigh};
 use crate::adapters::Letter;
 use crate::gate;
+use crate::records::private;
 use crate::store::{Fault, json};
 use crate::value::Value;
 
@@ -46,7 +48,7 @@ impl<'a> Turn<'a> {
         ];
         args.extend(values.iter().map(|v| gate::fingerprint(v).into()));
         let from = format!(
-            "FROM places WHERE name = ?1 AND (?2 IS NULL OR agent = ?2) AND action <> ?3
+            "FROM karta_places WHERE name = ?1 AND (?2 IS NULL OR agent = ?2) AND action <> ?3
              AND (COALESCE(at, {}) > ?4 OR ?4 = {}){filter}",
             self.desk.now,
             i64::MIN
@@ -70,13 +72,29 @@ impl<'a> Turn<'a> {
     /// the transaction of the turn, so two actions can never share the last place.
     pub(super) fn act(
         &mut self,
+        f: &mut Frame,
         action: &str,
         names: Option<&[String]>,
-        args: Vec<Value>,
+        mut args: Vec<Value>,
         read: bool,
     ) -> Res<(i64, Option<Value>)> {
         let who = self.who()?;
         let outside = names.is_some();
+        // Records are shown as the one who gets the message may see them. Code outside of
+        // Karta gets the records as the person for whom this runs may see them.
+        if let (None, [Value::Person(to), text]) = (names, args.as_mut_slice()) {
+            let v = std::mem::replace(text, Value::Unit);
+            *text = Value::Text(match self.open_for(f, v, Some(to))? {
+                // The parts of one text.
+                Value::Context(parts) => parts.iter().map(Value::show).collect(),
+                v => v.show(),
+            });
+        } else {
+            for v in &mut args {
+                let of = std::mem::replace(v, Value::Unit);
+                *v = self.open(f, of)?;
+            }
+        }
         // Only the chat page gets a finished letter. All others make theirs when they run.
         let bytes = match (names, args.as_slice()) {
             (Some(_), _) => Vec::new(),
@@ -107,7 +125,7 @@ impl<'a> Turn<'a> {
         )?;
         let tx = self.desk.tx;
         tx.prepare_cached(
-            "INSERT INTO actions (key, agent, work, turn, event, by_case, action, inputs, bytes,
+            "INSERT INTO karta_actions (key, agent, work, turn, event, by_case, action, inputs, bytes,
                                   read, state)
              VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'asked')",
         )?
@@ -125,7 +143,7 @@ impl<'a> Turn<'a> {
         let id = tx.last_insert_rowid();
         if outside {
             // The code of this version goes on with it, also after a change of the program.
-            tx.prepare_cached("INSERT INTO outside (action, program) VALUES (?1, ?2)")?
+            tx.prepare_cached("INSERT INTO karta_action_code (action, program) VALUES (?1, ?2)")?
                 .execute(params![id, self.program.hash()])?;
         }
         if let Some(why) = why {
@@ -133,7 +151,7 @@ impl<'a> Turn<'a> {
             if read {
                 // The code itself gets the result, so it is not handed over as usual.
                 tx.prepare_cached(
-                    "UPDATE actions SET state = 'blocked', result = ?2 WHERE id = ?1",
+                    "UPDATE karta_actions SET state = 'blocked', result = ?2 WHERE id = ?1",
                 )?
                 .execute(params![id, json(&result)])?;
                 let text = format!("`{action}` {}", result.ending());
@@ -159,7 +177,7 @@ impl<'a> Turn<'a> {
         self.desk
             .tx
             .prepare_cached(
-                "INSERT INTO work (agent, name, base, is_on, place, policy, program, state, event,
+                "INSERT INTO karta_work (agent, name, base, is_on, place, policy, program, state, event,
                                    turn, by_case, inputs)
                  VALUES (?1, ?2, ?2, 0, ?3, 'Queue', ?4, 'queued', ?5, ?6, ?7, ?8)",
             )?
@@ -173,7 +191,11 @@ impl<'a> Turn<'a> {
                 who.work.is_none(),
                 saved
             ])?;
+        let id = self.desk.tx.last_insert_rowid();
+        if let Some(from) = who.work {
+            private::hand_on(self.desk.tx, from, id, &saved)?;
+        }
         self.touched.push(work.name.clone());
-        Ok(self.desk.tx.last_insert_rowid())
+        Ok(id)
     }
 }

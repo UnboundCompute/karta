@@ -55,7 +55,7 @@ impl Engine {
     fn program_of(&self, desk: &Desk, id: i64) -> Res<Option<Arc<Program>>> {
         let hash: Option<String> = desk
             .tx
-            .prepare_cached("SELECT program FROM outside WHERE action = ?1")?
+            .prepare_cached("SELECT program FROM karta_action_code WHERE action = ?1")?
             .query_row([id], |r| r.get(0))
             .optional()?;
         hash.map(|h| self.library.get(desk.tx, &h)).transpose()
@@ -130,7 +130,7 @@ impl Engine {
         if let Some(program) = self.program_of(desk, id)? {
             let action: String = desk
                 .tx
-                .prepare_cached("SELECT action FROM actions WHERE id = ?1")?
+                .prepare_cached("SELECT action FROM karta_actions WHERE id = ?1")?
                 .query_row([id], |r| r.get(0))?;
             let again = match program.outside.action(&action) {
                 Some(def) => !matches!(def.retry, Retry::Never),
@@ -155,8 +155,8 @@ impl Engine {
         let names: Vec<&str> = names.map(|a| a.name.as_str()).collect();
         desk.tx
             .prepare_cached(
-                "UPDATE outside SET undo = 'ready' WHERE action = ?1 AND undo IS NULL
-                   AND (SELECT action FROM actions WHERE id = ?1)
+                "UPDATE karta_action_code SET undo = 'ready' WHERE action = ?1 AND undo IS NULL
+                   AND (SELECT action FROM karta_actions WHERE id = ?1)
                        IN (SELECT value FROM json_each(?2))",
             )?
             .execute(params![id, json(&names)])?;
@@ -172,10 +172,10 @@ impl Engine {
         let next: Option<i64> = self
             .conn
             .prepare_cached(
-                "SELECT o.action FROM outside o JOIN actions a ON a.id = o.action
+                "SELECT o.action FROM karta_action_code o JOIN karta_actions a ON a.id = o.action
                  WHERE (o.undo = 'recovering' AND o.undo_next <= ?1)
                     OR (o.undo = 'asked' AND NOT EXISTS (
-                         SELECT 1 FROM outside p JOIN actions b ON b.id = p.action
+                         SELECT 1 FROM karta_action_code p JOIN karta_actions b ON b.id = p.action
                          WHERE p.undo = 'sending' AND b.agent = a.agent))
                  ORDER BY o.undo_order LIMIT 1",
             )?
@@ -203,7 +203,7 @@ impl Engine {
             .tx
             .prepare_cached(
                 "SELECT a.action, a.inputs, a.result, o.undo_key, o.undo_tries, o.undo_until, g.kind
-                 FROM actions a JOIN outside o ON o.action = a.id JOIN agents g ON g.id = a.agent
+                 FROM karta_actions a JOIN karta_action_code o ON o.action = a.id JOIN karta_agents g ON g.id = a.agent
                  WHERE a.id = ?1",
             )?
             .query_row([id], |r| {
@@ -240,7 +240,7 @@ impl Engine {
         let within = i64::try_from(job.within.as_millis()).unwrap_or(i64::MAX / 2);
         desk.tx
             .prepare_cached(
-                "UPDATE outside SET undo = CASE undo WHEN 'asked' THEN 'sending' ELSE undo END,
+                "UPDATE karta_action_code SET undo = CASE undo WHEN 'asked' THEN 'sending' ELSE undo END,
                    undo_tries = ?2, undo_until = COALESCE(undo_until, ?3), undo_next = ?4
                  WHERE action = ?1",
             )?
@@ -258,7 +258,7 @@ impl Engine {
         self.write("the result of an undo", |desk| {
             let (state, tries): (String, i64) = desk
                 .tx
-                .prepare_cached("SELECT undo, undo_tries FROM outside WHERE action = ?1")?
+                .prepare_cached("SELECT undo, undo_tries FROM karta_action_code WHERE action = ?1")?
                 .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             if !matches!(&*state, "sending" | "recovering") {
                 return Ok(());
@@ -270,7 +270,7 @@ impl Engine {
                 Ran::Lost(_) if attempt == tries => {
                     desk.tx
                         .prepare_cached(
-                            "UPDATE outside SET undo = 'recovering', undo_next = ?2
+                            "UPDATE karta_action_code SET undo = 'recovering', undo_next = ?2
                              WHERE action = ?1",
                         )?
                         .execute(params![id, desk.now + backoff(attempt)])?;
@@ -284,11 +284,13 @@ impl Engine {
     /// An action that could not be taken back needs a person, so that is reported.
     fn end_undo(&self, desk: &Desk, id: i64, state: &str, why: &str) -> Res<()> {
         desk.tx
-            .prepare_cached("UPDATE outside SET undo = ?2, undo_next = NULL WHERE action = ?1")?
+            .prepare_cached(
+                "UPDATE karta_action_code SET undo = ?2, undo_next = NULL WHERE action = ?1",
+            )?
             .execute(params![id, state])?;
         let (agent, action): (i64, String) = desk
             .tx
-            .prepare_cached("SELECT agent, action FROM actions WHERE id = ?1")?
+            .prepare_cached("SELECT agent, action FROM karta_actions WHERE id = ?1")?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         match state {
             "done" => desk.log(agent, &format!("`{action}` was undone")),

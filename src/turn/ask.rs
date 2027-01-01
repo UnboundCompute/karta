@@ -51,10 +51,19 @@ impl Turn<'_> {
         Ok(Written::Now(args))
     }
 
-    pub(super) fn think(&mut self, parts: &[Value]) -> Res<i64> {
+    pub(super) fn think(&mut self, f: &mut Frame, parts: Vec<Value>) -> Res<i64> {
         let mut question = Question::default();
-        question.add(parts);
+        self.add(f, &mut question, parts)?;
         self.ask(&question)
+    }
+
+    /// Records go to the AI with their fields, as the person for whom this runs may see them.
+    fn add(&mut self, f: &mut Frame, question: &mut Question, parts: Vec<Value>) -> Res<()> {
+        match self.open(f, Value::Context(parts))? {
+            Value::Context(parts) => question.add(&parts),
+            other => question.add(&[other]),
+        }
+        Ok(())
     }
 
     fn ask(&mut self, question: &Question) -> Res<i64> {
@@ -87,7 +96,7 @@ impl Turn<'_> {
             turns,
             ..Question::default()
         };
-        question.add(&parts);
+        self.add(f, &mut question, parts)?;
         let all = self.program.agent(who.kind).map_or(&[][..], |a| &a.tools);
         for name in &ask.tools {
             let Some(tool) = all.iter().find(|t| t.name == *name) else {

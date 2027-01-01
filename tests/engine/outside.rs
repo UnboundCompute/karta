@@ -80,7 +80,7 @@ fn undo_runs_once_however_often_it_is_asked() {
     let undo = format!("undo {{ http.delete(\"{}/{{result}}\")? }}", s.url());
     let b = Bench::new("own-undo", &program(&s, "", &undo));
     b.tell("tea");
-    let id: i64 = b.rows("SELECT id FROM actions WHERE action = 'order'")[0]
+    let id: i64 = b.rows("SELECT id FROM karta_actions WHERE action = 'order'")[0]
         .parse()
         .unwrap();
     for _ in 0..2 {

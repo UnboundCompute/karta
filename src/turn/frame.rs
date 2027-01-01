@@ -49,6 +49,14 @@ pub(super) struct Call {
     /// next change had then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) guard: Option<i64>,
+    /// How many tests it is inside of. A field that a test looks at is nothing that the work
+    /// knows, as when the database itself tests.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) quiet: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The form of frames before there were functions.

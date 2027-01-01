@@ -163,7 +163,7 @@ impl Checker<'_> {
                 self.op(Op::Const(Value::Unit));
                 self.wrong(
                     e.span,
-                    "`=>` can only be used in `any`, `all`, `filter`, `map`, `find`, `sort` or `sum`",
+                    "`=>` can only be used in `any`, `all`, `where`, `filter`, `map`, `find`, `sort` or `sum`",
                 )
             }
             ExprKind::Bin(op, l, r) => self.binary(*op, l, r),
@@ -271,7 +271,7 @@ impl Checker<'_> {
                         span,
                         format!("`{n}` is data, not a value"),
                         format!(
-                            "Read it with `{n}.all`, `{n}.latest`, `{n}.size` or `{n}.any(...)`"
+                            "Read it with `{n}.all`, `{n}.last`, `{n}.size` or `{n}.where(...)`"
                         ),
                     );
                 }
@@ -300,32 +300,7 @@ impl Checker<'_> {
             return self.config(name);
         }
         if let Some(table) = self.as_data(of) {
-            self.reads_data(of.span);
-            let row = self.row(table);
-            let (op, ty) = match name.text.as_str() {
-                "all" => (DataOp::All, Type::list(row)),
-                "latest" => (DataOp::Latest, Type::option(row)),
-                "size" => (DataOp::Size, Type::Int),
-                "is_empty" => {
-                    self.op(Op::Data {
-                        table,
-                        op: DataOp::Size,
-                    });
-                    self.op(Op::Const(Value::Int(0)));
-                    self.op(Op::Bin(BinOp::Eq));
-                    return Type::Bool;
-                }
-                other => {
-                    self.op(Op::Const(Value::Unit));
-                    return self.wrong_hint(
-                        name.span,
-                        format!("Data has nothing called `{other}`"),
-                        "It has add, set, get, all, latest, any, has and size",
-                    );
-                }
-            };
-            self.op(Op::Data { table, op });
-            return ty;
+            return self.data_field(table, of, name);
         }
         if let (ExprKind::Int(n), Some(unit)) = (&of.kind, unit_ms(&name.text)) {
             let ms = n.checked_mul(unit);
@@ -348,7 +323,7 @@ impl Checker<'_> {
         };
         // In a rule a missing record is an error, and the gate decides what an error means.
         if let (Type::Option(inner), Place::Rule) = (&t, self.place)
-            && matches!(**inner, Type::Record(..))
+            && matches!(**inner, Type::Record(..) | Type::Data(_))
         {
             t = (**inner).clone();
         }
@@ -356,6 +331,7 @@ impl Checker<'_> {
         match (&t, n) {
             (Type::Any, _) => return Type::Any,
             (Type::Json, _) => return self.json_field(name),
+            (Type::Data(data), _) => return self.record_field(data, name),
             (Type::Record(_, fields), _) => {
                 if let Some((_, ty)) = fields.iter().find(|(f, _)| f == n) {
                     return ty.clone();

@@ -149,7 +149,7 @@ fn check(dir: &Path, about: &str) {
     }
     let open = "SELECT text FROM messages WHERE NOT taken";
     assert!(column(dir, "-chat", open).is_empty(), "{about}");
-    let states = column(dir, "", "SELECT stage || outcome FROM events");
+    let states = column(dir, "", "SELECT stage || outcome FROM karta_events");
     assert_eq!(states, ["donehandled"; 5], "{about}");
 }
 

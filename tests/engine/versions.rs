@@ -53,7 +53,7 @@ fn running_work_finishes_on_its_old_code_with_new_rules_for_new_events() {
 }
 
 #[test]
-fn data_with_saved_records_cannot_change_its_form() {
+fn saved_records_must_fit_a_new_program() {
     let text = |fields: &str, add: &str| {
         agent(&format!(
             "  data Log({fields}) writer Helper keep 7.days
@@ -64,9 +64,10 @@ fn data_with_saved_records_cannot_change_its_form() {
     b.tell("hi");
     let newer = compile(&text("a: Text, b: Int", "m.text, 1"));
     let refused = b.handle().replace(newer).unwrap();
-    assert!(refused.unwrap_err().contains("`Helper.Log` has changed"));
+    let why = refused.unwrap_err();
+    assert!(why.contains("Helper.Log") && why.contains("`b`"), "{why}");
     b.tell("still here");
-    assert_eq!(b.rows("SELECT row FROM data").len(), 2);
+    assert_eq!(b.rows("SELECT a FROM \"Helper.Log\"").len(), 2);
 }
 
 #[test]

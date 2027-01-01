@@ -12,6 +12,12 @@ publish = false
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 # Reads the first lines of a request to the chat page. Also part of ureq.
 httparse = "1"
+# Tables in a Postgres database, without async code. TLS comes from the crate after it.
+postgres = "0.19"
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
+# The TLS that ureq uses too, and the usual list of trusted certificates.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+webpki-roots = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
 saphyr-parser = "0.5.0"
@@ -27,7 +33,6 @@ ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 [dev-dependencies]
 # A server with a certificate that nobody trusts, to test that it is refused.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 
 [lints.rust]
 unsafe_code = "forbid"

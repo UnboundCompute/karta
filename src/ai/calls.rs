@@ -45,9 +45,9 @@ impl Desk<'_> {
         let (state, request, agent, kind): (String, String, i64, String) = self
             .tx
             .prepare_cached(
-                "SELECT t.state, t.request, a.id, a.kind FROM thinks t
-                 LEFT JOIN work w ON w.id = t.work
-                 JOIN agents a ON a.id = COALESCE(t.agent, w.agent) WHERE t.id = ?1",
+                "SELECT t.state, t.request, a.id, a.kind FROM karta_thinks t
+                 LEFT JOIN karta_work w ON w.id = t.work
+                 JOIN karta_agents a ON a.id = COALESCE(t.agent, w.agent) WHERE t.id = ?1",
             )?
             .query_row([think], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -122,7 +122,7 @@ impl Desk<'_> {
                 .execute(params![think, id, name, input.to_string()])?;
         }
         self.tx
-            .prepare_cached("UPDATE thinks SET state = 'tools' WHERE id = ?1")?
+            .prepare_cached("UPDATE karta_thinks SET state = 'tools' WHERE id = ?1")?
             .execute([think])?;
         self.next_call(newest, think)
     }
@@ -174,7 +174,7 @@ impl Desk<'_> {
             )?
             .execute([think])?;
         self.tx
-            .prepare_cached("UPDATE thinks SET state = 'asked' WHERE id = ?1")?
+            .prepare_cached("UPDATE karta_thinks SET state = 'asked' WHERE id = ?1")?
             .execute([think])?;
         Ok(())
     }
@@ -196,7 +196,7 @@ impl Desk<'_> {
             .tx
             .prepare_cached(
                 "SELECT w.id, w.agent, a.kind, w.program, w.event, w.frame
-                 FROM thinks t JOIN work w ON w.id = t.work JOIN agents a ON a.id = w.agent
+                 FROM karta_thinks t JOIN karta_work w ON w.id = t.work JOIN karta_agents a ON a.id = w.agent
                  WHERE t.id = ?1 AND w.frame IS NOT NULL",
             )?
             .query_row([think], |r| {
@@ -248,7 +248,7 @@ impl Desk<'_> {
             .execute([call.id])?;
         self.tx
             .prepare_cached(
-                "UPDATE work SET state = 'ready', think = NULL, frame = ?2 WHERE id = ?1",
+                "UPDATE karta_work SET state = 'ready', think = NULL, frame = ?2 WHERE id = ?1",
             )?
             .execute(params![w.work, json(&frame)])?;
         Ok(Ok(()))
@@ -261,7 +261,7 @@ impl Desk<'_> {
             .tx
             .prepare_cached(
                 "SELECT c.id, c.think, w.agent, c.tool FROM karta_calls c
-                 JOIN thinks t ON t.id = c.think JOIN work w ON w.id = t.work
+                 JOIN karta_thinks t ON t.id = c.think JOIN karta_work w ON w.id = t.work
                  WHERE t.work = ?1 AND c.state = 'running' ORDER BY c.id DESC LIMIT 1",
             )?
             .query_row([work], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
@@ -275,7 +275,7 @@ impl Desk<'_> {
         };
         self.save_result(call, result)?;
         self.tx
-            .prepare_cached("UPDATE work SET think = ?2 WHERE id = ?1")?
+            .prepare_cached("UPDATE karta_work SET think = ?2 WHERE id = ?1")?
             .execute([work, think])?;
         self.next_call(newest, think)
     }

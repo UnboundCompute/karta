@@ -23,7 +23,7 @@ fn a_limit_for_the_whole_program_lets_one_of_100_agents_through() {
         }
     });
     until("99 blocked", || {
-        b.rows("SELECT id FROM actions WHERE state = 'blocked'")
+        b.rows("SELECT id FROM karta_actions WHERE state = 'blocked'")
             .len()
             == 99
     });
@@ -32,7 +32,7 @@ fn a_limit_for_the_whole_program_lets_one_of_100_agents_through() {
     b.chat.release();
     b.idle();
     assert_eq!(b.texts(), ["hello"]);
-    assert_eq!(b.rows("SELECT action FROM places").len(), 1);
+    assert_eq!(b.rows("SELECT action FROM karta_places").len(), 1);
     assert_eq!(b.reports().len(), 99);
     assert!(b.reports()[0].contains("waiting does not help"));
 }
@@ -98,7 +98,7 @@ fn a_place_with_a_time_comes_free() {
     assert_eq!(b.texts(), ["1", "2"]);
     // The first place ends one hour after the start.
     let want = karta::value::show_time(START + HOUR);
-    assert!(b.rows("SELECT row FROM data")[0].contains(&format!("free at {want}")));
+    assert!(b.rows("SELECT line FROM \"Helper.Saw\"")[0].contains(&format!("free at {want}")));
     b.advance(HOUR - 60 * SECOND - 1);
     b.tell("4");
     b.advance(1);

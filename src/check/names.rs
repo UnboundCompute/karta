@@ -110,10 +110,8 @@ impl Checker<'_> {
     }
 
     pub(super) fn find_data(&self, name: &str) -> Option<usize> {
-        let private = self.agent.as_ref().map(|a| format!("{}.{name}", a.name));
-        self.data
-            .iter()
-            .position(|d| d.name == name || Some(&d.name) == private.as_ref())
+        let full = self.full_type(name)?;
+        self.data.iter().position(|d| d.name == full)
     }
 
     pub(super) fn as_data(&self, e: &Expr) -> Option<usize> {

@@ -47,7 +47,9 @@ fn a_rule_changed_while_an_action_waits_is_applied_when_it_is_sent() {
     b.say("two");
     b.say("three");
     until("asked", || {
-        b.rows("SELECT id FROM actions WHERE state = 'asked'").len() == 2
+        b.rows("SELECT id FROM karta_actions WHERE state = 'asked'")
+            .len()
+            == 2
     });
     let newer = agent(lines) + "forbid send(_, text) if text == \"two\"\n";
     b.handle().replace(compile(&newer)).unwrap().unwrap();

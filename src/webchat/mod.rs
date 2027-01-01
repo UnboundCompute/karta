@@ -28,7 +28,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::adapters::{Clock, SystemClock, lock};
 use crate::engine::Hook;
-use crate::store::{EngineError, set_meta};
+use crate::store::{EngineError, has_table, set_meta};
 use group::Job;
 use names::same;
 
@@ -43,7 +43,7 @@ const SAMPLE_PEOPLE: [&str; 2] = ["Alex", "Sam"];
 const LAYOUT: i64 = 1;
 
 const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS karta_meta (name TEXT PRIMARY KEY, value) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS people (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
   -- the name without what the eye does not tell apart
@@ -112,6 +112,10 @@ impl WebChat {
             conn.pragma_update(None, "checkpoint_fullfsync", true)?;
         }
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        // Older files have the same table without the prefix.
+        if has_table(&tx, "meta")? && !has_table(&tx, "karta_meta")? {
+            tx.execute_batch("ALTER TABLE meta RENAME TO karta_meta")?;
+        }
         tx.execute_batch(SCHEMA)?;
         match crate::store::meta(&tx, "layout")? {
             None => set_meta(&tx, "layout", LAYOUT)?,

@@ -1,0 +1,26 @@
+// The AI sees `[phone 1]` and not the number. What it writes has the number again when it is sent.
+use chat { Message, send }
+keep history 30.days
+
+model Main = openai("gpt-6-luna", max_tokens: 2000, timeout: 60.seconds)
+
+data Contact {
+  person: Person
+  phone:  private Text
+  seen by person
+}
+
+agent Desk(person: Person) uses model Main {
+  starts and receives Message(m) if m.from == person
+  role "You confirm phone numbers in one short sentence, and repeat the number as it is written."
+  allow send(to, _) if to == person
+
+  on Message(m) if m.text.is("forget me") as leave {
+    send(person, "Goodbye")
+    forget(person)
+  }
+  on Message(m) if m.text.is("call me") as call {
+    let c = Contact.add(person: person, phone: "+1 555 0100 200")
+    send(person, think<Text>(Context(role, "We call {c.phone} tomorrow."))?)
+  }
+}

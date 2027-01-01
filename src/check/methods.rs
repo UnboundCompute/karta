@@ -81,9 +81,12 @@ impl Checker<'_> {
                     ..
                 }]
             );
-            if matches!(n, "any" | "all" | "filter" | "map" | "find") || small {
+            if matches!(n, "any" | "all" | "filter" | "where" | "map" | "find") || small {
                 return self.each(n, name.span, item, args);
             }
+        }
+        if let Type::Data(data) = &t {
+            return self.record_call(data, of, name, args);
         }
         let args = self.plain(args);
         if t == Type::Any {
@@ -146,6 +149,8 @@ impl Checker<'_> {
         let fine = match t {
             Type::Any | Type::Int | Type::Decimal | Type::Duration => true,
             Type::Text | Type::Time | Type::Bool | Type::Person | Type::Id => !sum,
+            // One that is missing comes first.
+            Type::Option(t) if !sum => return self.can_order(name, t, false),
             _ => false,
         };
         if !fine {
@@ -165,7 +170,7 @@ impl Checker<'_> {
                 "A text has is, has, has_word, contains, starts_with, ends_with, split, replace, find, slice, repeat, size, is_empty, lower, upper, trim, lines, words, to_int and to_decimal"
             }
             Type::List(_) => {
-                "A list has size, is_empty, first, last, has, index_of, take, skip, slice, sort, reverse, unique, sum, min, max, join, any, all, filter, map and find. Add to it with `list += [x]`"
+                "A list has size, is_empty, first, last, has, index_of, take, skip, slice, sort, reverse, unique, sum, min, max, join, any, all, where, map and find. Add to it with `list += [x]`"
             }
             Type::Map(..) => {
                 "A map has size, is_empty, keys, values, has, get and without. Set a value with `map[key] = value`"
@@ -231,7 +236,7 @@ impl Checker<'_> {
             );
         };
         let test = match how {
-            "any" | "all" | "filter" | "find" => true,
+            "any" | "all" | "filter" | "where" | "find" => true,
             "map" | "sort" | "sum" | "min" | "max" => false,
             _ => return self.wrong(span, format!("`{how}` does not take a `=>`")),
         };
@@ -250,12 +255,19 @@ impl Checker<'_> {
             end: 0,
         });
         self.lambda += 1;
+        let quiet = how != "map" && matches!(item, Type::Data(_));
+        if quiet {
+            self.op(Op::Quiet(true));
+        }
         let gives = if test {
             self.want(body, &Type::Bool, "This test");
             Type::Bool
         } else {
             self.value(body)
         };
+        if quiet {
+            self.op(Op::Quiet(false));
+        }
         self.lambda -= 1;
         self.scopes.pop();
         if test {
@@ -302,7 +314,7 @@ impl Checker<'_> {
             self.op(Op::JumpIfFalse(top));
         }
         let (yes, no, ty) = match how {
-            "filter" => {
+            "filter" | "where" => {
                 self.op(Op::Load(slot));
                 self.op(Op::Append(out));
                 self.op(Op::Jump(top));

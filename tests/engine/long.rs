@@ -18,7 +18,7 @@ fn others_are_answered_and_a_stop_gets_through_during_a_long_loop() {
     let b = Bench::new("long-loop", LOOP);
     b.say_as("ann", "long");
     until("moved aside", || {
-        !b.rows("SELECT id FROM work WHERE state = 'moved'")
+        !b.rows("SELECT id FROM karta_work WHERE state = 'moved'")
             .is_empty()
     });
     b.say_as("bob", "hi");
@@ -34,7 +34,7 @@ fn the_engine_stops_during_a_long_loop() {
     let mut b = Bench::new("long-stop", LOOP);
     b.say("long");
     until("moved aside", || {
-        !b.rows("SELECT id FROM work WHERE state = 'moved'")
+        !b.rows("SELECT id FROM karta_work WHERE state = 'moved'")
             .is_empty()
     });
     b.take().stop().unwrap();
@@ -61,8 +61,10 @@ fn a_turn_ends_at_a_limit_that_was_set() {
     handle.idle().unwrap();
     let reports = handle
         .look(|c| {
-            c.query_row("SELECT text FROM reports", [], |r| r.get::<_, String>(0))
-                .unwrap()
+            c.query_row("SELECT text FROM karta_reports", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
         })
         .unwrap();
     assert!(reports.contains("did too much"), "{reports}");

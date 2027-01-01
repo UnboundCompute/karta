@@ -8,7 +8,7 @@ use karta::value::show_time;
 
 pub fn usage(conn: &store::Connection, since: i64) -> Result<(), store::EngineError> {
     let mut stmt = conn.prepare(
-        "SELECT model, COUNT(*), SUM(input), SUM(output), SUM(cost) FROM usage WHERE at >= ?1
+        "SELECT model, COUNT(*), SUM(input), SUM(output), SUM(cost) FROM karta_usage WHERE at >= ?1
          GROUP BY model ORDER BY model",
     )?;
     let mut rows = stmt.query([since])?;
@@ -45,7 +45,7 @@ pub fn reports(db: &Path) -> Result<(), String> {
     }
     let conn = store::read_only(db).map_err(|e| fail(&e))?;
     let mut stmt = conn
-        .prepare("SELECT at, agent, text FROM reports WHERE NOT log ORDER BY id")
+        .prepare("SELECT at, agent, text FROM karta_reports WHERE NOT log ORDER BY id")
         .map_err(|e| fail(&e))?;
     let rows = stmt
         .query_map([], |r| {

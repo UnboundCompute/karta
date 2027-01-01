@@ -211,16 +211,16 @@ fn check_what_went_out(dir: &Path, about: &str) {
         *sent.entry(line.split('\t').next().unwrap()).or_default() += 1;
     }
     for (key, n) in sent {
-        let sql = "SELECT COALESCE(SUM(attempts), 0) FROM actions WHERE key = ?1";
+        let sql = "SELECT COALESCE(SUM(attempts), 0) FROM karta_actions WHERE key = ?1";
         let saved = count(sql, key);
         assert!(saved >= n, "{about}: sent {n} times, {saved} are saved");
     }
     for id in asked {
-        let sql = "SELECT COUNT(*) FROM thinks WHERE id = CAST(?1 AS INTEGER)";
+        let sql = "SELECT COUNT(*) FROM karta_thinks WHERE id = CAST(?1 AS INTEGER)";
         assert_eq!(count(sql, &id), 1, "{about}: the AI call {id} is not saved");
     }
     for id in told {
-        let sql = "SELECT COUNT(*) FROM events WHERE id = ?1";
+        let sql = "SELECT COUNT(*) FROM karta_events WHERE id = ?1";
         assert_eq!(count(sql, &id), 1, "{about}: the event {id} is not saved");
     }
 }
@@ -262,7 +262,7 @@ fn answered(dir: &Path) -> BTreeSet<String> {
         return BTreeSet::new();
     }
     let conn = store::read_only(&db).unwrap();
-    let mut stmt = match conn.prepare("SELECT id FROM thinks WHERE state = 'answered'") {
+    let mut stmt = match conn.prepare("SELECT id FROM karta_thinks WHERE state = 'answered'") {
         Ok(s) => s,
         // It died before the first tables were made.
         Err(e) if e.to_string().contains("no such table") => return BTreeSet::new(),
@@ -300,30 +300,33 @@ fn check_the_world(dir: &Path, about: &str) {
     let same = |sql: &str, want: &[&str]| assert_eq!(rows(sql), want, "{about}: {sql}");
     same("PRAGMA integrity_check", &["ok"]);
     same(
-        "SELECT stage || ' ' || outcome FROM events",
+        "SELECT stage || ' ' || outcome FROM karta_events",
         &["done delivered"; 4],
     );
-    same("SELECT state FROM work", &["done"; 8]);
-    same("SELECT state FROM actions", &["done"; 12]);
-    same("SELECT state FROM thinks", &["answered"; 4]);
+    same("SELECT state FROM karta_work", &["done"; 8]);
+    same("SELECT state FROM karta_actions", &["done"; 12]);
+    same("SELECT state FROM karta_thinks", &["answered"; 4]);
     // Saved together with the answer, so there is one for each.
-    same("SELECT input || ' ' || output FROM usage", &["10 3"; 4]);
-    same("SELECT text FROM reports WHERE NOT log", &[]);
-    same("SELECT 'x' FROM places", &["x"; 12]);
+    same(
+        "SELECT input || ' ' || output FROM karta_usage",
+        &["10 3"; 4],
+    );
+    same("SELECT text FROM karta_reports WHERE NOT log", &[]);
+    same("SELECT 'x' FROM karta_places", &["x"; 12]);
 
     let mut data: BTreeMap<String, usize> = BTreeMap::new();
-    for row in rows("SELECT name || ' ' || row FROM data") {
+    for row in rows(
+        "SELECT 'Log ' || line FROM \"Helper.Log\"
+         UNION ALL SELECT 'Seen ' || times || ' ' || text FROM \"Helper.Seen\"",
+    ) {
         *data.entry(row).or_default() += 1;
     }
     let mut want = BTreeMap::new();
     for (_, text) in SCRIPT {
         for what in ["answer", "sent", "end"] {
-            want.insert(format!(r#"Helper.Log [{{"Text":"{what} {text}"}}]"#), 1);
+            want.insert(format!("Log {what} {text}"), 1);
         }
-        want.insert(
-            format!(r#"Helper.Seen [{{"Text":"{text}"}},{{"Int":1}}]"#),
-            1,
-        );
+        want.insert(format!("Seen 1 {text}"), 1);
     }
     assert_eq!(data, want, "{about}");
 }

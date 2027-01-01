@@ -94,6 +94,8 @@ fn attempt(
     let desk = Desk {
         tx: &db,
         programs: &NoPrograms,
+        newest: program,
+        outside: &crate::records::outside::Outsides::default(),
         now: crate::adapters::Clock::now(&crate::adapters::SystemClock),
         stop: &std::sync::atomic::AtomicBool::new(false),
         settings: &Settings::default(),

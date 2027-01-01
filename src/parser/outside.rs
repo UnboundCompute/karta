@@ -23,7 +23,7 @@ impl Parser {
     }
 
     /// A text with nothing filled in.
-    fn plain_text(&mut self, wanted: &str) -> Res<String> {
+    pub(super) fn plain_text(&mut self, wanted: &str) -> Res<String> {
         let text = match &self.token().tok {
             Tok::Text(pieces) => match pieces.as_slice() {
                 [] => String::new(),

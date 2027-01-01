@@ -41,6 +41,9 @@ pub(super) struct Clock {
     /// Time used by earlier parts of this turn.
     before: Duration,
     since: Instant,
+    /// What was spent on other databases before this part. The program can do nothing about
+    /// the time that they take.
+    away: Duration,
     slice: Duration,
     /// This part has run long enough.
     pub(super) late: bool,
@@ -51,13 +54,14 @@ pub(super) struct Clock {
 }
 
 impl Clock {
-    pub(super) fn new(limits: &Limits) -> Clock {
+    pub(super) fn new(limits: &Limits, away: Duration) -> Clock {
         Clock {
             most_steps: limits.turn_steps,
             most_time: limits.turn_time,
             steps: 0,
             before: Duration::ZERO,
             since: Instant::now(),
+            away,
             slice: SLICE,
             late: false,
             inside: true,
@@ -138,8 +142,7 @@ impl<'a> Turn<'a> {
             touched: std::mem::take(&mut self.touched),
             handled: self.handled,
             steps: self.clock.steps,
-            ms: u64::try_from((self.clock.before + self.clock.since.elapsed()).as_millis())
-                .unwrap_or(u64::MAX),
+            ms: u64::try_from((self.clock.before + self.took()).as_millis()).unwrap_or(u64::MAX),
         });
         Ok(())
     }
@@ -152,11 +155,11 @@ impl<'a> Turn<'a> {
         };
         for (sql, (from, to)) in [
             (
-                "UPDATE actions SET state = ?3 WHERE turn = ?1 AND state = ?2",
+                "UPDATE karta_actions SET state = ?3 WHERE turn = ?1 AND state = ?2",
                 asked,
             ),
             (
-                "UPDATE work SET state = ?3 WHERE turn = ?1 AND state = ?2 AND NOT is_on",
+                "UPDATE karta_work SET state = ?3 WHERE turn = ?1 AND state = ?2 AND NOT is_on",
                 queued,
             ),
         ] {
@@ -164,6 +167,11 @@ impl<'a> Turn<'a> {
             stmt.execute(rusqlite::params![turn, from, to])?;
         }
         Ok(())
+    }
+
+    fn took(&self) -> Duration {
+        let away = self.desk.outside.spent().saturating_sub(self.clock.away);
+        self.clock.since.elapsed().saturating_sub(away)
     }
 
     pub(super) fn spend(&mut self, n: usize) -> Res<()> {
@@ -183,7 +191,8 @@ impl<'a> Turn<'a> {
         if before / 256 == c.steps / 256 {
             return Ok(());
         }
-        let time = c.since.elapsed();
+        let time = self.took();
+        let c = &mut self.clock;
         if c.most_time.is_some_and(|max| c.before + time > max) {
             return error("This turn took too long. The limit is `turn_time` in config.yaml");
         }

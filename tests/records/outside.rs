@@ -1,0 +1,139 @@
+//! Tables that another program made, here in another SQLite file.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::{last, shop};
+use crate::common::*;
+
+/// A file with a table. Its path can be given to a program as an absolute one.
+fn file(name: &str) -> PathBuf {
+    let path = folder(name).join("shop.sqlite");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT NOT NULL,
+           count INT NOT NULL CHECK (count >= 0), due DATETIME, extra TEXT DEFAULT 'kept')",
+    )
+    .unwrap();
+    path
+}
+
+fn rows(path: &PathBuf) -> Vec<String> {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT customer || count || extra FROM orders ORDER BY id")
+        .unwrap();
+    let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+fn program(variable: &str) -> String {
+    shop(
+        &format!(
+            "data Order in db(\"{variable}\", table: \"orders\") {{
+  customer: Person
+  count: Int
+  due: Time?
+}}
+data Log {{ order: Order }}"
+        ),
+        &[
+            (
+                "add",
+                "let o = Order.add(customer: customer, count: 1, due: now)
+                 o.change(count: 2)
+                 Log.add(order: o)",
+            ),
+            (
+                "see",
+                "send(customer, \"{Order.where(o => o.count > 1).size} {Log.first?.order.due != None}\")",
+            ),
+            (
+                "bad",
+                "Order.add(customer: customer, count: 5)  Order.add(customer: customer, count: 0 - 1)",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_database_that_is_not_there_is_an_error_at_the_start() {
+    let program = compile(&program("KARTA_TEST_NO_SUCH_DATABASE"));
+    let b = Bench::new("no-outside", &shop("", &[]));
+    let why = match b.handle().replace(program) {
+        Ok(Err(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    assert!(why.contains("KARTA_TEST_NO_SUCH_DATABASE"), "{why}");
+}
+
+const CHILD: &str = "KARTA_TEST_SHOP_DB";
+
+/// Runs the test of this name again in a process that has the address, because this one
+/// cannot change its own environment without unsafe code.
+fn in_child(test: &str, path: &PathBuf) {
+    let done = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .env(CHILD, path)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&done.stdout),
+        String::from_utf8_lossy(&done.stderr)
+    );
+}
+
+#[test]
+fn records_live_in_the_table_of_another_program() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        let path = file("outside");
+        return in_child(
+            "outside::records_live_in_the_table_of_another_program",
+            &path,
+        );
+    };
+    let path = PathBuf::from(path);
+    let b = Bench::new("outside-run", &program(CHILD));
+    b.tell("add");
+    b.tell("see");
+    assert_eq!(last(&b), "1 true");
+    b.tell("bad");
+    assert_eq!(b.reports().len(), 1);
+    assert_eq!(rows(&path), ["ann2kept"]);
+}
+
+#[test]
+fn a_stop_between_the_two_commits_loses_nothing_and_doubles_nothing() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        let path = file("between");
+        return in_child(
+            "outside::a_stop_between_the_two_commits_loses_nothing_and_doubles_nothing",
+            &path,
+        );
+    };
+    let path = PathBuf::from(path);
+    for point in ["after saving a group", "before saving changes outside"] {
+        let before = rows(&path).len();
+        // Before the first turn there is nothing of the other file to save.
+        let turned = AtomicBool::new(false);
+        let hook = move |what: &str| {
+            if what == "before saving a turn" {
+                turned.store(true, Ordering::SeqCst);
+            }
+            let here = what == point && turned.load(Ordering::SeqCst);
+            assert!(!here, "the engine dies here");
+        };
+        let mut b = Bench::with("between-run", &program(CHILD), Some(Arc::new(hook)));
+        b.say("add");
+        until("dead", || b.handle().idle().is_err());
+        drop(b.take());
+        b.hook = None;
+        b.restart_after_a_crash(&program(CHILD));
+        b.idle();
+        assert_eq!(rows(&path).len(), before + 1, "{point}");
+        assert_eq!(b.rows("SELECT count(*) FROM karta_outside"), ["0"]);
+    }
+}

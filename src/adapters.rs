@@ -89,6 +89,11 @@ pub trait Chat: Send + Sync {
     fn live(&self, _to: &str, _answer: i64, _text: Option<&str>) {}
     /// The answer is complete or will not come. What was shown goes, once the message is there.
     fn live_end(&self, _answer: i64) {}
+    /// Deletes what this service itself keeps about a person. Can be called again for the same
+    /// person after a crash.
+    fn forget(&self, _person: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A picture or a document that goes to the AI.

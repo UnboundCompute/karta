@@ -27,13 +27,10 @@ fn a_failing_step_in_a_group_undoes_only_itself() {
         );
         b.tell("hi");
         assert_eq!(b.texts(), ["a", "b"]);
-        assert_eq!(
-            b.rows("SELECT row FROM data"),
-            [r#"[{"Text":"a"}]"#, r#"[{"Text":"b"}]"#]
-        );
-        let states = b.rows("SELECT state FROM work ORDER BY id");
+        assert_eq!(b.rows("SELECT line FROM \"Helper.Log\""), ["a", "b"]);
+        let states = b.rows("SELECT state FROM karta_work ORDER BY id");
         assert_eq!(states, ["done", "failed", "done"]);
-        assert_eq!(b.rows("SELECT action FROM places").len(), 2);
+        assert_eq!(b.rows("SELECT action FROM karta_places").len(), 2);
         assert_eq!(b.reports().len(), 1);
         hold.groups().iter().any(|g| {
             let bad = g.iter().position(|s| s == "a failed turn");
@@ -59,7 +56,7 @@ fn nothing_goes_out_before_its_group_is_saved() {
         assert!(!told.is_finished(), "told before it was saved");
         assert!(b.chat.attempts().is_empty(), "sent before it was saved");
         let conn = karta::store::read_only(&b.db).unwrap();
-        let sql = "SELECT COUNT(*) FROM events";
+        let sql = "SELECT COUNT(*) FROM karta_events";
         let n: i64 = conn.query_row(sql, [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
         hold.go();
@@ -127,7 +124,7 @@ fn a_stop_in_the_same_group_as_a_waiting_send_blocks_it() {
         });
         if together {
             assert_eq!(b.chat.attempts().len(), 0, "{groups:?}");
-            assert_eq!(b.rows("SELECT state FROM work"), ["cancelled"]);
+            assert_eq!(b.rows("SELECT state FROM karta_work"), ["cancelled"]);
         }
         together
     });
@@ -190,7 +187,7 @@ fn a_limit_holds_inside_a_group() {
         b.idle();
         assert_eq!(b.chat.attempts().len(), 3);
         assert_eq!(b.texts().len(), 3);
-        assert_eq!(b.rows("SELECT action FROM places").len(), 3);
+        assert_eq!(b.rows("SELECT action FROM karta_places").len(), 3);
         assert_eq!(b.reports().len(), 17);
         hold.groups().iter().any(|g| times(g, "a turn") > 3)
     });

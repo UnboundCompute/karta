@@ -188,10 +188,10 @@ impl Site {
     fn thinking(&self) -> Result<Vec<String>, EngineError> {
         let conn = lock(&self.engine);
         let mut stmt = conn.prepare_cached(
-            "SELECT DISTINCT COALESCE(e.sender, a.starter) FROM thinks t
-             LEFT JOIN work w ON w.id = t.work
-             JOIN agents a ON a.id = COALESCE(t.agent, w.agent)
-             LEFT JOIN events e ON e.seq = w.event WHERE t.state IN ('asked','tools')",
+            "SELECT DISTINCT COALESCE(e.sender, a.starter) FROM karta_thinks t
+             LEFT JOIN karta_work w ON w.id = t.work
+             JOIN karta_agents a ON a.id = COALESCE(t.agent, w.agent)
+             LEFT JOIN karta_events e ON e.seq = w.event WHERE t.state IN ('asked','tools')",
         )?;
         let names = stmt.query_map([], |r| r.get(0))?;
         Ok(names.collect::<Result<_, _>>()?)
@@ -208,7 +208,7 @@ impl Site {
             let mut stmt = conn.prepare_cached(
                 "SELECT id, at, agent, substr(text, 1, 600),
                         log AND text NOT LIKE 'Nothing took the event %'
-                 FROM reports ORDER BY id DESC LIMIT ?1",
+                 FROM karta_reports ORDER BY id DESC LIMIT ?1",
             )?;
             let mut rows = stmt.query([REPORTS])?;
             while let Some(r) = rows.next()? {
@@ -218,7 +218,7 @@ impl Site {
                 all.push((at, json!({ "id": format!("r{id}"), "at": at, "agent": agent, "text": text, "note": note })));
             }
             let mut stmt = conn.prepare_cached(
-                "SELECT seq, at, id, sender FROM events WHERE stage = 'held'
+                "SELECT seq, at, id, sender FROM karta_events WHERE stage = 'held'
                  ORDER BY seq DESC LIMIT ?1",
             )?;
             let mut rows = stmt.query([REPORTS])?;

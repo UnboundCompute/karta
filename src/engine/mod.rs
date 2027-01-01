@@ -30,15 +30,18 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, mpsc};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::adapters::{Chat, Clock, Happened, Model, Thought};
 use crate::outside::Ran;
 use crate::outside::mcp::Servers;
 use crate::program::{FORMAT, OLDEST_FORMAT, Program};
+use crate::records::keep::Sweep;
+use crate::records::outside::Outsides;
+use crate::records::shape;
 use crate::settings::Settings;
 use crate::store;
-use crate::store::{EngineError, json, unjson};
+use crate::store::{EngineError, Fault, unjson};
 use crate::work::Programs;
 use group::Group;
 
@@ -104,7 +107,7 @@ impl Programs for Library {
             return Ok(p.clone());
         }
         let code: String = tx
-            .prepare_cached("SELECT code FROM programs WHERE hash = ?1")?
+            .prepare_cached("SELECT code FROM karta_programs WHERE hash = ?1")?
             .query_row([hash], |r| r.get(0))?;
         let program: Program = unjson(&code)?;
         if !(OLDEST_FORMAT..=FORMAT).contains(&program.format) {
@@ -115,6 +118,18 @@ impl Programs for Library {
         let program = Arc::new(program);
         self.0.borrow_mut().insert(hash.into(), program.clone());
         Ok(program)
+    }
+}
+
+/// Why a program could not be installed.
+enum Refused {
+    Program(String),
+    Engine(EngineError),
+}
+
+impl From<EngineError> for Refused {
+    fn from(e: EngineError) -> Self {
+        Refused::Engine(e)
     }
 }
 
@@ -140,11 +155,15 @@ struct Engine {
     stop: Arc<AtomicBool>,
     /// The case that ran last of those that were moved aside.
     last_case: Cell<i64>,
+    /// Where the deleting of old records has got to.
+    sweep: Cell<Sweep>,
+    outside: Outsides,
 }
 
 /// Opens the file, takes it over and starts the engine.
 pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     let (conn, owner) = store::open(path, options.full_sync)?;
+    let file = store::file_number(&conn)?;
     let (to, from) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let servers: Arc<Servers> = Arc::default();
@@ -164,9 +183,12 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         behind: Cell::new(false),
         stop: stop.clone(),
         last_case: Cell::new(0),
+        sweep: Cell::default(),
+        outside: Outsides::new(path, file),
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
+    engine.step_outside()?;
     engine.save()?;
     let thread = std::thread::Builder::new()
         .name("karta engine".into())
@@ -197,53 +219,45 @@ impl Engine {
         self.newest.borrow().1.clone()
     }
 
-    /// Makes a program the newest one. Refused if saved data has another shape.
+    /// Makes a program the newest one, and gives the saved records its form. Refused if that
+    /// would lose something.
     ///
     /// Saved by itself, because it must be saved before any step can use it.
     fn install(&self, program: Program) -> Res<Result<(), String>> {
         self.save()?;
         let hash = program.hash();
-        let refused = self.write("the program", |desk| -> Res<Option<String>> {
+        let done = self.write("the program", |desk| -> Result<(), Refused> {
             let tx = desk.tx;
-            for def in &program.data {
-                let new = json(def);
-                let old: Option<String> = tx
-                    .query_row("SELECT def FROM shapes WHERE name = ?1", [&def.name], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
-                let used = || -> Res<bool> {
-                    Ok(tx.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM data WHERE name = ?1)
-                             OR EXISTS (SELECT 1 FROM work WHERE state IN ('queued','ready',
-                                'thinking','acting','recovering','waiting','woken',
-                                'held','moved','branching'))
-                             OR EXISTS (SELECT 1 FROM events WHERE stage <> 'done')",
-                        [&def.name],
-                        |r| r.get(0),
-                    )?)
-                };
-                if old.as_ref().is_some_and(|o| *o != new) && used()? {
-                    return Ok(Some(format!(
-                        "The data `{}` has changed, but there are saved records or unfinished work that use the old form. Changing saved data is not supported yet",
-                        def.name
-                    )));
-                }
-                tx.execute(
-                    "INSERT OR REPLACE INTO shapes VALUES (?1, ?2)",
-                    params![def.name, new],
-                )?;
+            let lost = match shape::prepare(tx, &program, desk.now) {
+                Ok(lost) => lost,
+                Err(Fault::Error(why)) => return Err(Refused::Program(why)),
+                Err(Fault::Engine(e)) => return Err(Refused::Engine(e)),
+            };
+            if !lost.is_empty() {
+                return Err(Refused::Program(shape::refusal(&lost)));
+            }
+            match self.outside.check(&program) {
+                Ok(()) => {}
+                Err(Fault::Error(why)) => return Err(Refused::Program(why)),
+                Err(Fault::Engine(e)) => return Err(Refused::Engine(e)),
             }
             tx.execute(
-                "INSERT OR IGNORE INTO programs VALUES (?1, ?2)",
+                "INSERT OR IGNORE INTO karta_programs VALUES (?1, ?2)",
                 params![hash, program.to_json()],
-            )?;
-            Ok(None)
-        })?;
-        self.save()?;
-        if let Some(why) = refused {
-            return Ok(Err(why));
+            )
+            .map_err(EngineError::from)?;
+            Ok(())
+        });
+        match done {
+            Ok(()) => {}
+            Err(Refused::Program(why)) => {
+                self.save()?;
+                return Ok(Err(why));
+            }
+            Err(Refused::Engine(e)) => return Err(e),
         }
+        self.save()?;
+        self.sweep.set(Sweep::default());
         let program = Arc::new(program);
         self.library
             .0
@@ -259,20 +273,20 @@ impl Engine {
         self.write("the recovery", |desk| {
             let ids: Vec<i64> = desk
                 .tx
-                .prepare("SELECT id FROM actions WHERE state = 'sending' ORDER BY id")?
+                .prepare("SELECT id FROM karta_actions WHERE state = 'sending' ORDER BY id")?
                 .query_map([], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
             for id in ids {
                 self.lose(desk, id, desk.now, "karta stopped while it was running")?;
             }
             desk.tx.execute(
-                "UPDATE outside SET undo = 'recovering', undo_next = ?1
+                "UPDATE karta_action_code SET undo = 'recovering', undo_next = ?1
                  WHERE undo IN ('sending','recovering')",
                 [desk.now],
             )?;
             // Attempts to send again that were out are lost too, and are due at once.
             desk.tx.execute(
-                "UPDATE actions SET next = MIN(next, ?1) WHERE state = 'recovering'",
+                "UPDATE karta_actions SET next = MIN(next, ?1) WHERE state = 'recovering'",
                 [desk.now],
             )?;
             Ok(())

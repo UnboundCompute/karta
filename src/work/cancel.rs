@@ -18,7 +18,7 @@ impl Desk<'_> {
         let children: Vec<(i64, i64)> = self
             .tx
             .prepare_cached(&format!(
-                "SELECT id, agent FROM work WHERE parent = ?1 AND state IN {ACTIVE}"
+                "SELECT id, agent FROM karta_work WHERE parent = ?1 AND state IN {ACTIVE}"
             ))?
             .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
@@ -35,10 +35,12 @@ impl Desk<'_> {
             self.forget(id)?;
         }
         self.tx
-            .prepare_cached("UPDATE work SET state = 'cancelled', frame = NULL WHERE id = ?1")?
+            .prepare_cached(
+                "UPDATE karta_work SET state = 'cancelled', frame = NULL WHERE id = ?1",
+            )?
             .execute([id])?;
         self.drop_thinks(id)?;
-        let sql = "SELECT id, turn, by_case, event, state FROM actions
+        let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, id, spare)
     }
@@ -47,7 +49,7 @@ impl Desk<'_> {
     pub fn drop_thinks(&self, work: i64) -> Res<()> {
         self.tx
             .prepare_cached(
-                "UPDATE thinks SET state = 'dropped' WHERE work = ?1 AND state IN ('asked','tools')",
+                "UPDATE karta_thinks SET state = 'dropped' WHERE work = ?1 AND state IN ('asked','tools')",
             )?
             .execute([work])?;
         Ok(())
@@ -58,7 +60,9 @@ impl Desk<'_> {
     fn undo_from(&self, id: i64) -> Res<Option<(i64, i64)>> {
         let paused: Option<(i64, String)> = self
             .tx
-            .prepare_cached("SELECT agent, frame FROM work WHERE id = ?1 AND frame IS NOT NULL")?
+            .prepare_cached(
+                "SELECT agent, frame FROM karta_work WHERE id = ?1 AND frame IS NOT NULL",
+            )?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         let Some((agent, frame)) = paused else {
@@ -83,7 +87,7 @@ impl Desk<'_> {
                 // come from an attempt that is still out.
                 "sending" => {
                     self.tx
-                        .prepare_cached("UPDATE actions SET stop = 1 WHERE id = ?1")?
+                        .prepare_cached("UPDATE karta_actions SET stop = 1 WHERE id = ?1")?
                         .execute([a.id])?;
                 }
                 _ => self.end_action(
@@ -116,7 +120,7 @@ impl Desk<'_> {
         let sender: Option<String> = match spare.event {
             Some(e) => self
                 .tx
-                .prepare_cached("SELECT sender FROM events WHERE seq = ?1")?
+                .prepare_cached("SELECT sender FROM karta_events WHERE seq = ?1")?
                 .query_row([e], |r| r.get(0))
                 .optional()?,
             None => None,
@@ -124,7 +128,7 @@ impl Desk<'_> {
         let dropped: Vec<(i64, String, String)> = self
             .tx
             .prepare_cached(
-                "SELECT w.id, e.sender, e.id FROM work w JOIN events e ON e.seq = w.event
+                "SELECT w.id, e.sender, e.id FROM karta_work w JOIN karta_events e ON e.seq = w.event
                  WHERE w.agent = ?1 AND w.state = 'queued' AND w.is_on AND w.event < ?2",
             )?
             .query_map(params![agent, spare.event.unwrap_or(0)], |r| {
@@ -133,7 +137,7 @@ impl Desk<'_> {
             .collect::<Result<_, _>>()?;
         for (id, from, event) in dropped {
             self.tx
-                .prepare_cached("UPDATE work SET state = 'dropped' WHERE id = ?1")?
+                .prepare_cached("UPDATE karta_work SET state = 'dropped' WHERE id = ?1")?
                 .execute([id])?;
             let text = format!("The waiting event {event} from {from} was dropped by `cancel all`");
             if Some(&from) == sender.as_ref() {
@@ -142,10 +146,34 @@ impl Desk<'_> {
                 self.report(agent, &text)?;
             }
         }
-        let sql = "SELECT id, turn, by_case, event, state FROM actions
+        let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE agent = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, agent, spare)?;
         Ok(names)
+    }
+
+    /// Stops all open work that an event of this person began, except `me`. Gives the agents
+    /// and names that must be settled.
+    pub fn cancel_for(&self, person: &str, me: Option<i64>) -> Res<Vec<(i64, String)>> {
+        let rows: Vec<(i64, i64, String)> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT w.id, w.agent, w.name FROM karta_work w
+                 JOIN karta_events e ON e.seq = w.event
+                 WHERE e.sender = ?1 AND w.id IS NOT ?2
+                   AND (w.state IN {ACTIVE} OR w.state = 'queued')"
+            ))?
+            .query_map(params![person, me], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (id, ..) in &rows {
+            self.cancel_work(*id, Spare::default())?;
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(_, agent, name)| (agent, name))
+            .collect())
     }
 
     fn cancel_where(
@@ -159,7 +187,7 @@ impl Desk<'_> {
         let rows: Vec<R> = self
             .tx
             .prepare_cached(&format!(
-                "SELECT id, name, turn, by_case, event FROM work
+                "SELECT id, name, turn, by_case, event FROM karta_work
                  WHERE agent = ?1 AND (?2 IS NULL OR base = ?2)
                    AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))"
             ))?

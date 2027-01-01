@@ -17,9 +17,9 @@ impl Engine {
         if free == 0 {
             return Ok(());
         }
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT id, request FROM thinks WHERE state = 'asked' ORDER BY id")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, request FROM karta_thinks WHERE state = 'asked' ORDER BY id",
+        )?;
         let mut rows = stmt.query([])?;
         let mut new: Vec<(i64, String)> = Vec::new();
         while new.len() < free
@@ -95,8 +95,8 @@ impl Engine {
 
     /// The kind of agent that asks, and the model that answers it.
     fn asks(&self, id: i64) -> Res<(String, Option<ModelDef>)> {
-        let sql = "SELECT a.kind FROM thinks t LEFT JOIN work w ON w.id = t.work
-                   JOIN agents a ON a.id = COALESCE(t.agent, w.agent) WHERE t.id = ?1";
+        let sql = "SELECT a.kind FROM karta_thinks t LEFT JOIN karta_work w ON w.id = t.work
+                   JOIN karta_agents a ON a.id = COALESCE(t.agent, w.agent) WHERE t.id = ?1";
         let mut stmt = self.conn.prepare_cached(sql)?;
         let kind: String = stmt.query_row([id], |r| r.get(0))?;
         let def = self.options.settings.model_of(&self.newest(), &kind);
@@ -136,7 +136,7 @@ impl Engine {
                 let model = def.map(|m| m.name).unwrap_or_default();
                 desk.tx
                     .prepare_cached(
-                        "INSERT INTO usage (think, model, at, input, output, cost)
+                        "INSERT INTO karta_usage (think, model, at, input, output, cost)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     )?
                     .execute(params![id, model, desk.now, used.input, used.output, cost])?;

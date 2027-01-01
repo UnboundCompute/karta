@@ -1,7 +1,7 @@
 //! What an agent can do to the world, and what each of these actions takes and gives.
 
 use super::fns::does;
-use super::words::plural;
+use super::words::{a, plural};
 use super::{Checker, Place, action_inputs};
 use crate::ast::*;
 use crate::diag::Span;
@@ -245,6 +245,7 @@ impl Checker<'_> {
                 }) if deed.from == From::Chat && of.name.text == "Stream" => {
                     self.think(*span, of, args);
                 }
+                Some(e) if deed.from == From::Chat && *ty == Type::Text => self.told(e),
                 Some(e) => self.want(e, ty, &format!("The input `{n}`")),
                 None => {
                     self.op(Op::Const(default.clone().unwrap_or_default()));
@@ -252,6 +253,24 @@ impl Checker<'_> {
             }
         }
         deed.inputs.iter().map(|(n, _, _)| n.clone()).collect()
+    }
+
+    /// What a person is told: a text, or records, which are shown as that person may see them.
+    fn told(&mut self, e: &Expr) {
+        let t = self.value(e);
+        if let (ExprKind::Text(_), Some(last)) = (&e.kind, self.code.ops.last_mut())
+            && let Op::Join(n) = *last
+        {
+            *last = Op::Parts(n);
+        }
+        let of = match &t {
+            Type::List(t) => t,
+            t => t,
+        };
+        if !t.fits(&Type::Text) && !matches!(of, Type::Data(_)) {
+            let text = format!("The input `text` must be {}, not {}", a(&Type::Text), a(&t));
+            self.wrong(e.span, text);
+        }
     }
 
     fn server_inputs(&mut self, name: &str, args: &[Arg]) -> Vec<String> {

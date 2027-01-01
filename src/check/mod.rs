@@ -11,6 +11,8 @@ mod code;
 mod data;
 mod deeds;
 mod expr;
+mod fields;
+mod filter;
 mod flow;
 mod fns;
 mod matching;
@@ -21,6 +23,7 @@ mod operators;
 mod outside;
 mod parallel;
 mod reach;
+mod records;
 mod rules;
 mod stmt;
 mod tool;
@@ -38,6 +41,7 @@ use crate::program::{Code, DataDef, FORMAT, Fun, Program};
 use crate::settings::Settings;
 use crate::value::Type;
 use code::{Flow, Outer};
+use data::all_data;
 use fns::{Called, FnInfo};
 use types::{Decl, UserType};
 use whole::Whole;
@@ -281,27 +285,17 @@ impl<'a> Checker<'a> {
         for t in &file.types {
             self.add_type(t.name.text.clone(), Decl::Type(t));
         }
-        for d in &file.data {
-            self.add_type(d.name.text.clone(), Decl::Data(d));
-        }
-        for w in &agents {
-            for (_, d) in &w.data {
-                let name = format!("{}.{}", w.decl.name.text, d.name.text);
-                self.add_type(name, Decl::Data(d));
-            }
+        let data = all_data(file, &agents);
+        for (d, agent) in &data {
+            let name = agent.map_or(d.name.text.clone(), |a| format!("{a}.{}", d.name.text));
+            self.add_type(name, Decl::Data);
         }
         self.known(&file.outside);
         let names: Vec<&str> = file.agents.iter().map(|a| a.name.text.as_str()).collect();
-        for d in &file.data {
-            self.data_def(d, None, &names);
+        self.data_names(&data);
+        for (i, (d, agent)) in data.iter().enumerate() {
+            self.data_def(i, d, *agent, &names);
         }
-        for w in &agents {
-            self.home.clone_from(&w.decl.name.text);
-            for (_, d) in &w.data {
-                self.data_def(d, Some(&w.decl.name.text), &names);
-            }
-        }
-        self.home.clear();
         let (shared, own) = self.signatures(file, &agents);
         self.check_types();
         for t in &shared {

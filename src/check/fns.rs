@@ -134,8 +134,14 @@ impl<'a> Checker<'a> {
     }
 
     fn data_fns(&mut self, full: String, key: &'a str, d: &'a Data) -> Vec<Todo<'a>> {
-        let fields = d.fields.iter().map(|(n, _, _)| n);
+        let fields = d.fields.iter().map(|f| &f.name);
         self.unique(fields.chain(d.fns.iter().map(|f| &f.name)));
+        for f in &d.fns {
+            if ["change", "remove", "changes"].contains(&f.name.text.as_str()) {
+                let text = format!("Every record has `{}` already", f.name.text);
+                self.wrong_hint(f.name.span, text, "Choose another name for the function");
+            }
+        }
         let fns = d.fns.iter();
         fns.map(|f| self.add_fn(&full, true, key, f)).collect()
     }
@@ -150,10 +156,11 @@ impl<'a> Checker<'a> {
 
     /// The function `name` of a record type.
     pub(super) fn find_method(&self, ty: &Type, name: &str) -> Option<usize> {
-        let (Type::Record(of, _) | Type::Union(of, _)) = ty else {
-            return None;
+        let full = match ty {
+            Type::Record(of, _) | Type::Union(of, _) => self.full_type(of)?,
+            Type::Data(full) => full.clone(),
+            _ => return None,
         };
-        let full = self.full_type(of)?;
         let full = format!("{full}.{name}");
         self.fns.iter().position(|f| f.name == full)
     }

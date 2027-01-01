@@ -16,6 +16,8 @@ pub(super) struct Mark {
     inner: usize,
     /// How much was on the stack.
     depth: usize,
+    #[serde(default)]
+    quiet: usize,
     /// The number that the next change had.
     changes: i64,
 }
@@ -58,6 +60,7 @@ impl<'a> Turn<'a> {
             to,
             inner,
             depth,
+            quiet: f.now.quiet,
             changes,
         });
     }
@@ -74,6 +77,7 @@ impl<'a> Turn<'a> {
                 f.now.stack.truncate(m.depth);
                 f.now.locals.truncate(m.inner);
                 f.now.pc = m.to;
+                f.now.quiet = m.quiet;
                 f.push(Value::Record(vec![("why".into(), Value::Text(why))]));
                 return Ok(None);
             }
@@ -96,6 +100,7 @@ impl<'a> Turn<'a> {
         self.write_notes(f)?;
         let names = self.desk.take_back(who.agent, who.owner(), from)?;
         self.touched.extend(names);
+        self.rows.clear();
         f.changes = from;
         Ok(())
     }

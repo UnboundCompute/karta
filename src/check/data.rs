@@ -1,14 +1,18 @@
-//! Saved data: its declaration, and reading and writing it.
+//! Types, and the declaration of saved data.
 
+use super::fields::can_hide;
 use super::fns::does;
+use super::whole::Whole;
+use super::words::a;
 use super::{Checker, Place};
 use crate::ast;
 use crate::ast::*;
 use crate::diag::Span;
 use crate::program::*;
-use crate::value::{Type, Value};
+use crate::records::names;
+use crate::value::Type;
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     pub(super) fn type_of(&mut self, t: &TypeName) -> Type {
         let simple = match t.name.text.as_str() {
             "List" | "Option" => {
@@ -67,7 +71,7 @@ impl Checker<'_> {
                 return self.wrong_hint(
                     t.name.span,
                     format!("There is no type `{other}`"),
-                    "The types are Text, Int, Decimal, Bool, Duration, Time, Person, Id, Json, Image, File, List, Map, Option and your own with `type`",
+                    "The types are Text, Int, Decimal, Bool, Duration, Time, Person, Id, Json, Image, File, List, Map, Option, the program's data and its own with `type`",
                 );
             }
         };
@@ -85,19 +89,74 @@ impl Checker<'_> {
         ty
     }
 
-    pub(super) fn data_def(&mut self, d: &ast::Data, agent: Option<&str>, agents: &[&str]) {
-        let mut fields = Vec::new();
+    /// Makes the names of all data known, so that records can point to each other.
+    pub(super) fn data_names(&mut self, all: &[Owned]) {
+        for (d, agent) in all {
+            let def = DataDef {
+                name: agent.map_or(d.name.text.clone(), |a| format!("{a}.{}", d.name.text)),
+                fields: Vec::new(),
+                key: None,
+                private: agent.is_some(),
+                more: More::default(),
+            };
+            let same = |o: &DataDef| names::same(&o.name, &def.name) && o.name != def.name;
+            if d.outside.is_none() {
+                if let Some(other) = self.data.iter().find(|o| same(o)) {
+                    let text = format!(
+                        "`{}` and `{}` would be the same table, because a database does not tell capitals apart",
+                        other.short(),
+                        d.name.text
+                    );
+                    self.wrong(d.name.span, text);
+                } else if names::is_taken(&def.name) {
+                    self.wrong_hint(
+                        d.name.span,
+                        format!("Karta needs the name `{}` for itself", d.name.text),
+                        "Choose a name that does not begin with `karta_` or `sqlite_`",
+                    );
+                }
+            }
+            self.data.push(def);
+            self.writers
+                .push(d.writers.iter().map(|w| w.text.clone()).collect());
+        }
+    }
+
+    pub(super) fn data_def(
+        &mut self,
+        table: usize,
+        d: &'a ast::Data,
+        agent: Option<&str>,
+        agents: &[&str],
+    ) {
+        // Data in an agent may point to other data of that agent.
+        self.home = agent.unwrap_or_default().into();
+        self.unique(d.fields.iter().map(|f| &f.name));
         let mut key = None;
-        self.unique(d.fields.iter().map(|(n, _, _)| n));
-        for (i, (n, t, is_key)) in d.fields.iter().enumerate() {
-            fields.push((n.text.clone(), self.type_of(t)));
-            if *is_key && key.replace(i).is_some() {
-                self.wrong(n.span, "Data with more than one `key` is not supported yet");
+        for (i, f) in d.fields.iter().enumerate() {
+            let mut ty = self.type_of(&f.ty);
+            if f.private && !matches!(ty, Type::Any) && !can_hide(&ty) {
+                ty = self.wrong_hint(
+                    f.name.span,
+                    "Only a Text, a Person, an Id or an Int can be `private`",
+                    "The AI gets a stand-in such as `[phone 1]`, which must fit in a text",
+                );
+            }
+            self.data[table].fields.push((f.name.text.clone(), ty));
+            if f.key && key.replace(i).is_some() {
+                self.wrong(
+                    f.name.span,
+                    "Data with more than one `key` is not supported",
+                );
             }
         }
-        if fields.is_empty() {
+        self.data[table].key = key;
+        if d.fields.is_empty() {
             self.wrong(d.name.span, "Data needs at least one field");
         }
+        self.data[table].more.outside = d.outside.as_ref().and_then(|o| self.foreign(d, o));
+        self.field_names(table, d);
+        self.field_rules(table, d);
         for w in &d.writers {
             if !agents.contains(&w.text.as_str()) {
                 self.wrong(w.span, format!("There is no agent `{}`", w.text));
@@ -110,14 +169,67 @@ impl Checker<'_> {
             }
         }
         self.unique(d.writers.iter());
-        self.data.push(DataDef {
-            name: agent.map_or(d.name.text.clone(), |a| format!("{a}.{}", d.name.text)),
-            fields,
-            key,
-            private: agent.is_some(),
-        });
-        self.writers
-            .push(d.writers.iter().map(|w| w.text.clone()).collect());
+        self.home.clear();
+    }
+
+    fn foreign(&mut self, d: &ast::Data, o: &OutsideDecl) -> Option<OutsideDef> {
+        let mut def = OutsideDef {
+            address: o.address.clone(),
+            table: d.name.text.clone(),
+            id: "id".into(),
+            text_id: false,
+        };
+        let mut given = Vec::new();
+        for (n, value) in &o.settings {
+            match n.text.as_str() {
+                "table" if !given.contains(&"table") => {
+                    def.table = value.clone();
+                    given.push("table");
+                }
+                "id" if !given.contains(&"id") => {
+                    def.id = value.clone();
+                    given.push("id");
+                }
+                "table" | "id" => {
+                    self.wrong(n.span, format!("`{}` is given twice", n.text));
+                }
+                other => {
+                    self.wrong_hint(
+                        n.span,
+                        format!("`db` has no setting `{other}`"),
+                        "It has `table`, and `id` for the column that tells records apart",
+                    );
+                }
+            }
+        }
+        if d.keep.is_some() {
+            self.wrong_hint(
+                o.span,
+                "`keep` does not work with a table that Karta did not make",
+                "Karta cannot know there when a record was changed last. Remove the `keep`",
+            );
+        }
+        // Writing the field `id` says what kind of value it is.
+        def.text_id = d
+            .fields
+            .iter()
+            .any(|f| f.name.text == def.id && f.ty.name.text != "Int");
+        Some(def)
+    }
+
+    /// A value for a field. One for an optional field needs no `Some`.
+    pub(super) fn field_value(&mut self, e: &Expr, ty: &Type, what: &str) {
+        let t = self.value(e);
+        match ty {
+            _ if t.fits(ty) => {}
+            Type::Option(inner) if t.fits(inner) => {
+                self.op(Op::Some);
+            }
+            _ => {
+                let text = format!("{what} must be {}, not {}", a(ty), a(&t));
+                self.wrong(e.span, text);
+            }
+        }
     }
 
     pub(super) fn reads_data(&mut self, span: Span) {
@@ -134,133 +246,19 @@ impl Checker<'_> {
     }
 
     pub(super) fn row(&self, table: usize) -> Type {
-        let d = &self.data[table];
-        let name = d.name.rsplit('.').next().unwrap_or(&d.name);
-        Type::Record(name.into(), d.fields.clone())
+        Type::Data(self.data[table].name.clone())
     }
+}
 
-    pub(super) fn data_call(&mut self, table: usize, of: &Expr, name: &Name, args: &[Arg]) -> Type {
-        let def = self.data[table].clone();
-        let row = self.row(table);
-        let shown = row.show();
-        match name.text.as_str() {
-            op @ ("add" | "set") => {
-                self.changes(name.span, "change data");
-                let me = self
-                    .agent
-                    .as_ref()
-                    .map(|a| a.name.clone())
-                    .unwrap_or_default();
-                if !self.writers[table].is_empty() && !self.writers[table].contains(&me) {
-                    self.wrong_hint(
-                        of.span,
-                        format!("`{me}` may not write `{shown}`"),
-                        format!("Its writer is {}", self.writers[table].join(", ")),
-                    );
-                }
-                match (op, def.key) {
-                    ("add", Some(_)) => {
-                        self.wrong_hint(
-                            name.span,
-                            format!("`{shown}` has a `key`, so it holds one record for each"),
-                            "Use `set`, which replaces it",
-                        );
-                    }
-                    ("set", None) => {
-                        self.wrong_hint(
-                            name.span,
-                            format!("`{shown}` has no `key`, so records can only be added"),
-                            "Use `add`, or mark a field with `key`",
-                        );
-                    }
-                    _ => {}
-                }
-                let args = self.plain(args);
-                if args.len() != def.fields.len() {
-                    let fields: Vec<(&str, Type)> = def
-                        .fields
-                        .iter()
-                        .map(|(n, t)| (n.as_str(), t.clone()))
-                        .collect();
-                    self.input_count(name.span, &format!("{shown}.{op}"), &fields, args.len());
-                }
-                for (i, e) in args.iter().enumerate() {
-                    let (n, ty) = def
-                        .fields
-                        .get(i)
-                        .map_or(("this", Type::Any), |(n, t)| (n, t.clone()));
-                    self.want(e, &ty, &format!("The field `{n}`"));
-                }
-                self.op(Op::Data {
-                    table,
-                    op: if op == "add" {
-                        DataOp::Add
-                    } else {
-                        DataOp::Set
-                    },
-                });
-                Type::Unit
-            }
-            op @ ("has" | "get") => {
-                self.reads_data(of.span);
-                // `has` on data with a single field needs no key to be clear.
-                let field = def
-                    .key
-                    .or((op == "has" && def.fields.len() == 1).then_some(0));
-                let args = self.plain(args);
-                let ty = field.map_or(Type::Any, |i| def.fields[i].1.clone());
-                if field.is_none() {
-                    self.wrong_hint(
-                        name.span,
-                        format!("`{shown}` has no `key` to look up"),
-                        format!("Use `{shown}.any(x => ...)`"),
-                    );
-                }
-                match args.as_slice() {
-                    [e] => self.want(e, &ty, "The key"),
-                    _ => {
-                        self.wrong(name.span, format!("`{op}` takes one value"));
-                    }
-                }
-                self.op(Op::Data {
-                    table,
-                    op: if op == "has" {
-                        DataOp::Has
-                    } else {
-                        DataOp::Get
-                    },
-                });
-                if op == "has" {
-                    Type::Bool
-                } else {
-                    Type::option(row)
-                }
-            }
-            op @ ("any" | "filter") => {
-                self.reads_data(of.span);
-                self.op(Op::Data {
-                    table,
-                    op: DataOp::All,
-                });
-                self.each(op, name.span, row, args)
-            }
-            op @ ("all" | "latest" | "size") => {
-                self.op(Op::Const(Value::Unit));
-                let hint = if op == "all" {
-                    format!("Write `{shown}.all.all(x => ...)` to test every record")
-                } else {
-                    format!("Write `{shown}.{op}`")
-                };
-                self.wrong_hint(name.span, format!("`{op}` of data takes no inputs"), hint)
-            }
-            other => {
-                self.op(Op::Const(Value::Unit));
-                self.wrong_hint(
-                    name.span,
-                    format!("Data has nothing called `{other}`"),
-                    "It has add, set, get, all, latest, any, has and size",
-                )
-            }
-        }
+/// A `data` with the agent it belongs to.
+pub(super) type Owned<'f> = (&'f ast::Data, Option<&'f str>);
+
+/// All data of a program, also what agents have from their parts.
+pub(super) fn all_data<'f>(file: &'f File, agents: &[Whole<'f>]) -> Vec<Owned<'f>> {
+    let mut all: Vec<Owned> = file.data.iter().map(|d| (d, None)).collect();
+    for w in agents {
+        let agent = w.decl.name.text.as_str();
+        all.extend(w.data.iter().map(|(_, d)| (*d, Some(agent))));
     }
+    all
 }

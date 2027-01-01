@@ -240,6 +240,12 @@ impl Settings {
         ))
     }
 
+    /// Is this person in that group? Nobody is in a group that is not there.
+    pub fn in_group(&self, group: &str, person: &str) -> bool {
+        let people = self.groups.get(group);
+        people.is_some_and(|all| all.iter().any(|p| p == person))
+    }
+
     pub fn type_of(&self, name: &str) -> Option<Type> {
         self.values.get(name).map(type_of)
     }

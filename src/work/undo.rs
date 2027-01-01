@@ -14,8 +14,8 @@ impl Desk<'_> {
         let row: Option<(String, String, Option<String>)> = self
             .tx
             .prepare_cached(
-                "SELECT a.action, a.state, o.undo FROM actions a
-                 LEFT JOIN outside o ON o.action = a.id WHERE a.id = ?1",
+                "SELECT a.action, a.state, o.undo FROM karta_actions a
+                 LEFT JOIN karta_action_code o ON o.action = a.id WHERE a.id = ?1",
             )?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
@@ -34,8 +34,8 @@ impl Desk<'_> {
         }
         self.tx
             .prepare_cached(
-                "UPDATE outside SET undo = 'asked', undo_key = lower(hex(randomblob(16))),
-                   undo_order = (SELECT COALESCE(MAX(undo_order), 0) + 1 FROM outside)
+                "UPDATE karta_action_code SET undo = 'asked', undo_key = lower(hex(randomblob(16))),
+                   undo_order = (SELECT COALESCE(MAX(undo_order), 0) + 1 FROM karta_action_code)
                  WHERE action = ?1",
             )?
             .execute(params![id])?;

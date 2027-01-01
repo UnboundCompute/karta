@@ -60,6 +60,17 @@ impl Checker<'_> {
                     self.op(Op::Report);
                     Type::Unit
                 }
+                "forget" => {
+                    self.changes(span, "forget a person");
+                    let args = self.plain(args);
+                    if let [e] = args.as_slice() {
+                        self.want(e, &Type::Person, "The input of `forget`");
+                    } else {
+                        self.wrong(span, "`forget` takes one Person");
+                    }
+                    self.op(Op::Forget);
+                    Type::Unit
+                }
                 "Context" => {
                     let args = self.plain(args);
                     for e in &args {

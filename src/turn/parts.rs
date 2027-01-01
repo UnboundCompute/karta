@@ -123,6 +123,11 @@ pub(super) fn compare(a: &Value, b: &Value) -> Option<Ordering> {
         (V::Decimal(a), V::Int(b)) => a.cmp(&Decimal::from(*b)),
         (V::Text(a), V::Text(b)) | (V::Person(a), V::Person(b)) | (V::Id(a), V::Id(b)) => a.cmp(b),
         (V::Bool(a), V::Bool(b)) => a.cmp(b),
+        // One that is missing comes first.
+        (V::Variant(_, None), V::Variant(_, None)) => Ordering::Equal,
+        (V::Variant(_, None), V::Variant(_, Some(_))) => Ordering::Less,
+        (V::Variant(_, Some(_)), V::Variant(_, None)) => Ordering::Greater,
+        (V::Variant(_, Some(a)), V::Variant(_, Some(b))) => return compare(a, b),
         _ => return None,
     })
 }

@@ -27,12 +27,12 @@ impl Engine {
                 .conn
                 .prepare_cached(
                     "SELECT id, agent, name, is_on, place, program, frame, event, parent
-                     FROM work w
+                     FROM karta_work w
                      WHERE state IN ('ready','moved') AND id > ?1
                        -- Nothing else of an agent runs in the middle of a turn, except cases
-                       AND agent NOT IN (SELECT agent FROM events WHERE stage = 'moved')
+                       AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
                        AND (state = 'moved'
-                         OR NOT EXISTS (SELECT 1 FROM work m INDEXED BY work_moved
+                         OR NOT EXISTS (SELECT 1 FROM karta_work m INDEXED BY karta_work_moved
                                         WHERE m.agent = w.agent AND m.state = 'moved'))
                      ORDER BY id LIMIT 1",
                 )?
@@ -112,7 +112,7 @@ impl Engine {
             };
             desk.tx
                 .prepare_cached(
-                    "UPDATE work SET state = ?2, frame = ?3, until = ?4, think = ?5, action = ?6,
+                    "UPDATE karta_work SET state = ?2, frame = ?3, until = ?4, think = ?5, action = ?6,
                                      turns = turns + 1 WHERE id = ?1",
                 )?
                 .execute(params![id, state, frame, until, think, action])?;
@@ -140,7 +140,9 @@ impl Engine {
                 desk.forget(id)?;
                 desk.drop_thinks(id)?;
                 desk.tx
-                    .prepare_cached("UPDATE work SET state = 'failed', frame = NULL WHERE id = ?1")?
+                    .prepare_cached(
+                        "UPDATE karta_work SET state = 'failed', frame = NULL WHERE id = ?1",
+                    )?
                     .execute([id])?;
                 desk.settle(agent, &name)?;
                 desk.report(agent, &format!("The work `{name}` stopped: {why}"))

@@ -4,7 +4,7 @@ use super::ask::Written;
 use super::frame::Frame;
 use super::methods::{as_list, method};
 use super::undo::Undo;
-use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, join, matches};
+use super::values::{NOT_A_LIST, TOO_LARGE, binary, join, matches};
 use super::{End, Res, Turn, error, weigh};
 use crate::program::{Code, Each, Op};
 use crate::store::Fault;
@@ -110,8 +110,17 @@ impl<'a> Turn<'a> {
                     let v = self.checked(v)?;
                     f.push(v);
                 }
+                Op::Parts(n) => {
+                    let v = Value::Context(f.pop_many(*n)?);
+                    let v = self.checked(v)?;
+                    f.push(v);
+                }
                 Op::Join(n) => {
-                    let parts = f.pop_many(*n)?;
+                    let mut parts = f.pop_many(*n)?;
+                    for part in &mut parts {
+                        let v = std::mem::replace(part, Value::Unit);
+                        *part = self.open(f, v)?;
+                    }
                     let v = self.checked(join(parts))?;
                     f.push(v);
                 }
@@ -121,7 +130,8 @@ impl<'a> Turn<'a> {
                     f.push(v);
                 }
                 Op::Field(name) => {
-                    let v = field(f.pop()?, name)?;
+                    let of = f.pop()?;
+                    let v = self.part_of(f, of, name)?;
                     f.push(v);
                 }
                 Op::Method(name, n) => {
@@ -200,6 +210,7 @@ impl<'a> Turn<'a> {
                 }
                 Op::Now => f.push(Value::Time(self.desk.now)),
                 Op::Data { table, op } => self.data(f, *table, *op)?,
+                Op::Rows { table, op } => self.rows(f, *table, op)?,
                 Op::Count {
                     action,
                     inputs,
@@ -235,7 +246,7 @@ impl<'a> Turn<'a> {
                             Written::Nothing => continue,
                         },
                     };
-                    let (id, blocked) = self.act(action, inputs.as_deref(), args, *read)?;
+                    let (id, blocked) = self.act(f, action, inputs.as_deref(), args, *read)?;
                     self.changed(f, Undo::Act(id));
                     match (read, blocked) {
                         (false, _) => f.push(Value::Unit),
@@ -250,7 +261,7 @@ impl<'a> Turn<'a> {
                     let Value::Context(parts) = f.pop()? else {
                         return error("`think` needs a `Context`");
                     };
-                    return self.think(&parts).map(End::Think);
+                    return self.think(f, parts).map(End::Think);
                 }
                 Op::Ask(ask) => {
                     if let Some(id) = self.think_more(ask, f)? {
@@ -288,7 +299,8 @@ impl<'a> Turn<'a> {
                 }
                 Op::Handled => self.handled = true,
                 Op::Report => {
-                    let text = f.pop()?.show();
+                    let v = f.pop()?;
+                    let text = self.open(f, v)?.show();
                     self.desk.report(self.who()?.agent, &text)?;
                     f.push(Value::Unit);
                 }
@@ -338,7 +350,9 @@ impl<'a> Turn<'a> {
             self.spend(weigh(&item).0)?;
             f.set(param, item.clone());
             f.now.pc = body;
+            f.now.quiet += usize::from(how != Each::Map);
             self.run(main, f)?;
+            f.now.quiet -= usize::from(how != Each::Map);
             match (how, f.result()) {
                 (Each::Map, v) => out.push(v),
                 (Each::Any, Value::Bool(true)) => {

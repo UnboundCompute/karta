@@ -4,14 +4,16 @@
 //! later step, and dropping the tree, can use plain recursion without
 //! risking the stack.
 
+mod data;
 mod outside;
 
+pub use data::*;
 pub use outside::*;
 
 use crate::diag::Span;
 use rust_decimal::Decimal;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Name {
     pub text: String,
     pub span: Span,
@@ -161,15 +163,6 @@ pub enum Role {
         path_span: Span,
         values: Vec<(Name, Expr)>,
     },
-}
-
-#[derive(Debug)]
-pub struct Data {
-    pub name: Name,
-    pub fields: Vec<(Name, TypeName, bool)>,
-    pub writers: Vec<Name>,
-    pub has_keep: bool,
-    pub fns: Vec<Fun>,
 }
 
 #[derive(Debug)]

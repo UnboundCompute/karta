@@ -23,6 +23,8 @@ pub(super) enum After {
     Undoing(Sender<Result<(), String>>, Result<(), String>),
     /// Its ID and which attempt it is.
     Send(i64, i64, Order),
+    /// Something was deleted for good, so it must not stay in the file next to the main one.
+    Clean,
 }
 
 impl Engine {
@@ -44,13 +46,17 @@ impl Engine {
             self.group.borrow_mut().open = true;
         }
         sql("SAVEPOINT step")?;
+        let newest = self.newest();
         let result = f(&Desk {
             tx: &self.conn,
             programs: &self.library,
+            newest: &newest,
+            outside: &self.outside,
             now: self.now(),
             stop: &self.stop,
             settings: &self.options.settings,
         });
+        self.outside.end_step(result.is_ok());
         if result.is_err() {
             // After some errors, such as a full disk, SQLite has undone the whole group
             // already. Those always end the engine, and the first error says why.
@@ -78,6 +84,7 @@ impl Engine {
         self.conn.prepare_cached("COMMIT")?.execute([])?;
         let group = self.group.take();
         self.hook("after saving a group");
+        self.outside.save();
         for what in group.steps {
             self.hook(&format!("after saving {what}"));
         }
@@ -86,6 +93,11 @@ impl Engine {
                 After::Send(id, attempt, request) => self.start_send(id, attempt, request),
                 After::Undoing(to, result) => {
                     let _ = to.send(result);
+                }
+                After::Clean => {
+                    // Somebody who reads can hold this up. Then it happens with a later save.
+                    let sql = "PRAGMA wal_checkpoint(TRUNCATE)";
+                    self.conn.query_row(sql, [], |_| Ok(()))?;
                 }
                 After::Tell(to, new) => {
                     let _ = to.send(new);

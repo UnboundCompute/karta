@@ -3,19 +3,29 @@
 use rusqlite::OptionalExtension;
 
 use super::events::end_event;
+use super::group::After;
 use super::{Engine, HOLD_FOR, Res};
 use crate::adapters::ModelResult;
 use crate::outside::Ran;
-use crate::store::write_report;
+use crate::records::{forget, private};
+use crate::store::{EngineError, Fault, write_report};
+
+/// An error here is not one of the program, so the engine cannot go on.
+fn ended(why: Fault) -> EngineError {
+    match why {
+        Fault::Engine(e) => e,
+        Fault::Error(why) => EngineError::Other(why),
+    }
+}
 
 impl Engine {
     pub(super) fn step_timers(&self) -> Res<bool> {
         let now = self.now();
-        let mut busy = false;
+        let mut busy = self.step_outside()?;
         let due: Option<(i64, i64, String)> = self
             .conn
             .prepare_cached(
-                "SELECT id, agent, name FROM work WHERE state = 'waiting' AND until <= ?1
+                "SELECT id, agent, name FROM karta_work WHERE state = 'waiting' AND until <= ?1
                  ORDER BY until, id LIMIT 1",
             )?
             .query_row([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -24,7 +34,9 @@ impl Engine {
             busy = true;
             self.write("the end of a wait", |desk| {
                 desk.tx
-                    .prepare_cached("UPDATE work SET state = 'woken', until = NULL WHERE id = ?1")?
+                    .prepare_cached(
+                        "UPDATE karta_work SET state = 'woken', until = NULL WHERE id = ?1",
+                    )?
                     .execute([id])?;
                 desk.settle(agent, &name)
             })?;
@@ -32,7 +44,7 @@ impl Engine {
         let held: Option<(i64, String, String)> = self
             .conn
             .prepare_cached(
-                "SELECT seq, id, sender FROM events WHERE stage = 'held' AND at <= ?1
+                "SELECT seq, id, sender FROM karta_events WHERE stage = 'held' AND at <= ?1
                  ORDER BY seq LIMIT 1",
             )?
             .query_row([now.saturating_sub(HOLD_FOR)], |r| {
@@ -70,16 +82,61 @@ impl Engine {
                 &ModelResult::Failed("The AI took too long".into()).into(),
             )?;
         }
-        Ok(busy)
+        Ok(busy | self.step_delete()?)
+    }
+
+    /// Saves changes of tables in other databases that did not get through at first.
+    pub(super) fn step_outside(&self) -> Res<bool> {
+        if !self.outside.is_due() {
+            return Ok(false);
+        }
+        self.write("changes outside", |desk| {
+            let settled = self.outside.settle(desk.tx, desk.now);
+            settled.map_err(ended)
+        })?;
+        Ok(true)
+    }
+
+    /// Deletes records whose time is over, and what is left of people to forget.
+    fn step_delete(&self) -> Res<bool> {
+        let sweep = self.sweep.get();
+        let keeps = sweep.is_due(self.now());
+        if keeps {
+            let program = self.newest();
+            let next = self.write("deleted records", |desk| {
+                sweep.step(desk, &program).map_err(ended)
+            })?;
+            if !next.is_due(self.now()) {
+                self.write("old private values", |desk| -> Res<()> {
+                    Ok(private::clear(desk.tx)?)
+                })?;
+                self.after(After::Clean);
+            }
+            self.sweep.set(next);
+        }
+        let Some(person) = forget::ready(&self.conn)? else {
+            return Ok(keeps);
+        };
+        let kept = self.options.chat.forget(&person);
+        self.write("a forgotten person", |desk| -> Res<()> {
+            forget::rest(desk.tx, &person)?;
+            if let Err(why) = &kept {
+                let text = format!("The chat could not forget a person: {why}");
+                write_report(desk.tx, desk.now, "", false, &text)?;
+            }
+            Ok(())
+        })?;
+        self.after(After::Clean);
+        Ok(true)
     }
 
     pub(super) fn next_time(&self) -> Res<Option<i64>> {
         Ok(self.conn.query_row(
             "SELECT MIN(t) FROM (
-               SELECT MIN(until) AS t FROM work WHERE state = 'waiting'
-               UNION ALL SELECT MIN(next) FROM actions WHERE state = 'recovering'
-               UNION ALL SELECT MIN(undo_next) FROM outside WHERE undo = 'recovering'
-               UNION ALL SELECT MIN(at) + ?1 FROM events WHERE stage = 'held')",
+               SELECT MIN(until) AS t FROM karta_work WHERE state = 'waiting'
+               UNION ALL SELECT MIN(next) FROM karta_actions WHERE state = 'recovering'
+               UNION ALL SELECT MIN(undo_next) FROM karta_action_code WHERE undo = 'recovering'
+               UNION ALL SELECT MIN(at) + ?1 FROM karta_events WHERE stage = 'held')",
             [HOLD_FOR],
             |r| r.get(0),
         )?)
@@ -93,7 +150,7 @@ impl Engine {
         // AI calls of cancelled work may hang for minutes. Nobody waits for those.
         Ok(self
             .conn
-            .prepare_cached("SELECT EXISTS (SELECT 1 FROM thinks WHERE state = 'asked')")?
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM karta_thinks WHERE state = 'asked')")?
             .query_row([], |r| r.get(0))?)
     }
 }

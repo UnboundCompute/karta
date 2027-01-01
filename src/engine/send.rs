@@ -27,10 +27,10 @@ impl Engine {
         let next: Option<i64> = self
             .conn
             .prepare_cached(
-                "SELECT id FROM actions a WHERE state = 'asked' AND NOT EXISTS (
-                   SELECT 1 FROM actions b WHERE b.state = 'sending' AND b.agent = a.agent)
+                "SELECT id FROM karta_actions a WHERE state = 'asked' AND NOT EXISTS (
+                   SELECT 1 FROM karta_actions b WHERE b.state = 'sending' AND b.agent = a.agent)
                  -- That case may still cancel it.
-                 AND agent NOT IN (SELECT agent FROM events WHERE stage = 'moved')
+                 AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
                  ORDER BY id LIMIT 1",
             )?
             .query_row([], |r| r.get(0))
@@ -48,7 +48,7 @@ impl Engine {
         let next: Option<i64> = self
             .conn
             .prepare_cached(
-                "SELECT id FROM actions WHERE state = 'recovering' AND next <= ?1
+                "SELECT id FROM karta_actions WHERE state = 'recovering' AND next <= ?1
                  ORDER BY next, id LIMIT 1",
             )?
             .query_row([self.now()], |r| r.get(0))
@@ -77,7 +77,7 @@ impl Engine {
                 .tx
                 .prepare_cached(
                     "SELECT agent, action, inputs, key, bytes, attempts, until, stop
-                     FROM actions WHERE id = ?1",
+                     FROM karta_actions WHERE id = ?1",
                 )?
                 .query_row([id], |r| {
                     Ok((
@@ -104,7 +104,7 @@ impl Engine {
             }
             let kind: String = desk
                 .tx
-                .prepare_cached("SELECT kind FROM agents WHERE id = ?1")?
+                .prepare_cached("SELECT kind FROM karta_agents WHERE id = ?1")?
                 .query_row([agent], |r| r.get(0))?;
             let limits = desk.settings.limits(&kind);
             let inputs: Vec<(String, Value)> = unjson(&inputs)?;
@@ -131,7 +131,7 @@ impl Engine {
             };
             desk.tx
                 .prepare_cached(
-                    "UPDATE actions SET state = ?2, attempts = ?3, until = COALESCE(until, ?4),
+                    "UPDATE karta_actions SET state = ?2, attempts = ?3, until = COALESCE(until, ?4),
                                         next = ?5 WHERE id = ?1",
                 )?
                 .execute(params![
@@ -144,7 +144,7 @@ impl Engine {
             // A place in `count` with a time lasts from the latest attempt, because that may
             // be the one that arrived.
             desk.tx
-                .prepare_cached("UPDATE places SET at = ?2 WHERE action = ?1")?
+                .prepare_cached("UPDATE karta_places SET at = ?2 WHERE action = ?1")?
                 .execute(params![id, desk.now])?;
             Ok(Some((attempt, order)))
         })?;
@@ -158,7 +158,7 @@ impl Engine {
         self.write("the result of a send", |desk| {
             let (agent, state, attempts): (i64, String, i64) = desk
                 .tx
-                .prepare_cached("SELECT agent, state, attempts FROM actions WHERE id = ?1")?
+                .prepare_cached("SELECT agent, state, attempts FROM karta_actions WHERE id = ?1")?
                 .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             let open = matches!(&*state, "sending" | "recovering");
             match result {
@@ -195,7 +195,7 @@ impl Engine {
 
 impl Engine {
     fn letter(&self, id: i64) -> Res<Option<Letter>> {
-        let sql = "SELECT bytes FROM actions WHERE id = ?1 AND action = 'send'";
+        let sql = "SELECT bytes FROM karta_actions WHERE id = ?1 AND action = 'send'";
         let bytes: Option<Vec<u8>> = self
             .conn
             .prepare_cached(sql)?

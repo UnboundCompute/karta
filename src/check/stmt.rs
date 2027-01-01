@@ -199,7 +199,7 @@ impl Checker<'_> {
             }
         };
         if let ExprKind::Call(f, _) = &e.kind
-            && !matches!(t, Type::Unit | Type::Any)
+            && !matches!(t, Type::Unit | Type::Any | Type::Data(_))
             && !matches!(self.code.ops.last(), Some(Op::Call { .. }))
         {
             match t {

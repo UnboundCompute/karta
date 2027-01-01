@@ -22,12 +22,12 @@ const NOTES: &str = "agent Helper(person: Person) {
 fn a_try_takes_back_what_earlier_turns_have_saved() {
     let mut b = Bench::new("try-after-a-crash", NOTES);
     b.tell("go");
-    assert_eq!(b.rows("SELECT key FROM data").len(), 2);
+    assert_eq!(b.rows("SELECT key FROM karta_data").len(), 2);
     b.restart_after_a_crash(NOTES);
     b.advance(5 * SECOND);
     b.idle();
     assert_eq!(b.texts(), ["no id: 1, text: old"]);
-    assert_eq!(b.rows("SELECT what FROM undo").len(), 0);
+    assert_eq!(b.rows("SELECT what FROM karta_undo").len(), 0);
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn a_cancel_takes_back_an_open_try() {
     b.tell("go");
     b.tell("stop");
     assert_eq!(b.texts(), ["stopped 1"]);
-    assert_eq!(b.rows("SELECT what FROM undo").len(), 0);
+    assert_eq!(b.rows("SELECT what FROM karta_undo").len(), 0);
 }
 
 #[test]

@@ -32,24 +32,12 @@ CREATE TABLE IF NOT EXISTS karta_files (
   hash TEXT PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID;
 ";
 
-/// Columns that older files do not have.
-pub fn add_columns(tx: &Connection) -> Res<()> {
-    for (table, column) in [("usage", "cost"), ("thinks", "agent")] {
-        let sql = "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)";
-        let there: bool = tx.query_row(sql, [table, column], |r| r.get(0))?;
-        if !there {
-            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER"))?;
-        }
-    }
-    Ok(())
-}
-
 /// What AI calls have cost since then: of every agent, or of one kind.
 pub fn spent(conn: &Connection, since: i64, kind: Option<&str>) -> Res<i64> {
-    let sql = "SELECT COALESCE(SUM(u.cost), 0) FROM usage u WHERE u.at >= ?1 AND
-                 (?2 IS NULL OR u.think IN (SELECT t.id FROM thinks t
-                    LEFT JOIN work w ON w.id = t.work
-                    JOIN agents a ON a.id = COALESCE(t.agent, w.agent) WHERE a.kind = ?2))";
+    let sql = "SELECT COALESCE(SUM(u.cost), 0) FROM karta_usage u WHERE u.at >= ?1 AND
+                 (?2 IS NULL OR u.think IN (SELECT t.id FROM karta_thinks t
+                    LEFT JOIN karta_work w ON w.id = t.work
+                    JOIN karta_agents a ON a.id = COALESCE(t.agent, w.agent) WHERE a.kind = ?2))";
     Ok(conn
         .prepare_cached(sql)?
         .query_row(params![since, kind], |r| r.get(0))?)
@@ -69,7 +57,7 @@ impl Desk<'_> {
     pub fn ask(&self, asker: Asker, question: &Question) -> Res<i64> {
         self.tx
             .prepare_cached(
-                "INSERT INTO thinks (work, agent, model, request, state)
+                "INSERT INTO karta_thinks (work, agent, model, request, state)
                  VALUES (?1, ?2, '', ?3, 'asked')",
             )?
             .execute(params![
@@ -85,7 +73,7 @@ impl Desk<'_> {
     pub fn answer(&self, think: i64) -> Res<Option<Value>> {
         let saved: Option<Option<String>> = self
             .tx
-            .prepare_cached("SELECT answer FROM thinks WHERE id = ?1 AND state = 'answered'")?
+            .prepare_cached("SELECT answer FROM karta_thinks WHERE id = ?1 AND state = 'answered'")?
             .query_row([think], |r| r.get(0))
             .optional()?;
         saved
@@ -97,13 +85,15 @@ impl Desk<'_> {
     /// Ends an AI call and lets its work go on.
     pub(super) fn end_think(&self, think: i64, value: Value) -> Res<()> {
         self.tx
-            .prepare_cached("UPDATE thinks SET state = 'answered', answer = ?2 WHERE id = ?1")?
+            .prepare_cached(
+                "UPDATE karta_thinks SET state = 'answered', answer = ?2 WHERE id = ?1",
+            )?
             .execute(params![think, json(&value)])?;
         let (agent, work, frame): (i64, Option<i64>, Option<String>) = self
             .tx
             .prepare_cached(
-                "SELECT COALESCE(t.agent, w.agent), w.id, w.frame FROM thinks t
-                 LEFT JOIN work w ON w.id = t.work WHERE t.id = ?1",
+                "SELECT COALESCE(t.agent, w.agent), w.id, w.frame FROM karta_thinks t
+                 LEFT JOIN karta_work w ON w.id = t.work WHERE t.id = ?1",
             )?
             .query_row([think], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         // The program may pass over a bad result in silence, so there is always a trace.

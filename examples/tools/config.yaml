@@ -1,4 +1,4 @@
-# The settings of orders.kr. Keys never stand here: they come from the environment.
+# The settings of tools.kr. Keys never stand here: they come from the environment.
 model: Main
 chat_context: 30
 

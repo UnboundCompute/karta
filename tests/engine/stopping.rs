@@ -15,7 +15,7 @@ fn stop_works_while_the_ai_hangs() {
     let since = std::time::Instant::now();
     b.tell(" Stop ");
     assert!(since.elapsed() < std::time::Duration::from_secs(2));
-    assert_eq!(b.rows("SELECT state FROM work"), ["cancelled"]);
+    assert_eq!(b.rows("SELECT state FROM karta_work"), ["cancelled"]);
     b.model.release();
     until("thrown away", || {
         b.logs()
@@ -24,7 +24,10 @@ fn stop_works_while_the_ai_hangs() {
     });
     b.tell("again");
     assert_eq!(b.texts(), ["answer to: again"]);
-    assert_eq!(b.rows("SELECT state FROM thinks"), ["dropped", "answered"]);
+    assert_eq!(
+        b.rows("SELECT state FROM karta_thinks"),
+        ["dropped", "answered"]
+    );
 }
 
 #[test]
@@ -60,7 +63,7 @@ fn cancel_all_drops_unsent_actions_and_earlier_events_but_not_later_ones() {
     assert_eq!(b.texts(), ["answer to: three"]);
     b.model.release();
     assert_eq!(
-        b.rows("SELECT state FROM work ORDER BY id"),
+        b.rows("SELECT state FROM karta_work ORDER BY id"),
         ["cancelled", "dropped", "done"]
     );
 }

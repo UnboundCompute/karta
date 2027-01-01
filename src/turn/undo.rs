@@ -8,7 +8,10 @@
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::store::{EngineError, json, unjson};
+use crate::records::book::Book;
+use crate::records::log::By;
+use crate::records::undo::{self, Whose};
+use crate::store::{EngineError, Fault, json, unjson};
 use crate::work::{Desk, Spare};
 
 type Res<T> = Result<T, EngineError>;
@@ -16,32 +19,19 @@ type Res<T> = Result<T, EngineError>;
 /// A change, with what was there before.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Undo {
-    Data {
-        name: String,
-        agent: i64,
-        /// The number of the new record, if there is one.
-        new: Option<i64>,
-        old: Option<OldRow>,
-    },
+    /// The entry in the history of records, which knows what was there before.
+    Row(i64),
     Act(i64),
     Work(i64),
-}
-
-/// A record of `data` as it is saved.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct OldRow {
-    pub seq: i64,
-    pub key: Option<String>,
-    pub row: String,
-    pub work: Option<i64>,
-    pub at: i64,
 }
 
 impl Desk<'_> {
     /// Saves one change as number `n` of this owner.
     pub fn note(&self, owner: i64, n: i64, what: &Undo) -> Res<()> {
         self.tx
-            .prepare_cached("INSERT OR REPLACE INTO undo (owner, n, what) VALUES (?1, ?2, ?3)")?
+            .prepare_cached(
+                "INSERT OR REPLACE INTO karta_undo (owner, n, what) VALUES (?1, ?2, ?3)",
+            )?
             .execute(params![owner, n, json(what)])?;
         Ok(())
     }
@@ -54,7 +44,7 @@ impl Desk<'_> {
             let last: Option<(i64, String)> = self
                 .tx
                 .prepare_cached(
-                    "SELECT n, what FROM undo WHERE owner = ?1 AND n >= ?2
+                    "SELECT n, what FROM karta_undo WHERE owner = ?1 AND n >= ?2
                      ORDER BY n DESC LIMIT 1",
                 )?
                 .query_row([owner, from], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -63,17 +53,12 @@ impl Desk<'_> {
                 return Ok(names);
             };
             match unjson(&what)? {
-                Undo::Data {
-                    name,
-                    agent: of,
-                    new,
-                    old,
-                } => self.restore(agent, &name, of, new, old)?,
+                Undo::Row(seq) => self.take_back_row(agent, owner, seq)?,
                 Undo::Act(id) => {
                     let open: bool = self
                         .tx
                         .prepare_cached(
-                            "SELECT state IN ('asked','held') FROM actions WHERE id = ?1",
+                            "SELECT state IN ('asked','held') FROM karta_actions WHERE id = ?1",
                         )?
                         .query_row([id], |r| r.get(0))?;
                     if open {
@@ -84,7 +69,7 @@ impl Desk<'_> {
                     let name: Option<String> = self
                         .tx
                         .prepare_cached(
-                            "SELECT name FROM work WHERE id = ?1 AND state IN ('queued','held')",
+                            "SELECT name FROM karta_work WHERE id = ?1 AND state IN ('queued','held')",
                         )?
                         .query_row([id], |r| r.get(0))
                         .optional()?;
@@ -95,61 +80,37 @@ impl Desk<'_> {
                 }
             }
             self.tx
-                .prepare_cached("DELETE FROM undo WHERE owner = ?1 AND n = ?2")?
+                .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1 AND n = ?2")?
                 .execute([owner, n])?;
         }
     }
 
-    /// Puts a record back, unless other code has changed it since.
-    fn restore(
-        &self,
-        agent: i64,
-        name: &str,
-        of: i64,
-        new: Option<i64>,
-        old: Option<OldRow>,
-    ) -> Res<()> {
-        let free = match (new, &old) {
-            (Some(new), _) => {
-                let gone = self
-                    .tx
-                    .prepare_cached("DELETE FROM data WHERE seq = ?1")?
-                    .execute([new])?;
-                gone > 0
-            }
-            (None, Some(old)) if old.key.is_some() => !self
-                .tx
-                .prepare_cached(
-                    "SELECT EXISTS (SELECT 1 FROM data
-                                    WHERE name = ?1 AND agent = ?2 AND key = ?3)",
-                )?
-                .query_row(params![name, of, old.key], |r| r.get::<_, bool>(0))?,
-            _ => true,
+    /// Puts a record back, in whatever database it is, unless other code has changed it since.
+    fn take_back_row(&self, agent: i64, owner: i64, seq: i64) -> Res<()> {
+        let work = (owner > 0).then_some(owner);
+        let event = (owner < 0).then_some(-owner);
+        let by = By {
+            agent: self.agent_name(agent)?,
+            work,
+            event,
+            ..By::default()
         };
-        if !free {
-            let name = name.rsplit('.').next().unwrap_or_default();
-            return self.report(
-                agent,
-                &format!(
-                    "A change to `{name}` was not taken back, because other code has changed the same record since"
-                ),
-            );
+        let whose = match work {
+            Some(work) => Whose::Work(work),
+            None => Whose::Event(-owner),
+        };
+        match undo::one(&Book { desk: self }, seq, whose, &by) {
+            Ok(None) => Ok(()),
+            Ok(Some(left)) => self.report(agent, &left.show()),
+            Err(Fault::Engine(e)) => Err(e),
+            Err(Fault::Error(why)) => Err(EngineError::Other(why)),
         }
-        if let Some(o) = old {
-            self.tx
-                .prepare_cached(
-                    "INSERT INTO data (seq, name, agent, key, row, work, at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                )?
-                .execute(params![o.seq, name, of, o.key, o.row, o.work, o.at])?;
-        }
-        Ok(())
     }
 
     /// The changes of this owner are final.
     pub fn forget(&self, owner: i64) -> Res<()> {
         self.tx
-            .prepare_cached("DELETE FROM undo WHERE owner = ?1")?
+            .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1")?
             .execute([owner])?;
         Ok(())
     }
