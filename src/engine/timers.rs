@@ -14,7 +14,7 @@ impl Engine {
         let due: Option<(i64, i64, String)> = self
             .conn
             .prepare_cached(
-                "SELECT id, agent, name FROM work WHERE state = 'waiting' AND until <= ?1
+                "SELECT id, agent, name FROM karta_work WHERE state = 'waiting' AND until <= ?1
                  ORDER BY until, id LIMIT 1",
             )?
             .query_row([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -23,7 +23,9 @@ impl Engine {
             busy = true;
             self.write("the end of a wait", |desk| {
                 desk.tx
-                    .prepare_cached("UPDATE work SET state = 'woken', until = NULL WHERE id = ?1")?
+                    .prepare_cached(
+                        "UPDATE karta_work SET state = 'woken', until = NULL WHERE id = ?1",
+                    )?
                     .execute([id])?;
                 desk.settle(agent, &name)
             })?;
@@ -31,7 +33,7 @@ impl Engine {
         let held: Option<(i64, String, String)> = self
             .conn
             .prepare_cached(
-                "SELECT seq, id, sender FROM events WHERE stage = 'held' AND at <= ?1
+                "SELECT seq, id, sender FROM karta_events WHERE stage = 'held' AND at <= ?1
                  ORDER BY seq LIMIT 1",
             )?
             .query_row([now.saturating_sub(HOLD_FOR)], |r| {
@@ -75,9 +77,9 @@ impl Engine {
     pub(super) fn next_time(&self) -> Res<Option<i64>> {
         Ok(self.conn.query_row(
             "SELECT MIN(t) FROM (
-               SELECT MIN(until) AS t FROM work WHERE state = 'waiting'
-               UNION ALL SELECT MIN(next) FROM actions WHERE state = 'recovering'
-               UNION ALL SELECT MIN(at) + ?1 FROM events WHERE stage = 'held')",
+               SELECT MIN(until) AS t FROM karta_work WHERE state = 'waiting'
+               UNION ALL SELECT MIN(next) FROM karta_actions WHERE state = 'recovering'
+               UNION ALL SELECT MIN(at) + ?1 FROM karta_events WHERE stage = 'held')",
             [HOLD_FOR],
             |r| r.get(0),
         )?)
@@ -91,7 +93,7 @@ impl Engine {
         // AI calls of cancelled work may hang for minutes. Nobody waits for those.
         Ok(self
             .conn
-            .prepare_cached("SELECT EXISTS (SELECT 1 FROM thinks WHERE state = 'asked')")?
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM karta_thinks WHERE state = 'asked')")?
             .query_row([], |r| r.get(0))?)
     }
 }

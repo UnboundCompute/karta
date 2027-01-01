@@ -20,7 +20,7 @@ fn a_lost_result_is_sent_again_with_the_same_key_and_bytes() {
         assert_eq!((&a.key, &a.bytes), (&attempts[0].key, &attempts[0].bytes));
     }
     assert_eq!(b.texts(), ["answer to: hi"]);
-    assert_eq!(b.rows("SELECT state FROM work"), ["done"]);
+    assert_eq!(b.rows("SELECT state FROM karta_work"), ["done"]);
     assert_eq!(b.reports().len(), 0);
 }
 
@@ -32,7 +32,7 @@ fn a_send_that_hangs_counts_as_lost() {
     until("sending", || b.chat.attempts().len() == 1);
     b.advance(10 * SECOND);
     until("lost", || {
-        b.rows("SELECT state FROM actions") == ["recovering"]
+        b.rows("SELECT state FROM karta_actions") == ["recovering"]
     });
     b.advance(SECOND);
     b.idle();
@@ -62,8 +62,8 @@ fn recovery_gives_up_after_a_day() {
         b.advance(600 * SECOND);
         b.idle();
     }
-    assert_eq!(b.rows("SELECT state FROM actions"), ["unknown"]);
-    assert_eq!(b.rows("SELECT row FROM data").len(), 1);
+    assert_eq!(b.rows("SELECT state FROM karta_actions"), ["unknown"]);
+    assert_eq!(b.rows("SELECT row FROM karta_data").len(), 1);
     let n = b.chat.attempts().len();
     b.advance(24 * HOUR);
     b.idle();

@@ -12,7 +12,9 @@ fn queue_runs_one_after_another() {
     b.say("two");
     b.say("three");
     until("queued", || {
-        b.rows("SELECT id FROM work WHERE state = 'queued'").len() == 2
+        b.rows("SELECT id FROM karta_work WHERE state = 'queued'")
+            .len()
+            == 2
     });
     assert_eq!(b.model.asked().len(), 1);
     b.model.release();
@@ -41,7 +43,9 @@ fn merge_gives_waiting_events_together() {
         b.say(t);
     }
     until("queued", || {
-        b.rows("SELECT id FROM work WHERE state = 'queued'").len() == 3
+        b.rows("SELECT id FROM karta_work WHERE state = 'queued'")
+            .len()
+            == 3
     });
     b.model.release();
     b.idle();
@@ -72,9 +76,9 @@ fn interrupt_cancels_busy_work_after_its_first_turn() {
     b.idle();
     assert_eq!(b.texts(), ["answer to: three"]);
     // Every event ran its first turn.
-    assert_eq!(b.rows("SELECT row FROM data").len(), 3);
+    assert_eq!(b.rows("SELECT row FROM karta_data").len(), 3);
     assert_eq!(
-        b.rows("SELECT state FROM work"),
+        b.rows("SELECT state FROM karta_work"),
         ["cancelled", "cancelled", "done"]
     );
 }

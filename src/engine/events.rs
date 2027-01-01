@@ -39,14 +39,14 @@ impl Engine {
             let n = desk
                 .tx
                 .prepare_cached(
-                    "INSERT OR IGNORE INTO events (id, kind, sender, payload, at, stage)
+                    "INSERT OR IGNORE INTO karta_events (id, kind, sender, payload, at, stage)
                      VALUES (?1, 'Message', ?2, ?3, ?4, 'new')",
                 )?
                 .execute(params![e.id, e.from, payload, desk.now])?;
             if n == 0 {
                 let old: String = desk
                     .tx
-                    .prepare_cached("SELECT payload FROM events WHERE id = ?1")?
+                    .prepare_cached("SELECT payload FROM karta_events WHERE id = ?1")?
                     .query_row([&e.id], |r| r.get(0))?;
                 // The first one stands. Two different events with one ID mean that the
                 // service or its adapter is wrong, and someone should know.
@@ -73,7 +73,7 @@ impl Engine {
             .prepare_cached(
                 "SELECT seq, id, kind, sender, payload, stage, agent, program, step, tries,
                         handled, failed
-                 FROM events WHERE stage IN ('new','cases','deliver') ORDER BY seq LIMIT 1",
+                 FROM karta_events WHERE stage IN ('new','cases','deliver') ORDER BY seq LIMIT 1",
             )?
             .query_row([], |r| {
                 let payload: String = r.get(4)?;
@@ -128,7 +128,7 @@ impl Engine {
     fn frame(&self, desk: &Desk, agent: i64, slots: usize, event: &Value) -> Res<Frame> {
         let (key, start): (String, String) = desk
             .tx
-            .prepare_cached("SELECT key, start FROM agents WHERE id = ?1")?
+            .prepare_cached("SELECT key, start FROM karta_agents WHERE id = ?1")?
             .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let mut frame = Frame::new(slots, unjson(&key)?, unjson(&start)?);
         frame.set(FIRST_SLOT, event.clone());
@@ -138,7 +138,7 @@ impl Engine {
     pub(super) fn kind(&self, agent: i64) -> Res<String> {
         Ok(self
             .conn
-            .prepare_cached("SELECT kind FROM agents WHERE id = ?1")?
+            .prepare_cached("SELECT kind FROM karta_agents WHERE id = ?1")?
             .query_row([agent], |r| r.get(0))?)
     }
 
@@ -155,7 +155,7 @@ impl Engine {
         let Some((place, case)) = next else {
             return self.write("the end of the cases", |desk| {
                 desk.tx
-                    .prepare_cached("UPDATE events SET stage = 'deliver' WHERE seq = ?1")?
+                    .prepare_cached("UPDATE karta_events SET stage = 'deliver' WHERE seq = ?1")?
                     .execute([e.seq])?;
                 Ok(())
             });
@@ -174,7 +174,7 @@ impl Engine {
             turn.run(&case.code, &mut frame)?;
             desk.tx
                 .prepare_cached(
-                    "UPDATE events SET step = ?2, tries = 0, handled = handled OR ?3 WHERE seq = ?1",
+                    "UPDATE karta_events SET step = ?2, tries = 0, handled = handled OR ?3 WHERE seq = ?1",
                 )?
                 .execute(params![e.seq, place + 1, turn.handled])?;
             self.settle_all(desk, agent, turn.touched)?;
@@ -186,7 +186,7 @@ impl Engine {
             Err(Fault::Error(_)) if e.tries == 0 => {
                 self.write("a second try of a case", |desk| {
                     desk.tx
-                        .prepare_cached("UPDATE events SET step = ?2, tries = 1 WHERE seq = ?1")?
+                        .prepare_cached("UPDATE karta_events SET step = ?2, tries = 1 WHERE seq = ?1")?
                         .execute(params![e.seq, place])?;
                     Ok(())
                 })
@@ -201,7 +201,7 @@ impl Engine {
                 )?;
                 desk.tx
                     .prepare_cached(
-                        "UPDATE events SET step = ?2, tries = 0, failed = 1 WHERE seq = ?1",
+                        "UPDATE karta_events SET step = ?2, tries = 0, failed = 1 WHERE seq = ?1",
                     )?
                     .execute(params![e.seq, place + 1])?;
                 Ok(())
@@ -257,7 +257,7 @@ impl Engine {
                 };
                 desk.tx
                     .prepare_cached(
-                        "INSERT INTO work (agent, name, base, is_on, place, policy, program,
+                        "INSERT INTO karta_work (agent, name, base, is_on, place, policy, program,
                                            state, event, turn, by_case, inputs)
                          VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, 'queued', ?7, ?8, 0, ?9)",
                     )?
@@ -296,7 +296,7 @@ impl Engine {
 
 pub(super) fn end_event(desk: &Desk, seq: i64, outcome: &str) -> Res<()> {
     desk.tx
-        .prepare_cached("UPDATE events SET stage = 'done', outcome = ?2 WHERE seq = ?1")?
+        .prepare_cached("UPDATE karta_events SET stage = 'done', outcome = ?2 WHERE seq = ?1")?
         .execute(params![seq, outcome])?;
     Ok(())
 }

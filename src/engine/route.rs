@@ -26,13 +26,13 @@ impl Engine {
                             if created {
                                 // An event that came too early may belong to this agent.
                                 desk.tx.execute(
-                                    "UPDATE events SET stage = 'new' WHERE stage = 'held'",
+                                    "UPDATE karta_events SET stage = 'new' WHERE stage = 'held'",
                                     [],
                                 )?;
                             }
                             desk.tx
                                 .prepare_cached(
-                                    "UPDATE events SET stage = 'cases', agent = ?2, program = ?3
+                                    "UPDATE karta_events SET stage = 'cases', agent = ?2, program = ?3
                                      WHERE seq = ?1",
                                 )?
                                 .execute(params![e.seq, agent, hash])?;
@@ -51,7 +51,7 @@ impl Engine {
                 return end_event(desk, e.seq, "repeat");
             }
             desk.tx
-                .prepare_cached("UPDATE events SET stage = 'held' WHERE seq = ?1")?
+                .prepare_cached("UPDATE karta_events SET stage = 'held' WHERE seq = ?1")?
                 .execute([e.seq])?;
             Ok(())
         })
@@ -82,7 +82,9 @@ impl Engine {
         };
         let alive: Option<(i64, String, String)> = desk
             .tx
-            .prepare_cached("SELECT id, start, starter FROM agents WHERE kind = ?1 AND key = ?2")?
+            .prepare_cached(
+                "SELECT id, start, starter FROM karta_agents WHERE kind = ?1 AND key = ?2",
+            )?
             .query_row([&def.name, &json(&key)], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })
@@ -108,7 +110,7 @@ impl Engine {
             (None, _) => {
                 desk.tx
                     .prepare_cached(
-                        "INSERT INTO agents (kind, key, start, starter, at)
+                        "INSERT INTO karta_agents (kind, key, start, starter, at)
                          VALUES (?1, ?2, ?3, ?4, ?5)",
                     )?
                     .execute(params![

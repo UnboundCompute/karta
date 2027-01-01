@@ -28,7 +28,9 @@ pub fn take_place(
         .map(|(n, v)| (n.as_str(), fingerprint(v)))
         .collect();
     desk.tx
-        .prepare_cached("INSERT INTO places (action, agent, name, inputs) VALUES (?1, ?2, ?3, ?4)")?
+        .prepare_cached(
+            "INSERT INTO karta_places (action, agent, name, inputs) VALUES (?1, ?2, ?3, ?4)",
+        )?
         .execute(params![action_id, agent, action, json(&prints)])?;
     Ok(())
 }
@@ -157,7 +159,7 @@ pub fn check(
 ) -> Res<Option<Value>> {
     let (key, start): (String, String) = desk
         .tx
-        .prepare_cached("SELECT key, start FROM agents WHERE id = ?1")?
+        .prepare_cached("SELECT key, start FROM karta_agents WHERE id = ?1")?
         .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let asked = Asked {
         desk,

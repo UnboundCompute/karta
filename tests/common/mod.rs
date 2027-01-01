@@ -156,10 +156,10 @@ impl Bench {
             .unwrap()
     }
     pub fn reports(&self) -> Vec<String> {
-        self.rows("SELECT text FROM reports WHERE NOT log ORDER BY id")
+        self.rows("SELECT text FROM karta_reports WHERE NOT log ORDER BY id")
     }
     pub fn logs(&self) -> Vec<String> {
-        self.rows("SELECT text FROM reports WHERE log ORDER BY id")
+        self.rows("SELECT text FROM karta_reports WHERE log ORDER BY id")
     }
 }
 

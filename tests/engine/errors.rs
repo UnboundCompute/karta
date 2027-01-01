@@ -21,14 +21,14 @@ fn a_failing_case_is_tried_twice_and_keeps_the_event_from_the_ai() {
     b.tell("good");
     assert_eq!(b.texts(), ["answer to: good"]);
     assert_eq!(
-        b.rows("SELECT row FROM data"),
+        b.rows("SELECT row FROM karta_data"),
         [r#"[{"Text":"other bad"}]"#, r#"[{"Text":"other good"}]"#]
     );
     let reports = b.reports();
     assert_eq!(reports.len(), 1);
     assert!(reports[0].contains("divided by zero"), "{reports:?}");
     assert_eq!(
-        b.rows("SELECT outcome FROM events"),
+        b.rows("SELECT outcome FROM karta_events"),
         ["failed", "delivered"]
     );
 }
@@ -52,7 +52,10 @@ fn an_error_undoes_its_turn_and_ends_only_that_work() {
     );
     b.tell("bad");
     assert_eq!(b.chat.attempts().len(), 0);
-    assert_eq!(b.rows("SELECT row FROM data"), [r#"[{"Text":"kept"}]"#]);
+    assert_eq!(
+        b.rows("SELECT row FROM karta_data"),
+        [r#"[{"Text":"kept"}]"#]
+    );
     assert!(b.reports()[0].contains("The work `reply` stopped"));
     b.tell("good");
     assert_eq!(b.texts(), ["never", "answer to: good"]);
@@ -101,15 +104,17 @@ fn a_value_changed_by_others_since_it_was_read_is_a_conflict() {
         ),
     );
     b.tell("one");
-    assert!(b.rows("SELECT row FROM data")[0].contains("\"Int\":1}"));
+    assert!(b.rows("SELECT row FROM karta_data")[0].contains("\"Int\":1}"));
     b.model.plan([hang("x")]);
     b.say("two");
     until("asked", || b.model.asked().len() == 2);
     b.say("set");
-    until("set", || b.rows("SELECT row FROM data")[0].contains("100"));
+    until("set", || {
+        b.rows("SELECT row FROM karta_data")[0].contains("100")
+    });
     b.model.release();
     b.idle();
-    assert!(b.rows("SELECT row FROM data")[0].contains("100"));
+    assert!(b.rows("SELECT row FROM karta_data")[0].contains("100"));
     assert!(b.reports()[0].contains("Conflict"), "{:?}", b.reports());
 }
 
@@ -130,7 +135,7 @@ fn an_ai_failure_ends_the_work_and_is_reported() {
     b.idle();
     assert!(b.reports()[1].contains("took too long"));
     // Its answer comes too late to be used, but it was paid for.
-    let used = "SELECT input || ' ' || output FROM usage";
+    let used = "SELECT input || ' ' || output FROM karta_usage";
     assert_eq!(b.rows(used), ["10 3"]);
     b.model.release();
     until("counted", || b.rows(used).len() == 2);

@@ -14,7 +14,7 @@ impl Engine {
             Ok(self
                 .conn
                 .prepare_cached(
-                    "SELECT id, agent, name, is_on, place, program, frame, event FROM work
+                    "SELECT id, agent, name, is_on, place, program, frame, event FROM karta_work
                      WHERE state = 'ready' AND id > ?1 ORDER BY id LIMIT 1",
                 )?
                 .query_row([after], |r| {
@@ -68,7 +68,7 @@ impl Engine {
             };
             desk.tx
                 .prepare_cached(
-                    "UPDATE work SET state = ?2, frame = ?3, until = ?4, think = ?5, action = ?6,
+                    "UPDATE karta_work SET state = ?2, frame = ?3, until = ?4, think = ?5, action = ?6,
                                      turns = turns + 1 WHERE id = ?1",
                 )?
                 .execute(params![id, state, frame, until, think, action])?;
@@ -81,7 +81,9 @@ impl Engine {
             Err(Fault::Engine(e)) => return Err(e),
             Err(Fault::Error(why)) => self.write("a failed turn", |desk| {
                 desk.tx
-                    .prepare_cached("UPDATE work SET state = 'failed', frame = NULL WHERE id = ?1")?
+                    .prepare_cached(
+                        "UPDATE karta_work SET state = 'failed', frame = NULL WHERE id = ?1",
+                    )?
                     .execute([id])?;
                 desk.report(agent, &format!("The work `{name}` stopped: {why}"))?;
                 desk.settle(agent, &name)

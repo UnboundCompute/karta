@@ -195,7 +195,7 @@ impl<'a> Turn<'a> {
         Ok(self
             .desk
             .tx
-            .prepare_cached("SELECT state = 'cancelled' FROM work WHERE id = ?1")?
+            .prepare_cached("SELECT state = 'cancelled' FROM karta_work WHERE id = ?1")?
             .query_row([work], |r| r.get(0))?)
     }
 

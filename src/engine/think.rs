@@ -17,7 +17,7 @@ impl Engine {
             return Ok(());
         }
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, model, request FROM thinks WHERE state = 'asked' ORDER BY id",
+            "SELECT id, model, request FROM karta_thinks WHERE state = 'asked' ORDER BY id",
         )?;
         let mut rows = stmt.query([])?;
         let mut new: Vec<(i64, String, String)> = Vec::new();
@@ -83,21 +83,21 @@ impl Engine {
             if let Some(used) = thought.usage {
                 desk.tx
                     .prepare_cached(
-                        "INSERT INTO usage SELECT id, model, ?2, ?3, ?4 FROM thinks WHERE id = ?1",
+                        "INSERT INTO karta_usage SELECT id, model, ?2, ?3, ?4 FROM karta_thinks WHERE id = ?1",
                     )?
                     .execute(params![id, desk.now, used.input, used.output])?;
             }
             let n = desk
                 .tx
                 .prepare_cached(
-                    "UPDATE thinks SET state = 'answered', answer = ?2
+                    "UPDATE karta_thinks SET state = 'answered', answer = ?2
                      WHERE id = ?1 AND state = 'asked'",
                 )?
                 .execute(params![id, json(&value)])?;
             let (work, agent, frame): (i64, i64, Option<String>) = desk
                 .tx
                 .prepare_cached(
-                    "SELECT w.id, w.agent, w.frame FROM thinks t JOIN work w ON w.id = t.work
+                    "SELECT w.id, w.agent, w.frame FROM karta_thinks t JOIN karta_work w ON w.id = t.work
                      WHERE t.id = ?1",
                 )?
                 .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;

@@ -25,7 +25,7 @@ impl<'a> Turn<'a> {
         // written after it.
         let newest = || -> Res<i64> {
             Ok(tx
-                .prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM data")?
+                .prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM karta_data")?
                 .query_row([], |r| r.get(0))?)
         };
         let whole = format!("{}/", def.name);
@@ -34,7 +34,7 @@ impl<'a> Turn<'a> {
         match op {
             DataOp::All => {
                 let mut stmt = tx.prepare_cached(
-                    "SELECT row FROM data WHERE name = ?1 AND agent = ?2 ORDER BY seq",
+                    "SELECT row FROM karta_data WHERE name = ?1 AND agent = ?2 ORDER BY seq",
                 )?;
                 let mut rows = stmt.query(params![def.name, owner])?;
                 let mut out = Vec::new();
@@ -50,7 +50,7 @@ impl<'a> Turn<'a> {
             DataOp::Latest => {
                 let row: Option<String> = tx
                     .prepare_cached(
-                        "SELECT row FROM data WHERE name = ?1 AND agent = ?2
+                        "SELECT row FROM karta_data WHERE name = ?1 AND agent = ?2
                          ORDER BY seq DESC LIMIT 1",
                     )?
                     .query_row(params![def.name, owner], |r| r.get(0))
@@ -63,7 +63,9 @@ impl<'a> Turn<'a> {
             }
             DataOp::Size => {
                 let n: i64 = tx
-                    .prepare_cached("SELECT COUNT(*) FROM data WHERE name = ?1 AND agent = ?2")?
+                    .prepare_cached(
+                        "SELECT COUNT(*) FROM karta_data WHERE name = ?1 AND agent = ?2",
+                    )?
                     .query_row(params![def.name, owner], |r| r.get(0))?;
                 self.spend(usize::try_from(n).unwrap_or(0) / 100)?;
                 f.reads.insert(whole, newest()?);
@@ -75,7 +77,7 @@ impl<'a> Turn<'a> {
                     let key = json(&value);
                     f.reads.insert(one(&key), newest()?);
                     tx.prepare_cached(
-                        "SELECT row FROM data WHERE name = ?1 AND agent = ?2 AND key = ?3",
+                        "SELECT row FROM karta_data WHERE name = ?1 AND agent = ?2 AND key = ?3",
                     )?
                     .query_row(params![def.name, owner, key], |r| r.get(0))
                     .optional()?
@@ -83,7 +85,7 @@ impl<'a> Turn<'a> {
                     // Data with one field: the whole saved row is that field.
                     self.spend(64)?;
                     tx.prepare_cached(
-                        "SELECT row FROM data WHERE name = ?1 AND agent = ?2 AND row = ?3 LIMIT 1",
+                        "SELECT row FROM karta_data WHERE name = ?1 AND agent = ?2 AND row = ?3 LIMIT 1",
                     )?
                     .query_row(params![def.name, owner, json(&vec![value])], |r| r.get(0))
                     .optional()?
@@ -102,7 +104,7 @@ impl<'a> Turn<'a> {
                 if let Some(key) = &key {
                     let old: Option<(i64, Option<i64>)> = tx
                         .prepare_cached(
-                            "SELECT seq, work FROM data
+                            "SELECT seq, work FROM karta_data
                              WHERE name = ?1 AND agent = ?2 AND key = ?3",
                         )?
                         .query_row(params![def.name, owner, key], |r| {
@@ -120,14 +122,14 @@ impl<'a> Turn<'a> {
                         ));
                     }
                     tx.prepare_cached(
-                        "DELETE FROM data WHERE name = ?1 AND agent = ?2 AND key = ?3",
+                        "DELETE FROM karta_data WHERE name = ?1 AND agent = ?2 AND key = ?3",
                     )?
                     .execute(params![def.name, owner, key])?;
                 }
                 let row = json(&values);
                 self.spend(16 + row.len() / 16)?;
                 tx.prepare_cached(
-                    "INSERT INTO data (name, agent, key, row, work, at)
+                    "INSERT INTO karta_data (name, agent, key, row, work, at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )?
                 .execute(params![

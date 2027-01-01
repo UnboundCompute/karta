@@ -66,7 +66,7 @@ fn data_with_saved_records_cannot_change_its_form() {
     let refused = b.handle().replace(newer).unwrap();
     assert!(refused.unwrap_err().contains("`Helper.Log` has changed"));
     b.tell("still here");
-    assert_eq!(b.rows("SELECT row FROM data").len(), 2);
+    assert_eq!(b.rows("SELECT row FROM karta_data").len(), 2);
 }
 
 #[test]

@@ -36,7 +36,7 @@ impl<'a> Turn<'a> {
         ];
         args.extend(values.iter().map(|v| gate::fingerprint(v).into()));
         let from = format!(
-            "FROM places WHERE name = ?1 AND (?2 IS NULL OR agent = ?2) AND action <> ?3
+            "FROM karta_places WHERE name = ?1 AND (?2 IS NULL OR agent = ?2) AND action <> ?3
              AND (COALESCE(at, {}) > ?4 OR ?4 = {}){filter}",
             self.desk.now,
             i64::MIN
@@ -88,7 +88,7 @@ impl<'a> Turn<'a> {
         )?;
         let tx = self.desk.tx;
         tx.prepare_cached(
-            "INSERT INTO actions (key, agent, work, turn, event, by_case, action, inputs, bytes,
+            "INSERT INTO karta_actions (key, agent, work, turn, event, by_case, action, inputs, bytes,
                                   read, state)
              VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'asked')",
         )?
@@ -109,7 +109,7 @@ impl<'a> Turn<'a> {
             if read {
                 // The code itself gets the result, so it is not handed over as usual.
                 tx.prepare_cached(
-                    "UPDATE actions SET state = 'blocked', result = ?2 WHERE id = ?1",
+                    "UPDATE karta_actions SET state = 'blocked', result = ?2 WHERE id = ?1",
                 )?
                 .execute(params![id, json(&result)])?;
                 let text = format!("`{action}` {}", result.ending());
@@ -136,7 +136,7 @@ impl<'a> Turn<'a> {
         self.desk
             .tx
             .prepare_cached(
-                "INSERT INTO thinks (work, model, request, state) VALUES (?1, ?2, ?3, 'asked')",
+                "INSERT INTO karta_thinks (work, model, request, state) VALUES (?1, ?2, ?3, 'asked')",
             )?
             .execute(params![work, model.unwrap_or_default(), json(&question)])?;
         Ok(self.desk.tx.last_insert_rowid())
@@ -153,7 +153,7 @@ impl<'a> Turn<'a> {
         self.desk
             .tx
             .prepare_cached(
-                "INSERT INTO work (agent, name, base, is_on, place, policy, program, state, event,
+                "INSERT INTO karta_work (agent, name, base, is_on, place, policy, program, state, event,
                                    turn, by_case, inputs)
                  VALUES (?1, ?2, ?2, 0, ?3, 'Queue', ?4, 'queued', ?5, ?6, ?7, ?8)",
             )?

@@ -99,7 +99,7 @@ impl Programs for Library {
             return Ok(p.clone());
         }
         let code: String = tx
-            .prepare_cached("SELECT code FROM programs WHERE hash = ?1")?
+            .prepare_cached("SELECT code FROM karta_programs WHERE hash = ?1")?
             .query_row([hash], |r| r.get(0))?;
         let program: Program = unjson(&code)?;
         if program.format != crate::program::FORMAT {
@@ -191,16 +191,16 @@ impl Engine {
             for def in &program.data {
                 let new = json(def);
                 let old: Option<String> = tx
-                    .query_row("SELECT def FROM shapes WHERE name = ?1", [&def.name], |r| {
+                    .query_row("SELECT def FROM karta_shapes WHERE name = ?1", [&def.name], |r| {
                         r.get(0)
                     })
                     .optional()?;
                 let used = || -> Res<bool> {
                     Ok(tx.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM data WHERE name = ?1)
-                             OR EXISTS (SELECT 1 FROM work WHERE state IN ('queued','ready',
+                        "SELECT EXISTS (SELECT 1 FROM karta_data WHERE name = ?1)
+                             OR EXISTS (SELECT 1 FROM karta_work WHERE state IN ('queued','ready',
                                 'thinking','acting','recovering','waiting','woken'))
-                             OR EXISTS (SELECT 1 FROM events WHERE stage <> 'done')",
+                             OR EXISTS (SELECT 1 FROM karta_events WHERE stage <> 'done')",
                         [&def.name],
                         |r| r.get(0),
                     )?)
@@ -212,12 +212,12 @@ impl Engine {
                     )));
                 }
                 tx.execute(
-                    "INSERT OR REPLACE INTO shapes VALUES (?1, ?2)",
+                    "INSERT OR REPLACE INTO karta_shapes VALUES (?1, ?2)",
                     params![def.name, new],
                 )?;
             }
             tx.execute(
-                "INSERT OR IGNORE INTO programs VALUES (?1, ?2)",
+                "INSERT OR IGNORE INTO karta_programs VALUES (?1, ?2)",
                 params![hash, program.to_json()],
             )?;
             Ok(None)
@@ -240,7 +240,7 @@ impl Engine {
         self.write("the recovery", |desk| {
             let ids: Vec<i64> = desk
                 .tx
-                .prepare("SELECT id FROM actions WHERE state = 'sending' ORDER BY id")?
+                .prepare("SELECT id FROM karta_actions WHERE state = 'sending' ORDER BY id")?
                 .query_map([], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
             for id in ids {
@@ -248,7 +248,7 @@ impl Engine {
             }
             // Attempts to send again that were out are lost too, and are due at once.
             desk.tx.execute(
-                "UPDATE actions SET next = MIN(next, ?1) WHERE state = 'recovering'",
+                "UPDATE karta_actions SET next = MIN(next, ?1) WHERE state = 'recovering'",
                 [desk.now],
             )?;
             Ok(())
