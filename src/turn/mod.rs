@@ -1,8 +1,7 @@
 //! Runs instructions until the work pauses, ends or fails.
 //!
 //! One run is one turn. Everything it does goes into the caller's transaction, so an error
-//! undoes the whole turn. The limits on steps and time are here too, so that a loop in one
-//! handler cannot keep a "stop" from being seen.
+//! undoes the whole turn. The limits on steps and time are here too, for writers who set them.
 
 mod act;
 mod data;
@@ -12,15 +11,14 @@ mod values;
 
 pub use frame::{Frame, Question, WorkRef};
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::program::{Code, KEY_SLOT, Program, START_SLOT};
+use crate::settings::Limits;
 use crate::store::{Fault, json};
 use crate::value::Value;
 use crate::work::{Desk, Spare};
 
-const STEPS: u64 = 2_000_000;
-const TIME: Duration = Duration::from_secs(1);
 /// Keeps saved values far below the nesting that the reader of saved values accepts.
 const MAX_DEPTH: usize = 24;
 const MAX_FRAME: usize = 8_000_000;
@@ -75,6 +73,7 @@ pub struct Turn<'a> {
     pub handled: bool,
     /// Names that may have become free or have new work.
     pub touched: Vec<String>,
+    limits: Limits,
     steps: u64,
     since: Instant,
 }
@@ -123,6 +122,10 @@ impl<'a> Turn<'a> {
             ends: None,
             handled: false,
             touched: Vec::new(),
+            limits: match who {
+                Some(w) => desk.settings.limits(w.kind).clone(),
+                None => desk.settings.common.limits.clone(),
+            },
             steps: 0,
             since: Instant::now(),
         }
@@ -149,11 +152,16 @@ impl<'a> Turn<'a> {
     fn spend(&mut self, n: usize) -> Res<()> {
         let before = self.steps;
         self.steps += n as u64;
-        if self.steps > STEPS {
-            return error("This turn did too much. A turn must be short");
+        if self.limits.turn_steps.is_some_and(|most| self.steps > most) {
+            return error("This turn took more steps than `turn_steps` in config.yaml allows");
         }
-        if before / 256 != self.steps / 256 && self.since.elapsed() > TIME {
-            return error("This turn took longer than one second");
+        if before / 256 != self.steps / 256
+            && self
+                .limits
+                .turn_time
+                .is_some_and(|t| self.since.elapsed() > t)
+        {
+            return error("This turn took longer than `turn_time` in config.yaml allows");
         }
         Ok(())
     }

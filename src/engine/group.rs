@@ -20,7 +20,8 @@ pub(super) struct Group {
 
 pub(super) enum After {
     Tell(Sender<bool>, bool),
-    Send(i64, i64, SendRequest),
+    /// Its ID, which attempt it is, and how long it may take.
+    Send(i64, i64, i64, SendRequest),
 }
 
 impl Engine {
@@ -46,6 +47,7 @@ impl Engine {
             tx: &self.conn,
             programs: &self.library,
             now: self.now(),
+            settings: &self.options.settings,
         });
         if result.is_err() {
             // After some errors, such as a full disk, SQLite has undone the whole group
@@ -79,7 +81,9 @@ impl Engine {
         }
         for after in group.after {
             match after {
-                After::Send(id, attempt, request) => self.start_send(id, attempt, request),
+                After::Send(id, attempt, within, request) => {
+                    self.start_send(id, attempt, within, request);
+                }
                 After::Tell(to, new) => {
                     let _ = to.send(new);
                 }

@@ -7,6 +7,7 @@ mod cancel;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::program::Program;
+use crate::settings::Settings;
 use crate::store::{EngineError, json, unjson, write_report};
 use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
@@ -36,6 +37,7 @@ pub struct Desk<'a> {
     pub tx: &'a Connection,
     pub programs: &'a dyn Programs,
     pub now: i64,
+    pub settings: &'a Settings,
 }
 
 struct ActionRow {

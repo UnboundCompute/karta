@@ -36,13 +36,10 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 
 use crate::adapters::lock;
+use crate::settings::Settings;
 use crate::store;
 use crate::webchat::WebChat;
 use request::{Timed, read_request};
-
-const MAX_CONNECTIONS: usize = 64;
-/// For reading a whole request, and again for writing the whole answer.
-const WITHIN: Duration = Duration::from_secs(5);
 
 const SAFETY: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
 style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
@@ -61,6 +58,7 @@ pub struct About {
     pub file: String,
     /// The name of each model in the program, and at its service.
     pub models: Vec<(String, String)>,
+    pub settings: Arc<Settings>,
 }
 
 pub struct Site {
@@ -131,7 +129,7 @@ fn accept(listener: &TcpListener, site: &Arc<Site>) {
         };
         {
             let mut open = lock(&open);
-            if open.len() >= MAX_CONNECTIONS
+            if open.len() >= site.about.settings.web_connections
                 && let Some((_, oldest)) = open.pop_first()
             {
                 let _ = oldest.shutdown(Shutdown::Both);
@@ -151,12 +149,14 @@ fn accept(listener: &TcpListener, site: &Arc<Site>) {
 }
 
 fn talk(stream: TcpStream, site: &Site) -> io::Result<()> {
-    let mut stream = Timed(stream, Instant::now() + WITHIN);
+    // For reading a whole request, and again for writing the whole answer.
+    let within = site.about.settings.web_timeout;
+    let mut stream = Timed(stream, Instant::now() + within);
     let answer = match read_request(&mut stream)? {
         Ok(request) => site.answer(&request).unwrap_or_else(|no| no),
         Err(no) => no,
     };
-    stream.1 = Instant::now() + WITHIN;
+    stream.1 = Instant::now() + within;
     let head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}; charset=utf-8\r\nContent-Length: {}\r\n{SAFETY}\r\n",
         answer.status,

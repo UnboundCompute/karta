@@ -168,7 +168,7 @@ impl Checker<'_> {
             self.wrong_hint(
                 span,
                 "This agent uses no model, so it cannot `think`",
-                "Add `uses model Main` after the agent's key",
+                "Add `uses model Main` after the agent's key, or a `model` in `config.yaml`",
             );
         }
         if self.type_of(ty) != Type::Text {

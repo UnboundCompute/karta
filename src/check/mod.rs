@@ -23,6 +23,7 @@ use std::path::Path;
 use crate::ast::*;
 use crate::diag::{Diag, Source, Span};
 use crate::program::*;
+use crate::settings::Settings;
 use crate::value::Type;
 
 /// What the built-in chat module offers.
@@ -51,23 +52,34 @@ fn event_type(event: &str) -> Type {
 
 /// Builds a program from source text. Role files are looked up from `folder`.
 pub fn compile(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
+    compile_with(source, folder, &Settings::default())
+}
+
+/// The settings give the types of `Config` values, the names of groups and who has a model.
+/// Nothing of their content goes into the program.
+pub fn compile_with(
+    source: &Source,
+    folder: &Path,
+    settings: &Settings,
+) -> Result<Program, Vec<Diag>> {
     // The parser limits nesting, but what the limit costs in stack depends on the build. A
     // stack of its own makes it safe from every caller, also from a small thread.
     std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(16 << 20)
-            .spawn_scoped(s, || compile_here(source, folder))
+            .spawn_scoped(s, || compile_here(source, folder, settings))
             .map_err(|e| vec![Diag::new(Span::new(0, 0), format!("Out of memory: {e}"))])?
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
 }
 
-fn compile_here(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
+fn compile_here(source: &Source, folder: &Path, settings: &Settings) -> Result<Program, Vec<Diag>> {
     let (file, errors) = crate::parser::parse(&source.text);
     let mut c = Checker {
         source,
         folder,
+        settings,
         errors,
         used: BTreeSet::new(),
         data: Vec::new(),
@@ -123,6 +135,7 @@ struct AgentInfo {
 struct Checker<'a> {
     source: &'a Source,
     folder: &'a Path,
+    settings: &'a Settings,
     errors: Vec<Diag>,
     used: BTreeSet<String>,
     data: Vec<DataDef>,
@@ -155,18 +168,8 @@ impl Checker<'_> {
 
     fn file(&mut self, file: &File) -> Program {
         self.uses(file);
-        match file.history.as_slice() {
-            [] => {
-                self.wrong_hint(
-                    Span::default(),
-                    "The program does not say how long to keep its history",
-                    "Add a line such as `keep history 30.days`",
-                );
-            }
-            [_] => {}
-            [_, again, ..] => {
-                self.wrong(*again, "`keep history` is written twice");
-            }
+        if let [_, again, ..] = file.history.as_slice() {
+            self.wrong(*again, "`keep history` is written twice");
         }
         let mut names: Vec<&Name> = Vec::new();
         names.extend(file.models.iter().map(|m| &m.name));

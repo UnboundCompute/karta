@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::group::After;
-use super::{Engine, MAX_OUT, MINUTE, Msg, RESEND_FOR, Res, SECOND, SEND_WITHIN};
+use super::{Engine, MAX_OUT, MINUTE, Msg, Res, SECOND};
 use crate::adapters::{SendRequest, SendResult};
 use crate::gate;
 use crate::store::unjson;
@@ -59,7 +59,7 @@ impl Engine {
     fn send(&self, id: i64, again: bool) -> Res<()> {
         let newest = self.newest();
         let what = if again { "a resend" } else { "a send" };
-        let out = self.write(what, |desk| -> Res<Option<(i64, SendRequest)>> {
+        let out = self.write(what, |desk| -> Res<Option<(i64, i64, SendRequest)>> {
             let (agent, action, inputs, key, bytes, attempts, until, stop): (
                 i64,
                 String,
@@ -93,7 +93,7 @@ impl Engine {
                 Ok(None)
             };
             if again && until.is_some_and(|u| desk.now >= u) {
-                return give_up("every result was lost for a day");
+                return give_up("every result was lost until the time for trying again was over");
             }
             if again && stop {
                 return give_up("its work was cancelled, so it is not sent again");
@@ -102,6 +102,7 @@ impl Engine {
                 .tx
                 .prepare_cached("SELECT kind FROM agents WHERE id = ?1")?
                 .query_row([agent], |r| r.get(0))?;
+            let limits = desk.settings.limits(&kind);
             let inputs: Vec<(String, Value)> = unjson(&inputs)?;
             let why = gate::check(desk, &newest, agent, &kind, &action, &inputs, Some(id))?;
             match why {
@@ -129,27 +130,31 @@ impl Engine {
                     id,
                     if again { "recovering" } else { "sending" },
                     attempt,
-                    desk.now + RESEND_FOR,
-                    again.then_some(desk.now + SEND_WITHIN + backoff(attempt))
+                    desk.now.saturating_add(limits.send_retry_for),
+                    again.then_some(desk.now + limits.send_timeout + backoff(attempt))
                 ])?;
             // A place in `count` with a time lasts from the latest attempt, because that may
             // be the one that arrived.
             desk.tx
                 .prepare_cached("UPDATE places SET at = ?2 WHERE action = ?1")?
                 .execute(params![id, desk.now])?;
-            Ok(Some((attempt, SendRequest { key, bytes })))
+            Ok(Some((
+                attempt,
+                limits.send_timeout,
+                SendRequest { key, bytes },
+            )))
         })?;
-        if let Some((attempt, request)) = out {
-            self.after(After::Send(id, attempt, request));
+        if let Some((attempt, within, request)) = out {
+            self.after(After::Send(id, attempt, within, request));
         }
         Ok(())
     }
 
     /// Only for a send that is saved.
-    pub(super) fn start_send(&self, id: i64, attempt: i64, request: SendRequest) {
+    pub(super) fn start_send(&self, id: i64, attempt: i64, within: i64, request: SendRequest) {
         self.sends
             .borrow_mut()
-            .insert((id, attempt), self.now() + SEND_WITHIN);
+            .insert((id, attempt), self.now() + within);
         let (chat, back, hook) = (
             self.options.chat.clone(),
             self.back.clone(),

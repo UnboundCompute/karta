@@ -5,6 +5,7 @@
 
 use serde_json::Value as Json;
 use std::hash::{BuildHasher, RandomState};
+use std::io::{BufRead, BufReader};
 use std::time::{Duration, Instant};
 use ureq::http::{HeaderValue, Uri};
 use ureq::{Agent, Error, Timeout};
@@ -12,7 +13,7 @@ use ureq::{Agent, Error, Timeout};
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 const TRIES: u32 = 4;
 /// Far more than the longest answer of any model.
-const MAX_BODY: u64 = 4 << 20;
+const MAX_BODY: u64 = 16 << 20;
 const MAX_ERROR_BODY: u64 = 64 << 10;
 
 const TOO_LONG: &str = "The AI service took too long";
@@ -22,18 +23,20 @@ pub struct Http {
     url: Uri,
     headers: Vec<(&'static str, HeaderValue)>,
     within: Duration,
+    /// How often one call is made before it has failed.
+    pub(crate) tries: u32,
 }
 
 /// Why one try failed, and whether another may help.
-struct Failure {
-    why: String,
-    again: bool,
+pub(crate) struct Failure {
+    pub(crate) why: String,
+    pub(crate) again: bool,
     /// How long the server asked to be left alone.
-    after: Option<Duration>,
+    pub(crate) after: Option<Duration>,
 }
 
 impl Failure {
-    fn last(why: impl Into<String>) -> Failure {
+    pub(crate) fn last(why: impl Into<String>) -> Failure {
         Failure {
             why: why.into(),
             again: false,
@@ -61,12 +64,27 @@ impl Http {
             url,
             headers,
             within,
+            tries: TRIES,
         }
     }
 
-    /// Gives the body of a good reply. A lost connection is tried again too, although the
-    /// service may have done the work already: asking twice costs more, and changes nothing.
+    /// Gives the body of a good reply.
     pub fn ask(&self, body: &Json) -> Result<Vec<u8>, String> {
+        self.ask_with(body, &mut |reader| {
+            let mut all = Vec::new();
+            reader.read_to_end(&mut all).map_err(lost)?;
+            Ok(all)
+        })
+    }
+
+    /// Gives a good reply to `read`, as it comes in. A lost connection is tried again too,
+    /// although the service may have done the work already: asking twice costs more, and
+    /// changes nothing. So `read` may be called several times, each time from the start.
+    pub(crate) fn ask_with<T>(
+        &self,
+        body: &Json,
+        read: &mut dyn FnMut(&mut dyn BufRead) -> Result<T, Failure>,
+    ) -> Result<T, String> {
         let body = body.to_string();
         let end = Instant::now() + self.within;
         let mut tries = 0;
@@ -75,12 +93,12 @@ impl Http {
             if left.is_zero() {
                 return Err(TOO_LONG.into());
             }
-            let failure = match self.once(body.as_bytes(), left) {
+            let failure = match self.once(body.as_bytes(), left, read) {
                 Ok(body) => return Ok(body),
                 Err(f) => f,
             };
             tries += 1;
-            if !failure.again || tries >= TRIES {
+            if !failure.again || tries >= self.tries {
                 return Err(failure.why);
             }
             let wait = backoff(tries).max(failure.after.unwrap_or_default());
@@ -91,12 +109,17 @@ impl Http {
         }
     }
 
-    fn once(&self, body: &[u8], left: Duration) -> Result<Vec<u8>, Failure> {
+    fn once<T>(
+        &self,
+        body: &[u8],
+        left: Duration,
+        read: &mut dyn FnMut(&mut dyn BufRead) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         let mut request = self
             .agent
             .post(self.url.clone())
             .header("content-type", "application/json")
-            .header("accept", "application/json");
+            .header("accept", "application/json, text/event-stream");
         for (name, value) in &self.headers {
             request = request.header(*name, value.clone());
         }
@@ -107,18 +130,18 @@ impl Http {
             .send(body)
             .map_err(|e| explain(&e))?;
         let status = reply.status().as_u16();
-        let limit = if status == 200 {
-            MAX_BODY
-        } else {
-            MAX_ERROR_BODY
-        };
+        if status == 200 {
+            let body = reply.body_mut().with_config().limit(MAX_BODY).reader();
+            return read(&mut BufReader::new(body));
+        }
         let after = reply.headers().get("retry-after");
         // It may also be a date. Then the usual wait has to do.
         let after = after.and_then(|v| v.to_str().ok()?.trim().parse().ok());
-        let body = reply.body_mut().with_config().limit(limit).read_to_vec();
-        if status == 200 {
-            return body.map_err(|e| explain(&e));
-        }
+        let body = reply
+            .body_mut()
+            .with_config()
+            .limit(MAX_ERROR_BODY)
+            .read_to_vec();
         let kind = body.ok().and_then(|b| error_kind(&b));
         // Waiting does not help when the money is used up.
         let spent = matches!(
@@ -149,6 +172,11 @@ impl Http {
             after: after.map(Duration::from_secs),
         })
     }
+}
+
+/// Why reading stopped in the middle.
+pub(crate) fn lost(e: std::io::Error) -> Failure {
+    explain(&e.into())
 }
 
 fn explain(e: &Error) -> Failure {
@@ -187,7 +215,7 @@ fn backoff(tries: u32) -> Duration {
 }
 
 /// The kind of an error, if it is one of the known ones. The text next to it is not used.
-fn error_kind(body: &[u8]) -> Option<&'static str> {
+pub(crate) fn error_kind(body: &[u8]) -> Option<&'static str> {
     const KNOWN: &[&str] = &[
         "enforced_spend_limit_reached",
         "invalid_request_error",

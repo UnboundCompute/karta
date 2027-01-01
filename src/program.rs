@@ -93,6 +93,9 @@ pub enum Op {
         read: bool,
     },
     Think,
+    /// A value and the people of a group in `config.yaml`, read each time.
+    Config(String),
+    Group(String),
     Wait,
     CancelAll,
     CancelName(String),

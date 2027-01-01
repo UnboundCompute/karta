@@ -7,6 +7,7 @@ use karta::diag::{Source, clean};
 use karta::engine::{self, Handle, Options};
 use karta::model::{self, Providers};
 use karta::program::Program;
+use karta::settings::Settings;
 use karta::value::show_time;
 use karta::web::{self, About};
 use karta::webchat::{self, No, WebChat};
@@ -17,8 +18,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-
-const PORT: u16 = 8420;
 
 const USAGE: &str = "Usage:
   karta check FILE              find mistakes, and list the rules
@@ -49,7 +48,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn load(path: &Path) -> Result<Program, String> {
+/// The program and the settings next to it.
+fn load(path: &Path) -> Result<(Program, Settings), String> {
     let shown = path.display();
     let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
     let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not plain UTF-8 text"))?;
@@ -61,15 +61,18 @@ fn load(path: &Path) -> Result<Program, String> {
         Some(p) if p != Path::new("") => p,
         _ => Path::new("."),
     };
-    check::compile(&source, folder).map_err(|errors| {
+    let settings = Settings::load(folder)?;
+    let program = check::compile_with(&source, folder, &settings).map_err(|errors| {
         let n = errors.len();
         let plural = if n == 1 { "" } else { "s" };
         format!("{}\n{n} mistake{plural} found", source.render_all(&errors))
-    })
+    })?;
+    settings.check(&program)?;
+    Ok((program, settings))
 }
 
 fn check_file(path: &Path) -> Result<(), String> {
-    let program = load(path)?;
+    let (program, _) = load(path)?;
     println!("{} is correct.", path.display());
     let first = |text: &str| {
         let line = text.lines().next().unwrap_or("").trim_end();
@@ -106,7 +109,7 @@ struct Run {
 }
 
 struct Web {
-    port: u16,
+    port: Option<u16>,
     people: Option<Vec<String>>,
 }
 
@@ -140,12 +143,10 @@ fn run_options(args: &[&str]) -> Result<Run, String> {
         return Err("--port and --people only work together with --web".into());
     }
     let web = if is_web {
-        let port = match port {
-            None => PORT,
-            Some(p) => p
-                .parse()
-                .map_err(|_| "--port must be a number from 0 to 65535")?,
-        };
+        let port = port
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| "--port must be a number from 0 to 65535")?;
         let people = people
             .map(webchat::names)
             .transpose()
@@ -163,12 +164,13 @@ fn run_options(args: &[&str]) -> Result<Run, String> {
 
 fn run(options: Run) -> Result<(), String> {
     let path = &options.file;
-    let program = load(path)?;
+    let (program, settings) = load(path)?;
+    let settings = Arc::new(settings);
     // Before anything else, so that no message is taken that could not be answered.
-    let models = Providers::new(&program, |name| std::env::var_os(name))?;
+    let models = Providers::new(&program, &settings, |name| std::env::var_os(name))?;
     let mut hosts = Vec::new();
     let mut names = Vec::new();
-    for m in model::used(&program) {
+    for m in model::used(&program, &settings) {
         let key = m
             .key
             .as_ref()
@@ -194,6 +196,7 @@ fn run(options: Run) -> Result<(), String> {
             chat,
             model: models,
             clock,
+            settings: settings.clone(),
             full_sync: true,
             hook: None,
         };
@@ -216,11 +219,19 @@ fn run(options: Run) -> Result<(), String> {
             let idle = handle.idle();
             (handle.stop(), idle.ok().and_then(|i| i.next))
         }
-        Some(options) => {
+        Some(mut options) => {
+            options.port = options.port.or(Some(settings.port));
+            if options.people.is_none() && !settings.people.is_empty() {
+                let all: Vec<&str> = settings.people.keys().map(|n| &**n).collect();
+                let people = webchat::names(&all.join(","));
+                options.people =
+                    Some(people.map_err(|why| format!("`people` in config.yaml is wrong: {why}"))?);
+            }
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             let about = About {
                 file: file.into_owned(),
                 models: names,
+                settings: settings.clone(),
             };
             (run_web(options, &db, about, start)?, None)
         }
@@ -275,7 +286,7 @@ fn run_web(
     about: About,
     start: impl FnOnce(Arc<dyn Chat>) -> Result<Handle, String>,
 ) -> Result<Result<(), store::EngineError>, String> {
-    let listener = web::listen(options.port)?;
+    let listener = web::listen(options.port.unwrap_or_default())?;
     let mut file = db.as_os_str().to_owned();
     // Ends like the other files that SQLite keeps next to the main one.
     file.push("-chat");

@@ -215,6 +215,18 @@ impl<'a> Turn<'a> {
                     };
                     return self.think(&parts).map(End::Think);
                 }
+                Op::Config(name) => match self.desk.settings.values.get(name) {
+                    Some(v) => f.push(v.clone()),
+                    None => {
+                        return error(format!("`config.yaml` no longer has the value `{name}`"));
+                    }
+                },
+                Op::Group(name) => match self.desk.settings.group(name) {
+                    Some(v) => f.push(v),
+                    None => {
+                        return error(format!("`config.yaml` no longer has the group `{name}`"));
+                    }
+                },
                 Op::Wait => match pop(f)? {
                     Value::Duration(ms) if ms >= 0 => return Ok(End::Wait(ms)),
                     _ => return error("The time to wait must not be negative"),

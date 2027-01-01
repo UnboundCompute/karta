@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adapters;
+pub mod ai;
 pub mod ast;
 pub mod check;
 pub mod diag;
@@ -13,6 +14,7 @@ pub mod parser;
 pub mod program;
 pub mod prompt;
 pub mod secret;
+pub mod settings;
 pub mod value;
 
 pub mod engine;

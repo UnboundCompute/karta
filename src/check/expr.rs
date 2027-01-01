@@ -198,6 +198,10 @@ impl Checker<'_> {
                 Type::Text
             }
             _ => {
+                if self.settings.groups.contains_key(n) {
+                    self.op(Op::Group(n.into()));
+                    return Type::list(Type::Person);
+                }
                 self.op(Op::Const(Value::Unit));
                 if self.find_data(n).is_some() {
                     return self.wrong_hint(
@@ -217,6 +221,9 @@ impl Checker<'_> {
     }
 
     fn field(&mut self, of: &Expr, name: &Name) -> Type {
+        if matches!(&of.kind, ExprKind::Name(n) if n == "Config" && self.find_var(n).is_none()) {
+            return self.config(name);
+        }
         if let Some(table) = self.as_data(of) {
             self.reads_data(of.span);
             let row = self.row(table);

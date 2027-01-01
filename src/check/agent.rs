@@ -65,7 +65,7 @@ impl Checker<'_> {
             name: a.name.text.clone(),
             key: (a.key.0.text.clone(), key_type.clone()),
             start,
-            has_model: a.model.is_some(),
+            has_model: a.model.is_some() || self.settings.of(&a.name.text).model.is_some(),
             has_role: !a.roles.is_empty(),
             allowed: a
                 .rules

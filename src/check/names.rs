@@ -6,7 +6,8 @@ use super::{Checker, action_inputs, event_fields};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::parser::{reserved, unsupported};
-use crate::value::Type;
+use crate::program::Op;
+use crate::value::{Type, Value};
 
 impl Checker<'_> {
     pub(super) fn unique<'n>(&mut self, names: impl Iterator<Item = &'n Name>) {
@@ -78,6 +79,25 @@ impl Checker<'_> {
             .flatten()
             .find(|v| v.name == name)
             .map(|v| (v.slot, v.ty.clone()))
+    }
+
+    /// `Config.name`, a value of the writer in `config.yaml`.
+    pub(super) fn config(&mut self, name: &Name) -> Type {
+        if let Some(t) = self.settings.type_of(&name.text) {
+            self.op(Op::Config(name.text.clone()));
+            return t;
+        }
+        self.op(Op::Const(Value::Unit));
+        let all: Vec<&str> = self.settings.values.keys().map(|k| &**k).collect();
+        self.wrong_hint(
+            name.span,
+            format!("`config.yaml` has no value called `{}`", name.text),
+            if all.is_empty() {
+                format!("Add it there, below `values:`, as `{}: ...`", name.text)
+            } else {
+                format!("Below `values:` it has {}", all.join(", "))
+            },
+        )
     }
 
     pub(super) fn find_data(&self, name: &str) -> Option<usize> {

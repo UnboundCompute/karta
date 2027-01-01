@@ -3,7 +3,7 @@
 use rusqlite::params;
 
 use super::{Engine, MAX_OUT, MINUTE, Msg, Res, THINK_GRACE};
-use crate::adapters::{ModelRequest, ModelResult, Thought};
+use crate::adapters::{ModelRequest, ModelResult, Part, Thought};
 use crate::store::json;
 use crate::turn::Question;
 use crate::value::Value;
@@ -39,14 +39,17 @@ impl Engine {
         let Question { role, parts } = Question::read(question)?;
         // The newest program decides where a model runs, also for work that began before it.
         // One that is gone fails at once, so its time does not matter.
-        let models = &self.newest().models;
-        let limit = models.iter().find(|m| m.name == model);
-        let until = self.now() + limit.map_or(MINUTE, |m| m.timeout) + THINK_GRACE;
+        let kind = self.kind_of_think(id)?;
+        let def = self.options.settings.model_of(&self.newest(), &kind);
+        let limit = def.as_ref().map_or(MINUTE, |m| m.timeout);
+        let until = self.now() + limit + THINK_GRACE;
         let request = ModelRequest {
             id,
             model,
+            agent: kind,
             role,
-            parts,
+            parts: parts.into_iter().map(Part::Text).collect(),
+            ..ModelRequest::default()
         };
         self.thinks.borrow_mut().insert(id, until);
         let (ai, back, hook) = (
@@ -68,13 +71,20 @@ impl Engine {
         Ok(())
     }
 
+    fn kind_of_think(&self, id: i64) -> Res<String> {
+        let sql = "SELECT a.kind FROM thinks t JOIN work w ON w.id = t.work
+                   JOIN agents a ON a.id = w.agent WHERE t.id = ?1";
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        Ok(stmt.query_row([id], |r| r.get(0))?)
+    }
+
     /// Saves the answer and gives it to its work in one step, so an answer that was saved is
     /// never asked for again. An answer for cancelled work is thrown away, but what it used is
     /// still counted.
     pub(super) fn finish_think(&self, id: i64, thought: &Thought) -> Res<()> {
         let value = match &thought.result {
             ModelResult::Answer(t) => Value::variant("Answer", Some(Value::Text(t.clone()))),
-            ModelResult::Refused => Value::variant("Refused", None),
+            ModelResult::Calls(_) | ModelResult::Refused => Value::variant("Refused", None),
             ModelResult::Cut => Value::variant("Cut", None),
             ModelResult::Invalid => Value::variant("Invalid", None),
             ModelResult::Failed(why) => Value::variant("Failed", Some(Value::Text(why.clone()))),
