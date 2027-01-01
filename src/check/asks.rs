@@ -22,7 +22,7 @@ impl Checker<'_> {
                 "Ask for its id, as a Text or an Int, and look for it with that",
             );
         }
-        let asking = self.to_person(span, "ask", args, Some((answer, &gives)));
+        let asking = self.addressed(span, "ask", args, Some((answer, &gives)));
         self.op(Op::Words(Box::new(asking.clone())));
         self.op(Op::AskPerson(Box::new(asking)));
         self.op(Op::Try);
@@ -31,7 +31,7 @@ impl Checker<'_> {
 
     /// `say(PERSON, "purpose", facts...)`.
     pub(super) fn say(&mut self, span: Span, args: &[Arg]) -> Type {
-        let asking = self.to_person(span, "say", args, None);
+        let asking = self.addressed(span, "say", args, None);
         self.tell(asking);
         Type::Unit
     }
@@ -67,7 +67,7 @@ impl Checker<'_> {
         )
     }
 
-    fn to_person(
+    fn addressed(
         &mut self,
         span: Span,
         what: &str,

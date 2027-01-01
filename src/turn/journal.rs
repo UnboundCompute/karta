@@ -18,6 +18,10 @@ const FAILED: &str = "!";
 impl<'a> Turn<'a> {
     /// The result of the last instruction is there.
     pub(super) fn keep_result(&mut self, f: &mut Frame) -> Res<()> {
+        // A tool runs on top of the code that waits for the AI, whose answer is not there yet.
+        if f.is_called() {
+            return Ok(());
+        }
         let Some(p) = f.flow.as_mut().and_then(|l| l.pending.take()) else {
             return Ok(());
         };

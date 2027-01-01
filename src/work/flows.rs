@@ -88,6 +88,9 @@ impl Flow {
     }
 }
 
+/// The inputs of an action, by their names.
+type Inputs = Vec<(String, Value)>;
+
 impl Desk<'_> {
     /// Saves what a step has done. What is saved first stays, except for a value that no
     /// longer fits its type.
@@ -212,7 +215,7 @@ impl Desk<'_> {
         flow: i64,
         person: Option<&str>,
         states: &str,
-    ) -> Res<Vec<(i64, Vec<(String, Value)>)>> {
+    ) -> Res<Vec<(i64, Inputs)>> {
         let rows: Vec<(i64, String)> = self
             .tx
             .prepare_cached(&format!(
