@@ -188,12 +188,14 @@ impl Turn<'_> {
         };
         let text = ai::history(self.desk, &of)?;
         self.spend(text.len() / 16)?;
-        Ok(Value::Context(match text.is_empty() {
-            true => vec![],
-            false => vec![Value::Text(format!(
+        let mut all = Vec::new();
+        if !text.is_empty() {
+            all.push(Value::Text(format!(
                 "The chat before this message:\n{text}"
-            ))],
-        }))
+            )));
+        }
+        all.extend(self.still_open(f, person)?);
+        Ok(Value::Context(all))
     }
 
     pub(super) fn file(&mut self, path: &str, image: bool) -> Res<Value> {

@@ -1,28 +1,23 @@
 //! What an incoming message belongs to. All of this is decided here, in this order:
 //!
-//! 1. `try_case`: the cases with exact words and those with only an `if`, one after another.
-//! 2. `sort`: what code can tell alone, such as a quoted question.
-//! 3. `sort`: one AI call about all that is left, built in `choose.rs`. There is never a
+//! 1. `try_inner`: the same as the next one, for the cases inside open cases of the sender.
+//! 2. `try_case`: the cases with exact words and those with only an `if`, one after another.
+//! 3. `sort`: what code can tell alone, such as a quoted question.
+//! 4. `sort`: one AI call about all that is left: open questions, and the offers of `offer.rs`.
+//!    It is built in `choose.rs`. There is never a
 //!    second one for the same message. Its number is saved with the event.
-//! 4. `deliver` of the events: `on Message` and the work that it starts.
-//!
-//! To add another kind of choice, for example a case by its meaning:
-//! - `sort`: gather the choices next to `open`, and go on if either has some. What code can
-//!   tell alone comes before `choose`.
-//! - `form` in `choose.rs`: one more field in the record that the AI fills in. `choose` and
-//!   `TASK`: say what the field is about.
-//! - `save_choice`: keep which choices stood behind the fields, by ID or by name, never by
-//!   place. The program may be another one when the answer comes.
-//! - `take_chosen`: act on the field, in one `write` that also ends the event. A case starts
-//!   with `desk.begin_flow`, as in `try_case`. `belongs_nowhere` is for none or unsure.
+//! 5. `deliver` of the events: `on Message` and the work that it starts.
 //!
 //! An event comes back to `sort` with `think` set once the AI has answered, also after a crash.
 
 mod answer;
 mod choose;
+mod offer;
+mod which;
 
 use rusqlite::params;
 
+use self::offer::{Found, On};
 use super::events::{Event, end_event};
 use super::{Engine, Res};
 use crate::program::{Case, FIRST_SLOT, Plan, Program, When};
@@ -55,6 +50,20 @@ impl Engine {
             if !says(plan, &e.payload) || !holds(&mut turn, plan, frame)? {
                 return Ok(next_case(desk, e.seq, place + 1)?);
             }
+            if plan.only_cases {
+                let open = desk.open_flows(agent, &e.sender)?;
+                let on = On {
+                    e,
+                    program,
+                    kind,
+                    agent,
+                };
+                // The message is for one of the cases in it, if they fit.
+                if open.iter().any(|f| f.name == plan.name) || !self.open_door(desk, &on, plan)? {
+                    next_case(desk, e.seq, usize::from(u16::MAX))?;
+                }
+                return Ok(());
+            }
             desk.begin_flow(agent, &plan.name, (e.seq, who.turn), &hash, None)?;
             desk.tx
                 .prepare_cached("UPDATE karta_events SET handled = 1 WHERE seq = ?1")?
@@ -83,18 +92,16 @@ impl Engine {
             Some(Value::Text(text)) if !e.sender.is_empty() && !e.handled && !e.failed => text,
             _ => return self.belongs_nowhere(e),
         };
-        let open = self.write("the open questions", |desk| desk.open_questions(&e.sender))?;
+        let all = self.write("the open questions", |desk| desk.open_questions(&e.sender))?;
+        let (open, heard): (Vec<_>, Vec<_>) = all.into_iter().partition(|q| q.talk == 0);
         if let Some(think) = e.think {
             let answer = self.write("a sorted message", |desk| desk.answer(think))?;
             return match answer {
                 Some(Value::Variant(name, Some(chosen))) if name == "Answer" => {
-                    self.take_chosen(e, text, &open, &chosen)
+                    self.take_chosen(e, text, (&open, &heard), &chosen)
                 }
                 _ => self.belongs_nowhere(e),
             };
-        }
-        if open.is_empty() {
-            return self.belongs_nowhere(e);
         }
         let named = self.write("a quoted question", |desk| quoted(desk, e, &open))?;
         let about = match named {
@@ -107,7 +114,14 @@ impl Engine {
             return self.take_answer(e, text, &about[0], v);
         }
         if let Some(agent) = self.thinker(e, about)? {
-            return self.choose(e, agent, text, about);
+            let offers = match named {
+                Some(_) => Vec::new(),
+                None => self.offers_for(e, &heard)?,
+            };
+            if about.is_empty() && offers.is_empty() {
+                return self.belongs_nowhere(e);
+            }
+            return self.choose(e, agent, text, about, offers);
         }
         // Without an AI, only one open question leaves no doubt.
         match about {
@@ -117,6 +131,24 @@ impl Engine {
             },
             _ => self.belongs_nowhere(e),
         }
+    }
+
+    fn offers_for(&self, e: &Event, heard: &[Asked]) -> Res<Vec<Found>> {
+        // Cases look at messages, and only those that have found their agent.
+        if e.kind != "Message" || e.agent.is_none() || e.program.is_none() {
+            return Ok(Vec::new());
+        }
+        let (program, agent) = self.bound(e)?;
+        let kind = self.kind(agent)?;
+        let on = On {
+            e,
+            program: &program,
+            kind: &kind,
+            agent,
+        };
+        self.write("what a message could belong to", |desk| {
+            self.offers(desk, &on, heard)
+        })
     }
 
     fn belongs_nowhere(&self, e: &Event) -> Res<()> {

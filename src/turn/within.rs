@@ -4,7 +4,8 @@ use super::frame::Frame;
 use super::{End, Res, Turn, error};
 use crate::ai::{self, History, Shape};
 use crate::program::{FIRST_SLOT, Hearing, Op, Reminding};
-use crate::value::Value;
+use crate::records::private;
+use crate::value::{Value, show_time};
 use crate::work::{Asked, Reminders, TALK_INNER, TALK_TEXT};
 
 impl Turn<'_> {
@@ -62,6 +63,38 @@ impl Turn<'_> {
             _ => return error("The program is damaged: unknown instruction"),
         }
         Ok(())
+    }
+
+    /// What this person was asked and has not answered, and their cases that go on.
+    pub(super) fn still_open(&mut self, f: &Frame, person: &str) -> Res<Option<Value>> {
+        let mut text = String::new();
+        for q in self
+            .desk
+            .open_questions(person)?
+            .iter()
+            .filter(|q| q.talk == 0)
+        {
+            if let Some(keeper) = self.secret_keeper() {
+                private::hand_on(self.desk.tx, q.work, keeper, &q.text)?;
+            }
+            let at = show_time(q.at);
+            text.push_str(&format!(
+                "- Asked at {at} and not answered yet: {}\n",
+                q.text
+            ));
+        }
+        for flow in self.desk.open_flows(self.who()?.agent, person)? {
+            if Some(flow.id) != f.flow_id() {
+                let (at, first) = (show_time(flow.started), self.desk.first_words(&flow)?);
+                text.push_str(&format!(
+                    "- A case that is open since {at}, \"{}\". It began with: {first}\n",
+                    flow.name
+                ));
+            }
+        }
+        self.spend(text.len() / 16)?;
+        let text = Value::Text(format!("What is still open with this person:\n{text}"));
+        Ok((!matches!(&text, Value::Text(t) if t.ends_with(":\n"))).then_some(text))
     }
 
     /// Finds what the person of this reminder still has to answer.

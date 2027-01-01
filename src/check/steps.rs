@@ -78,7 +78,7 @@ impl Checker<'_> {
         let slots = self.outer_values(known);
         self.block(&c.body);
         if inner && !steps {
-            self.wait_for_inner(c);
+            self.wait_for_inner(&name);
         }
         self.op(Op::Return);
         self.used(&slots, &mut needs);

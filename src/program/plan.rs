@@ -28,6 +28,13 @@ pub struct Plan {
     pub only_cases: bool,
 }
 
+impl Plan {
+    /// It stands by itself, and code alone can tell if a message is for it.
+    pub fn needs_no_ai(&self) -> bool {
+        self.within.is_none() && matches!(self.when, When::Exact(_) | When::If)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum When {
     /// The message says just this.

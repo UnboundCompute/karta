@@ -156,8 +156,8 @@ impl Checker<'_> {
     }
 
     /// A case of other cases is open until one of them is done.
-    pub(super) fn wait_for_inner(&mut self, c: &ast::Case) {
-        self.hear(self.as_written(c.span), true);
+    pub(super) fn wait_for_inner(&mut self, name: &str) {
+        self.hear(name.to_string(), true);
         self.op(Op::Pop);
     }
 

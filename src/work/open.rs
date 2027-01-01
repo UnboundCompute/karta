@@ -114,10 +114,18 @@ impl Desk<'_> {
         Ok(Some((flow, due)))
     }
 
+    /// Counts all whose time is over, so that nobody gets two at once after a long stop.
     pub(crate) fn count_reminder(&self, flow: i64) -> Res<()> {
+        let since: i64 = self
+            .tx
+            .prepare_cached("SELECT COALESCE(since, started) FROM karta_flows WHERE id = ?1")?
+            .query_row([flow], |r| r.get(0))?;
+        let all = self.reminders(flow)?.map_or(Vec::new(), |r| r.after);
+        let is_over = |ms: &&i64| since.saturating_add(**ms) <= self.now;
+        let over = all.iter().filter(is_over).count();
         self.tx
-            .prepare_cached("UPDATE karta_flows SET reminded = reminded + 1 WHERE id = ?1")?
-            .execute([flow])?;
+            .prepare_cached("UPDATE karta_flows SET reminded = ?2 WHERE id = ?1")?
+            .execute(params![flow, over])?;
         self.plan_due(flow)
     }
 
@@ -125,9 +133,13 @@ impl Desk<'_> {
     pub(crate) fn awaited(&self, flow: i64) -> Res<Vec<String>> {
         let mut stmt = self.tx.prepare_cached(
             "SELECT DISTINCT a.person FROM karta_questions q JOIN karta_asked a ON a.question = q.id
-             WHERE q.flow = ?1 AND q.state = 'open' AND NOT a.lost ORDER BY a.person",
+             WHERE q.flow = ?1 AND q.state = 'open' AND NOT a.lost
+               -- While a case inside it is open, that one waits for the person.
+               AND (q.talk <> ?2 OR NOT EXISTS (SELECT 1 FROM karta_flows f
+                 WHERE f.outer = q.flow AND f.state = 'open' AND f.name NOT LIKE ?3))
+             ORDER BY a.person",
         )?;
-        let all = stmt.query_map([flow], |r| r.get(0))?;
+        let all = stmt.query_map(params![flow, super::TALK_INNER, REMINDER], |r| r.get(0))?;
         Ok(all.collect::<Result<_, _>>()?)
     }
 
@@ -177,6 +189,18 @@ impl Desk<'_> {
         Ok(all.collect::<Result<_, _>>()?)
     }
 
+    /// The message that a case began with.
+    pub(crate) fn first_words(&self, flow: &Flow) -> Res<String> {
+        let payload: Option<String> = self
+            .tx
+            .prepare_cached("SELECT payload FROM karta_events WHERE seq = ?1")?
+            .query_row([flow.event], |r| r.get(0))
+            .optional()?;
+        let payload: Option<Value> = payload.as_deref().map(unjson).transpose()?;
+        let text = payload.as_ref().and_then(|p| p.field("text"));
+        Ok(text.map_or(String::new(), Value::show))
+    }
+
     /// A case that is open although the one around it was stopped.
     pub(crate) fn orphan(&self) -> Res<Option<(i64, bool)>> {
         Ok(self
@@ -185,7 +209,7 @@ impl Desk<'_> {
                 "SELECT f.id, o.state = 'closed' FROM karta_flows f
                  JOIN karta_flows o ON o.id = f.outer
                  WHERE f.outer IS NOT NULL AND f.state IN {}
-                   AND o.state IN ('closed','cancelled','reverted','failed') LIMIT 1",
+                   AND o.state IN ('closed','cancelled','reverted') LIMIT 1",
                 super::LIVE
             ))?
             .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))

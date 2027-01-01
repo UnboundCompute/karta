@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use rusqlite::params;
 
 use super::{Engine, Res};
-use crate::program::{Case, Plan, Program};
+use crate::program::{Case, Plan, Program, When};
 use crate::store::{Fault, json, next_turn};
 use crate::turn::{End, Frame, Turn, Who};
 use crate::work::{Desk, Flow, LIVE, Programs};
@@ -121,8 +121,10 @@ impl Engine {
                 let passed = frame.log().is_some_and(|l| l.passed);
                 let state = if passed { "passed" } else { "done" };
                 desk.mark_flow(flow.id, state, "", None)?;
-                if passed {
-                    pass_on(desk, flow.event, place + 1)?;
+                match (passed, &plan.when) {
+                    (true, _) => pass_on(desk, flow.event, plan, place + 1)?,
+                    (false, When::Time) => {}
+                    (false, _) => desk.inner_done(&flow)?,
                 }
             } else {
                 desk.mark_flow(flow.id, "open", &step, None)?;
@@ -314,13 +316,17 @@ fn changed(was: Option<&Case>, now: Option<&Case>) -> Option<String> {
 }
 
 /// The message goes on as if the case had not matched.
-fn pass_on(desk: &Desk, event: i64, next: usize) -> Res<()> {
+fn pass_on(desk: &Desk, event: i64, plan: &Plan, next: usize) -> Res<()> {
+    // All that needs no AI was looked at before those, and the AI has chosen already.
+    let stage = match plan.within.is_some() || matches!(plan.when, When::Meaning(_)) {
+        true => "deliver",
+        false => "cases",
+    };
     desk.tx
         .prepare_cached(
-            "UPDATE karta_events SET stage = 'cases', outcome = NULL, handled = 0, step = ?2,
-                    tries = 0
+            "UPDATE karta_events SET stage = ?3, outcome = NULL, handled = 0, step = ?2, tries = 0
              WHERE seq = ?1",
         )?
-        .execute(params![event, next])?;
+        .execute(params![event, next, stage])?;
     Ok(())
 }
