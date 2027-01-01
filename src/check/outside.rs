@@ -194,25 +194,7 @@ impl Checker<'_> {
         } else if crate::web::is_taken(path) {
             self.wrong_hint(*at, "The chat page uses this path", "Choose another one");
         }
-        let signed = h.signed.as_ref().and_then(|(header, key)| {
-            let name = match &key.kind {
-                ExprKind::Call(f, args) if matches!(&f.kind, ExprKind::Name(n) if n == "secret") => {
-                    self.secret_name(key.span, args)
-                }
-                _ => {
-                    self.wrong_hint(
-                        key.span,
-                        "The key of a signature must be a secret",
-                        "Write `hmac(\"X-Signature\", secret(\"HOOK_KEY\"))`",
-                    );
-                    None
-                }
-            };
-            name.map(|key| Signed {
-                header: header.clone(),
-                key,
-            })
-        });
+        let signed = h.signed.as_ref().and_then(|s| self.signed(s));
         let event = h.name.text.clone();
         self.known.event = Some(event.clone());
         let ty = self.event_type(&event);

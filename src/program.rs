@@ -133,6 +133,10 @@ pub enum Op {
     /// A value and the people of a group in `config.yaml`, read each time.
     Config(String),
     Group(String),
+    /// An id and the name of a service to the person who has it there, or `back`.
+    Service {
+        back: bool,
+    },
     Wait,
     CancelAll,
     CancelName(String),

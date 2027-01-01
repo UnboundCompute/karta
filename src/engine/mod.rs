@@ -166,7 +166,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     let file = store::file_number(&conn)?;
     let (to, from) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
-    let servers: Arc<Servers> = Arc::default();
+    let servers = Arc::new(Servers::new(options.settings.clone()));
     let engine = Engine {
         servers: servers.clone(),
         conn,

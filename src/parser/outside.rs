@@ -113,13 +113,7 @@ impl Parser {
         let at = self.span();
         let path = (self.plain_text("a path, such as `\"/paid\"`")?, at);
         let signed = if self.eat_word("signed") {
-            self.need_word("hmac")?;
-            self.need("(")?;
-            let header = self.plain_text("the name of the header that holds the signature")?;
-            self.need(",")?;
-            let key = self.expr()?;
-            self.need(")")?;
-            Some((header, key))
+            Some(self.signed()?)
         } else {
             None
         };
@@ -131,6 +125,51 @@ impl Parser {
             signed,
             code: self.block()?,
             span,
+        })
+    }
+
+    /// `hmac("Header", secret("KEY"), ...)`, after `signed`.
+    fn signed(&mut self) -> Res<SignedDecl> {
+        let span = self.span();
+        self.need_word("hmac")?;
+        self.need("(")?;
+        let header = self.plain_text("the name of the header that holds the signature")?;
+        self.need(",")?;
+        let key = self.expr()?;
+        let (mut form, mut over, mut time, mut within) = (None, None, None, None);
+        while self.eat(",") && !self.is(")") {
+            let name = self.name("`form`, `over`, `time` or `within`")?;
+            self.need(":")?;
+            let twice = match name.text.as_str() {
+                "form" => form.replace(self.expr()?).is_some(),
+                "over" => over.replace(self.expr()?).is_some(),
+                "time" => {
+                    let header = self.plain_text("the name of the header that holds the time")?;
+                    time.replace(header).is_some()
+                }
+                "within" => within.replace(self.time()?).is_some(),
+                _ => {
+                    return self.error(Diag::new(
+                        name.span,
+                        format!("`hmac` has no input called `{}`", name.text),
+                    )
+                    .hint("It has `form`, `over`, `time` and `within`"));
+                }
+            };
+            if twice {
+                let why = format!("`{}` is given twice", name.text);
+                return self.error(Diag::new(name.span, why));
+            }
+        }
+        self.need(")")?;
+        Ok(SignedDecl {
+            header,
+            key,
+            form,
+            over,
+            time,
+            within,
+            span: span.to(self.last_span()),
         })
     }
 

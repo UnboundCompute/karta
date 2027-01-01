@@ -89,6 +89,11 @@ impl Checker<'_> {
             return self.record_call(data, of, name, args);
         }
         let args = self.plain(args);
+        if let (Type::Person, "id_in", [service]) = (&t, n, args.as_slice()) {
+            self.want(service, &Type::Text, "The name of the service");
+            self.op(Op::Service { back: true });
+            return Type::Id;
+        }
         if t == Type::Any {
             for e in &args {
                 if !matches!(e.kind, ExprKind::Lambda(..)) {

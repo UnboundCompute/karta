@@ -39,9 +39,21 @@ pub struct HookDecl {
     pub name: Name,
     pub fields: Vec<(Name, TypeName)>,
     pub path: (String, Span),
-    /// The name of the header, and the key.
-    pub signed: Option<(String, Expr)>,
+    pub signed: Option<SignedDecl>,
     pub code: Block,
+    pub span: Span,
+}
+
+/// `hmac("Header", secret("KEY"), form: "t={time},v1={sign}", over: "{time}.{body}",
+/// time: "Other-Header", within: 5.minutes)`. Only the first two are needed.
+#[derive(Debug)]
+pub struct SignedDecl {
+    pub header: String,
+    pub key: Expr,
+    pub form: Option<Expr>,
+    pub over: Option<Expr>,
+    pub time: Option<String>,
+    pub within: Option<i64>,
     pub span: Span,
 }
 

@@ -40,6 +40,24 @@ impl Checker<'_> {
                 self.only_outside(span, "`secret`");
                 Some(Type::Secret)
             }
+            ExprKind::Name(n) if n == "Person" => {
+                let args = self.plain(args);
+                let [service, id] = args.as_slice() else {
+                    return Some(self.wrong_hint(
+                        span,
+                        "`Person` takes the name of a service and an id",
+                        "Write `Person(\"chat\", id)`, with the service as `people` in config.yaml has it",
+                    ));
+                };
+                self.want(service, &Type::Text, "The name of the service");
+                let got = self.value(id);
+                if !matches!(got, Type::Id | Type::Text | Type::Int | Type::Any) {
+                    let why = format!("The id of a person must be a text, not {}", a(&got));
+                    self.wrong(id.span, why);
+                }
+                self.op(Op::Service { back: false });
+                Some(Type::Person)
+            }
             ExprKind::Name(n) if self.known.event.as_ref() == Some(n) => {
                 Some(self.make_event(n, span, args))
             }

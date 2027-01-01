@@ -10,17 +10,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aws_lc_rs::{constant_time, hmac};
 use serde_json::Value as Json;
 
 use super::answer::{Answer, refuse};
 use super::hex;
 use super::request::Request;
+use super::signature;
 use crate::adapters::Happened;
 use crate::engine::{Door, Handle};
 use crate::outside::mcp::Servers;
-use crate::outside::{Given, evaluate, json, read_secret};
-use crate::program::{HookDef, Program, Signed};
+use crate::outside::{Given, evaluate, json};
+use crate::program::{HookDef, Program};
 use crate::value::{Type, Value};
 
 /// For the code of a webhook. Services stop waiting after about this long.
@@ -52,7 +52,7 @@ impl Hooks {
             return Err(refuse(405, "A webhook is sent with POST"));
         }
         match &hook.signed {
-            Some(s) => check(s, r)?,
+            Some(s) => signature::check(s, r)?,
             // Anybody may send this one, but another website in a browser on this machine
             // is surely not the service. Browsers always add this header.
             None if r.header("origin")?.is_some() => {
@@ -97,42 +97,6 @@ fn taken(how: &str) -> Answer {
         kind: "application/json",
         body: serde_json::json!({ "event": how }).to_string(),
     }
-}
-
-/// Checks the signature over the bytes as they came, before anything reads them.
-fn check(s: &Signed, r: &Request) -> Result<(), Answer> {
-    let key = read_secret(&s.key).map_err(|_| refuse(500, "The key of this webhook is missing"))?;
-    let no = || refuse(401, "The signature is missing or wrong");
-    let given = r.header(&s.header.to_ascii_lowercase())?.ok_or_else(no)?;
-    let given = given.strip_prefix("sha256=").unwrap_or(given);
-    let key = hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes());
-    let real = hmac::sign(&key, &r.body);
-    let same = |a: &str, b: &str| {
-        constant_time::verify_slices_are_equal(a.as_bytes(), b.as_bytes()).is_ok()
-    };
-    // Services write the same bytes in one of these two ways.
-    if same(&given.to_ascii_lowercase(), &hex(real.as_ref())) || same(given, &base64(real.as_ref()))
-    {
-        Ok(())
-    } else {
-        Err(no())
-    }
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for three in bytes.chunks(3) {
-        let n = (0..3).fold(0, |n, i| n << 8 | usize::from(*three.get(i).unwrap_or(&0)));
-        for i in 0..4 {
-            out.push(if i <= three.len() {
-                char::from(LETTERS[n >> (18 - 6 * i) & 63])
-            } else {
-                '='
-            });
-        }
-    }
-    out
 }
 
 /// JSON, or a form as an object of texts. Anything else is one text.
@@ -209,21 +173,7 @@ fn sender(hook: &HookDef, payload: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64, decode};
-
-    #[test]
-    fn writes_base64() {
-        let pairs = [
-            ("", ""),
-            ("a", "YQ=="),
-            ("ab", "YWI="),
-            ("abc", "YWJj"),
-            ("~~~?", "fn5+Pw=="),
-        ];
-        for (text, wanted) in pairs {
-            assert_eq!(base64(text.as_bytes()), wanted);
-        }
-    }
+    use super::decode;
 
     #[test]
     fn reads_forms() {

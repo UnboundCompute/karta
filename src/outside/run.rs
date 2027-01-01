@@ -8,7 +8,6 @@ use rusqlite::Connection;
 use super::mcp::Servers;
 use super::{Cleaner, Hands};
 use crate::program::{ActionDef, Code, FIRST_SLOT, Program, Retry};
-use crate::settings::Settings;
 use crate::store::{EngineError, Fault};
 use crate::turn::{Frame, Turn};
 use crate::value::{Type, Value};
@@ -98,7 +97,7 @@ fn attempt(
         outside: &crate::records::outside::Outsides::default(),
         now: crate::adapters::Clock::now(&crate::adapters::SystemClock),
         stop: &std::sync::atomic::AtomicBool::new(false),
-        settings: &Settings::default(),
+        settings: &servers.settings,
     };
     let mut turn = Turn::new(&desk, program, program, None);
     turn.outside = Some(Box::new(hands));

@@ -17,6 +17,7 @@ use super::http::Gone;
 use super::run::{Given, evaluate};
 use super::{Cleaner, Reply, json as json_value, private};
 use crate::program::{Code, Program, ServerDef};
+use crate::settings::Settings;
 use crate::value::Value;
 use rpc::Said;
 
@@ -123,20 +124,31 @@ struct Place {
 
 /// The open connections, one for each server. They are shared by all actions.
 #[derive(Default)]
-pub struct Servers(Mutex<BTreeMap<String, Arc<Place>>>);
+pub struct Servers {
+    places: Mutex<BTreeMap<String, Arc<Place>>>,
+    /// What `config.yaml` says, for all code that runs outside a turn.
+    pub(super) settings: Arc<Settings>,
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Servers {
+    pub fn new(settings: Arc<Settings>) -> Servers {
+        Servers {
+            settings,
+            ..Servers::default()
+        }
+    }
+
     /// Opens all servers of the program in the background, so that the first use is quick.
     pub fn open(&self, program: &Arc<Program>) {
         for def in &program.outside.servers {
             let place = self.place(def);
             let slot = lock(&place.slot);
             if !slot.opening && slot.link.is_none() {
-                start(&place, slot, program, def);
+                start(&place, slot, program, &self.settings, def);
             }
         }
     }
@@ -189,7 +201,7 @@ impl Servers {
     fn place(&self, def: &ServerDef) -> Arc<Place> {
         // A changed program may give the same name to another server.
         let id = serde_json::to_string(def).unwrap_or_default();
-        lock(&self.0).entry(id).or_default().clone()
+        lock(&self.places).entry(id).or_default().clone()
     }
 
     /// The connection, opened again if the server has died.
@@ -224,7 +236,7 @@ impl Servers {
                     asked = slot.opening;
                     continue;
                 }
-                start(&place, slot, program, def);
+                start(&place, slot, program, &self.settings, def);
                 asked = true;
                 slot = lock(&place.slot);
                 continue;
@@ -248,6 +260,7 @@ fn start(
     place: &Arc<Place>,
     mut slot: MutexGuard<'_, Slot>,
     program: &Arc<Program>,
+    settings: &Arc<Settings>,
     def: &ServerDef,
 ) {
     let lasted = slot.started.is_some_and(|s| s.elapsed() > LONGEST_PAUSE);
@@ -260,9 +273,10 @@ fn start(
     slot.opening = true;
     slot.wrong = None;
     let (place, program, def) = (place.clone(), program.clone(), def.clone());
+    let settings = settings.clone();
     std::thread::spawn(move || {
         let clean = Cleaner::new(&program.outside.secrets);
-        let opened = open(&program, &def).map_err(|why| clean.text(why));
+        let opened = open(&program, &settings, &def).map_err(|why| clean.text(why));
         let mut slot = lock(&place.slot);
         slot.opening = false;
         match opened {
@@ -274,11 +288,15 @@ fn start(
     });
 }
 
-fn open(program: &Arc<Program>, def: &ServerDef) -> Result<Link, String> {
+fn open(
+    program: &Arc<Program>,
+    settings: &Arc<Settings>,
+    def: &ServerDef,
+) -> Result<Link, String> {
     let given = |code: &Option<Code>| match code {
         Some(code) => evaluate(
             program,
-            &Arc::default(),
+            &Arc::new(Servers::new(settings.clone())),
             code,
             Given::default(),
             Duration::from_secs(1),

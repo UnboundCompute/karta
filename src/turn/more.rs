@@ -173,6 +173,15 @@ impl<'a> Turn<'a> {
                 Some(v) => f.push(v),
                 None => return error(format!("`config.yaml` no longer has the group `{name}`")),
             },
+            Op::Service { back } => {
+                let id = f.pop()?;
+                let service = f.pop()?.show();
+                f.push(if *back {
+                    Value::Id(self.desk.settings.id_in(&service, &id.show())?)
+                } else {
+                    Value::Person(self.desk.settings.person_in(&service, id.show().trim()))
+                });
+            }
             _ => return error("The program is damaged: unknown instruction"),
         }
         Ok(())

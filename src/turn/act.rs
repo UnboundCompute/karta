@@ -92,7 +92,7 @@ impl<'a> Turn<'a> {
         } else {
             for v in &mut args {
                 let of = std::mem::replace(v, Value::Unit);
-                *v = self.open_ids(f, of)?;
+                *v = self.open_far(f, of)?;
             }
         }
         // Only the chat page gets a finished letter. All others make theirs when they run.

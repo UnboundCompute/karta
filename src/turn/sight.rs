@@ -12,12 +12,16 @@ use crate::value::Value;
 
 /// A record inside a record is shown with its fields, and one further inside only by name.
 const INSIDE: usize = 2;
+/// Code outside of Karta cannot look anything up, so it gets more.
+const FAR: usize = 5;
 
 /// Who gets to see something, and whether with the ids of the records.
 #[derive(Clone, Copy)]
 struct To<'p> {
     person: Option<&'p str>,
     ids: bool,
+    /// How many records inside each other are shown.
+    inside: usize,
 }
 
 impl<'a> Turn<'a> {
@@ -109,7 +113,13 @@ impl<'a> Turn<'a> {
     /// record back by its id.
     pub(super) fn open_ids(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
         let person = self.viewer()?;
-        self.opened(f, v, person.as_deref(), true)
+        self.opened(f, v, person.as_deref(), true, INSIDE)
+    }
+
+    /// The same for the inputs of an action.
+    pub(super) fn open_far(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
+        let person = self.viewer()?;
+        self.opened(f, v, person.as_deref(), true, FAR)
     }
 
     /// Fails unless every record in this value is there, for the one for whom this runs. The
@@ -133,11 +143,23 @@ impl<'a> Turn<'a> {
     /// The same, as this person may see it. A list leaves out what they may not see. A single
     /// record that they may not see is an error.
     pub fn open_for(&mut self, f: &mut Frame, v: Value, person: Option<&str>) -> Res<Value> {
-        self.opened(f, v, person, false)
+        self.opened(f, v, person, false, INSIDE)
     }
 
-    fn opened(&mut self, f: &mut Frame, v: Value, person: Option<&str>, ids: bool) -> Res<Value> {
-        match self.shown(f, v, To { person, ids }, 0)? {
+    fn opened(
+        &mut self,
+        f: &mut Frame,
+        v: Value,
+        person: Option<&str>,
+        ids: bool,
+        inside: usize,
+    ) -> Res<Value> {
+        let to = To {
+            person,
+            ids,
+            inside,
+        };
+        match self.shown(f, v, to, 0)? {
             Some(v) => self.checked(v),
             None => error(match person {
                 Some(p) => format!("`{p}` may not see this record"),
@@ -148,7 +170,7 @@ impl<'a> Turn<'a> {
 
     fn shown(&mut self, f: &mut Frame, v: Value, to: To, depth: usize) -> Res<Option<Value>> {
         Ok(Some(match v {
-            Value::Ref(data, id) if depth < INSIDE => {
+            Value::Ref(data, id) if depth < to.inside => {
                 // This also fails if the record is gone, or hidden from who this runs for.
                 let def = self.def(&data)?;
                 let row = match self.follow(&data, &id) {

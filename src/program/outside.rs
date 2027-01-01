@@ -59,6 +59,39 @@ pub struct Signed {
     pub header: String,
     /// The name of the secret.
     pub key: String,
+    /// How the header is written. Empty if it holds the signature alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub form: Vec<SignPart>,
+    /// What is signed.
+    #[serde(default = "body")]
+    pub over: Vec<Bit>,
+    /// The header that holds the time, if it is not in the one of the signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    /// How far the time may be from now, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<i64>,
+}
+
+fn body() -> Vec<Bit> {
+    vec![Bit::Body]
+}
+
+/// One of the parts that commas separate, such as `t={time}`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SignPart {
+    pub before: String,
+    pub after: String,
+    /// It holds the time, and else a signature.
+    pub time: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Bit {
+    Text(String),
+    Time,
+    Sign,
+    Body,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

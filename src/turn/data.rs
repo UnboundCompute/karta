@@ -76,6 +76,12 @@ impl<'a> Turn<'a> {
     /// The record that a value points to, for somebody who may see it.
     pub(super) fn follow(&mut self, data: &str, id: &RowId) -> Res<(&'a DataDef, Row)> {
         let def = self.def(data)?;
+        if self.outside.is_some() {
+            return error(format!(
+                "This `{}` was not given to the action, because it lies too deep in an input or may not be seen. Give it as an input of its own",
+                def.short()
+            ));
+        }
         let Some(row) = self.fetch(def, id)? else {
             return error(gone(def));
         };

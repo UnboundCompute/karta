@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use crate::diag::{Diag, Source, Span};
 use crate::program::{ModelDef, Program, Provider};
+use crate::store::Fault;
 use crate::value::{Type, Value};
 
 /// The name of the file, next to the program.
@@ -230,6 +231,29 @@ impl Settings {
         };
         let mut people = self.people.iter();
         people.find(|(_, ids)| has(ids)).map(|(name, _)| &**name)
+    }
+
+    /// The person with this id in a service. Somebody who is not in the file is named after
+    /// both, so that they are never taken for a person who is.
+    pub fn person_in(&self, service: &str, id: &str) -> String {
+        match self.person_of(service, id) {
+            Some(name) => name.into(),
+            None => format!("{service}:{id}"),
+        }
+    }
+
+    /// The way back from `person_in`.
+    pub fn id_in(&self, service: &str, person: &str) -> Result<String, Fault> {
+        let known = self.people.get(person).and_then(|ids| ids.get(service));
+        if let Some(id) = known.and_then(|all| all.first()) {
+            return Ok(id.clone());
+        }
+        let own = person.strip_prefix(service).and_then(|p| p.strip_prefix(':'));
+        own.map(Into::into).ok_or_else(|| {
+            Fault::Error(format!(
+                "`{person}` has no id in `{service}`. Add it under `people` in config.yaml"
+            ))
+        })
     }
 
     /// The people of a group, as the program sees them.

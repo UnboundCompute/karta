@@ -25,6 +25,7 @@ mod parallel;
 mod reach;
 mod records;
 mod rules;
+mod signature;
 mod stmt;
 mod tool;
 mod types;

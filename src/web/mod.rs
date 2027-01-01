@@ -25,6 +25,7 @@
 mod answer;
 mod hook;
 mod request;
+mod signature;
 
 use std::collections::BTreeMap;
 use std::io;
