@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::program::Program;
 use crate::records::groups::Groups;
+use crate::records::outside::Outsides;
 use crate::store::{EngineError, json, unjson, write_report};
 use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
@@ -38,6 +39,8 @@ pub struct Desk<'a> {
     pub programs: &'a dyn Programs,
     /// Who is in which group.
     pub groups: &'a Groups,
+    /// Tables in other databases.
+    pub outside: &'a Outsides,
     pub now: i64,
 }
 

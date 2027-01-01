@@ -1,6 +1,7 @@
 //! Changes records, with every check that a change needs, and writes down each one.
 
 use super::log::{self, By, Change, Kind};
+use super::outside::Redo;
 use super::table::{Own, Row, Table, holds};
 use crate::program::{DataDef, Program};
 use crate::store::Fault;
@@ -36,7 +37,7 @@ impl<'a> Book<'a> {
             def,
             db: match &def.more.outside {
                 None => Box::new(Own(self.desk.tx)),
-                Some(_) => return fail("Tables in another database are not there yet"),
+                Some(o) => self.desk.outside.db(self.desk.tx, &o.address)?,
             },
             owner,
         })
@@ -67,6 +68,7 @@ impl<'a> Book<'a> {
         let table = self.table(def, owner)?;
         self.check(&table, &row.values, None)?;
         row.id = table.insert(id, &row)?;
+        let row = written(&table, row)?;
         self.note(def, owner, Kind::Add, None, Some(&row), by, undoes)?;
         Ok(row)
     }
@@ -89,9 +91,16 @@ impl<'a> Book<'a> {
             changed: self.desk.now,
             values,
         };
-        if !table.update(&new)? {
-            return fail(gone(def));
+        if !table.update(old, &new)? {
+            return match table.one(&old.id)? {
+                Some(_) => fail(format!(
+                    "Another program has changed this `{}` in the meantime",
+                    def.short()
+                )),
+                None => fail(gone(def)),
+            };
         }
+        let new = written(&table, new)?;
         self.note(def, owner, Kind::Change, Some(old), Some(&new), by, undoes)?;
         Ok(new)
     }
@@ -140,6 +149,15 @@ impl<'a> Book<'a> {
             new,
             undoes,
         };
+        if let Some(o) = &def.more.outside {
+            let redo = Redo {
+                def: def.clone(),
+                id: row.id.clone(),
+                old: old.map(|r| r.values.clone()),
+                new: new.map(|r| r.values.clone()),
+            };
+            self.desk.outside.note(self.desk.tx, &o.address, &redo)?;
+        }
         log::write(self.desk.tx, &change, by, self.desk.now).map(drop)
     }
 
@@ -213,6 +231,14 @@ impl<'a> Book<'a> {
         }
         Ok(out)
     }
+}
+
+/// The record as it is now. Another database may fill in or change values by itself.
+fn written(table: &Table, row: Row) -> Res<Row> {
+    if table.def.more.outside.is_none() {
+        return Ok(row);
+    }
+    Ok(table.one(&row.id)?.unwrap_or(row))
 }
 
 pub fn gone(def: &DataDef) -> String {

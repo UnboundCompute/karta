@@ -17,6 +17,10 @@ const PART: Duration = Duration::from_millis(20);
 const SENDS: usize = 32;
 const SENDS_PART: Duration = Duration::from_millis(5);
 
+fn millis(t: Duration) -> i64 {
+    i64::try_from(t.as_millis()).unwrap_or(MINUTE) + 1
+}
+
 /// Runs a step again and again, as long as it finds something to do and the limits allow.
 /// Says if it did anything.
 fn repeat(steps: usize, time: Duration, mut step: impl FnMut() -> Res<bool>) -> Res<bool> {
@@ -56,6 +60,7 @@ impl Engine {
                 .into_iter()
                 .chain(out())
                 .chain([self.sweep.get().due])
+                .chain(self.outside.retry().map(|t| self.now() + millis(t)))
                 .min();
             // At most a minute, because the clock of the machine may be set.
             let sleep = next.map_or(MINUTE, |t| (t - self.now()).clamp(1, MINUTE));

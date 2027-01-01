@@ -9,6 +9,7 @@ pub mod keep;
 pub mod log;
 pub mod migrate;
 pub mod names;
+pub mod outside;
 pub mod private;
 pub mod shape;
 pub mod table;

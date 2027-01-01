@@ -34,6 +34,7 @@ use crate::adapters::{Chat, Clock, Incoming, Model, SendResult, Thought};
 use crate::program::Program;
 use crate::records::groups::Groups;
 use crate::records::keep::Sweep;
+use crate::records::outside::Outsides;
 use crate::records::shape;
 use crate::store;
 use crate::store::{EngineError, Fault, unjson};
@@ -149,11 +150,13 @@ struct Engine {
     behind: Cell<bool>,
     /// Where the deleting of old records has got to.
     sweep: Cell<Sweep>,
+    outside: Outsides,
 }
 
 /// Opens the file, takes it over and starts the engine.
 pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     let (conn, owner) = store::open(path, options.full_sync)?;
+    let file = store::file_number(&conn)?;
     let (to, from) = mpsc::channel();
     let engine = Engine {
         conn,
@@ -169,9 +172,11 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         later: RefCell::default(),
         behind: Cell::new(false),
         sweep: Cell::default(),
+        outside: Outsides::new(path, file),
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
+    engine.step_outside()?;
     engine.save()?;
     let thread = std::thread::Builder::new()
         .name("karta engine".into())
@@ -216,6 +221,11 @@ impl Engine {
             };
             if !lost.is_empty() {
                 return Err(Refused::Program(shape::refusal(&lost)));
+            }
+            match self.outside.check(&program) {
+                Ok(()) => {}
+                Err(Fault::Error(why)) => return Err(Refused::Program(why)),
+                Err(Fault::Engine(e)) => return Err(Refused::Engine(e)),
             }
             tx.execute(
                 "INSERT OR IGNORE INTO karta_programs VALUES (?1, ?2)",

@@ -22,6 +22,10 @@ pub trait Db {
     fn same(&self) -> &'static str {
         "IS"
     }
+    /// Goes before the values of a new record whose id is given.
+    fn given_id(&self) -> &'static str {
+        ""
+    }
     /// The SQL that reads a column of this type.
     fn read(&self, _table: &str, column: &str, _ty: &Type) -> Res<String> {
         Ok(quote(column))
@@ -31,8 +35,8 @@ pub trait Db {
         Ok(self.arg(n))
     }
     /// The SQL that turns the value at `n` into what `read` gives.
-    fn compare(&self, _ty: &Type, n: usize) -> String {
-        self.arg(n)
+    fn compare(&self, _table: &str, _column: &str, _ty: &Type, n: usize) -> Res<String> {
+        Ok(self.arg(n))
     }
 }
 
@@ -124,6 +128,10 @@ impl Table<'_> {
 
     fn writes(&self, column: &str, ty: &Type, n: usize) -> Res<String> {
         self.db.write(self.def.table(), column, inner(ty).0, n)
+    }
+
+    fn compares(&self, column: &str, ty: &Type, n: usize) -> Res<String> {
+        self.db.compare(self.def.table(), column, inner(ty).0, n)
     }
 
     /// The records, in the order in which they were added.
@@ -234,14 +242,14 @@ impl Table<'_> {
             Filter::Not(x) => format!("(NOT {})", self.filter(x, values, args)?),
             Filter::Is(name) => format!("({} = 1)", self.tested(name)?.0),
             Filter::Compare(op, name, with) => {
-                let (left, ty) = self.tested(name)?;
+                let (left, ty, column) = self.tested(name)?;
                 let right = match with {
                     With::Field(other) => self.tested(other)?.0,
                     With::Arg(n) => {
                         let v = values.get(*n).unwrap_or(&Value::Unit);
                         let cell = to_cell(&ty, v).or_else(|why| self.bad(name, &why))?;
                         args.push(cell);
-                        self.db.compare(inner(&ty).0, args.len())
+                        self.compares(&column, &ty, args.len())?
                     }
                 };
                 match op {
@@ -256,14 +264,17 @@ impl Table<'_> {
         })
     }
 
-    fn tested(&self, name: &str) -> Res<(String, Type)> {
+    fn tested(&self, name: &str) -> Res<(String, Type, String)> {
         if let Some(i) = self.def.field_or_old(name) {
-            let ty = self.def.fields[i].1.clone();
-            return Ok((self.reads(&self.def.column(i), &ty)?, ty));
+            let (ty, column) = (self.def.fields[i].1.clone(), self.def.column(i));
+            return Ok((self.reads(&column, &ty)?, ty, column));
         }
         match self.def.always(name) {
-            Some(ty) if name == "id" => Ok((self.reads(self.id_column(), &ty)?, ty)),
-            Some(ty) => Ok((quote(name), ty)),
+            Some(ty) if name == "id" => {
+                let column = self.id_column();
+                Ok((self.reads(column, &ty)?, ty, column.into()))
+            }
+            Some(ty) => Ok((quote(name), ty, name.into())),
             None => self.bad(name, "it is no longer there"),
         }
     }
@@ -307,24 +318,36 @@ impl Table<'_> {
             }
         }
         for (i, cell) in self.cells(&row.values)?.into_iter().enumerate() {
+            if cell == Cell::Null && !self.is_own() {
+                // The table may fill it in by itself.
+                continue;
+            }
             args.push(cell);
             let column = self.def.column(i);
             places.push(self.writes(&column, &self.def.fields[i].1, args.len())?);
             columns.push(quote(&column));
         }
+        let what = match columns.is_empty() {
+            true => "DEFAULT VALUES".to_string(),
+            false => format!(
+                "({}) {}VALUES ({})",
+                columns.join(", "),
+                id.map_or("", |_| self.db.given_id()),
+                places.join(", ")
+            ),
+        };
         let sql = format!(
-            "INSERT INTO {} ({}) VALUES ({}) RETURNING {}",
+            "INSERT INTO {} {what} RETURNING {}",
             self.sql_name(),
-            columns.join(", "),
-            places.join(", "),
             self.reads(self.id_column(), &self.id_type())?
         );
         let cell = self.db.query(&sql, &args)?.pop().and_then(|mut r| r.pop());
         id_from(cell.unwrap_or(Cell::Null)).or_else(|why| self.bad("id", &why))
     }
 
-    /// Saves the new values of a record that is there.
-    pub fn update(&self, row: &Row) -> Res<bool> {
+    /// Saves the new values of a record that is there. In a table that others write too, only
+    /// what is new is written, and only if nobody has changed the same fields since.
+    pub fn update(&self, old: &Row, row: &Row) -> Res<bool> {
         let mut args = Vec::new();
         let mut sets = Vec::new();
         if self.is_own() {
@@ -333,10 +356,25 @@ impl Table<'_> {
                 sets.push(format!("{name} = {}", self.db.arg(args.len())));
             }
         }
+        let mut still = String::new();
+        let before = self.cells(&old.values)?;
         for (i, cell) in self.cells(&row.values)?.into_iter().enumerate() {
             let column = self.def.column(i);
-            if !self.is_own() && column == self.id_column() {
-                continue;
+            if !self.is_own() {
+                if column == self.id_column() && before[i] != cell {
+                    return self.bad(&column, "the id of a record cannot be changed");
+                }
+                if before[i] == cell {
+                    continue;
+                }
+                args.push(before[i].clone());
+                let ty = &self.def.fields[i].1;
+                still.push_str(&format!(
+                    " AND {} {} {}",
+                    self.reads(&column, ty)?,
+                    self.db.same(),
+                    self.compares(&column, ty, args.len())?
+                ));
             }
             args.push(cell);
             let value = self.writes(&column, &self.def.fields[i].1, args.len())?;
@@ -348,7 +386,7 @@ impl Table<'_> {
         args.push(id_cell(&row.id));
         let id = self.writes(self.id_column(), &self.id_type(), args.len())?;
         let sql = format!(
-            "UPDATE {} SET {} WHERE {} = {id}",
+            "UPDATE {} SET {} WHERE {} = {id}{still}",
             self.sql_name(),
             sets.join(", "),
             quote(self.id_column())
@@ -403,16 +441,16 @@ impl Table<'_> {
         let column = self.reads(&self.def.column(field), ty)?;
         let (cond, arg) = if is_single(inner(ty).0) {
             (
-                format!("{column} = {}", self.db.compare(inner(ty).0, 1)),
+                format!(
+                    "{column} = {}",
+                    self.compares(&self.def.column(field), ty, 1)?
+                ),
                 id_cell(id),
             )
         } else {
             // A quote inside a saved text is escaped, so this can only be a real pointer.
             let pointer = json(&Value::Ref(data.into(), id.clone()));
-            let found = format!(
-                "replace({column}, {}, '') <> {column}",
-                self.db.compare(&Type::Text, 1)
-            );
+            let found = format!("replace({column}, {}, '') <> {column}", self.db.arg(1));
             (found, Cell::Text(pointer))
         };
         let sql = format!(

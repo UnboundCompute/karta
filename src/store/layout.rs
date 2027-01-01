@@ -96,6 +96,10 @@ CREATE TABLE IF NOT EXISTS karta_private (
 -- People to forget, until all their work has ended. Newer events and actions are not meant.
 CREATE TABLE IF NOT EXISTS karta_forget (
   person TEXT PRIMARY KEY, event INTEGER NOT NULL, action INTEGER NOT NULL) WITHOUT ROWID;
+-- Changes of tables in other databases, until they are known to be saved there.
+CREATE TABLE IF NOT EXISTS karta_outside (
+  address TEXT NOT NULL, seq INTEGER NOT NULL, change TEXT NOT NULL,
+  PRIMARY KEY (address, seq)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS karta_reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, agent TEXT NOT NULL,
   -- `log` rows are for finding out what happened. Nobody needs to act on them

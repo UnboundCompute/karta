@@ -7,6 +7,7 @@ use crate::ast::*;
 use crate::diag::Span;
 use crate::parser::unit_ms;
 use crate::program::*;
+use crate::records::cells::{inner, is_single};
 use crate::records::names;
 use crate::value::{Type, Value};
 
@@ -248,6 +249,13 @@ impl Checker<'_> {
         for (i, f) in d.fields.iter().enumerate() {
             let ty = self.data[table].fields[i].1.clone();
             let default = f.default.as_ref().and_then(|e| self.preset(e, &ty));
+            if d.outside.is_some() && !is_single(inner(&ty).0) {
+                self.wrong_hint(
+                    f.ty.name.span,
+                    format!("A table that Karta did not make cannot hold {}", ty.show()),
+                    "Use a Text, Int, Bool, Time, Duration, Id, Person or a record, and `?` if it may be empty",
+                );
+            }
             self.data[table].more.fields.push(FieldMore {
                 default,
                 was: f.was.as_ref().map(|n| n.text.clone()),

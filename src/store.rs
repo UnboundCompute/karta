@@ -125,6 +125,19 @@ pub fn set_meta(conn: &Connection, name: &str, value: i64) -> Result<(), rusqlit
         .map(drop)
 }
 
+/// A number that no other file has. Given to a file when it is first used.
+pub fn file_number(conn: &Connection) -> Result<i64, EngineError> {
+    if let Some(n) = meta(conn, "file")? {
+        return Ok(n);
+    }
+    let mut bytes = [0; 8];
+    aws_lc_rs::rand::fill(&mut bytes)
+        .map_err(|_| EngineError::Other("there are no random numbers".into()))?;
+    let n = i64::from_le_bytes(bytes);
+    set_meta(conn, "file", n)?;
+    Ok(n)
+}
+
 /// Numbers turns, so that what was asked for in one turn can be told apart.
 pub fn next_turn(conn: &Connection) -> Result<i64, rusqlite::Error> {
     let turn = meta(conn, "turn")?.unwrap_or(0) + 1;

@@ -86,6 +86,8 @@ pub struct Turn<'a> {
     quiet: usize,
     steps: u64,
     since: Instant,
+    /// What was spent on other databases before this turn.
+    outside: Duration,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -137,6 +139,7 @@ impl<'a> Turn<'a> {
             quiet: 0,
             steps: 0,
             since: Instant::now(),
+            outside: desk.outside.spent(),
         }
     }
 
@@ -164,10 +167,16 @@ impl<'a> Turn<'a> {
         if self.steps > STEPS {
             return error("This turn did too much. A turn must be short");
         }
-        if before / 256 != self.steps / 256 && self.since.elapsed() > TIME {
+        if before / 256 != self.steps / 256 && self.took() > TIME {
             return error("This turn took longer than one second");
         }
         Ok(())
+    }
+
+    /// Without the time that other databases took, because the program can do nothing about it.
+    fn took(&self) -> Duration {
+        let outside = self.desk.outside.spent().saturating_sub(self.outside);
+        self.since.elapsed().saturating_sub(outside)
     }
 
     fn who(&self) -> Res<Who<'a>> {

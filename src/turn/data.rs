@@ -329,6 +329,7 @@ impl<'a> Turn<'a> {
             let Some(i) = def.field_or_old(&name) else {
                 return error(format!("`{}` no longer has a field `{name}`", def.short()));
             };
+            self.note_private(def, i, &v)?;
             values[i] = Some(v);
         }
         let mut out = Vec::new();

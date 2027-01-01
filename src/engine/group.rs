@@ -48,8 +48,10 @@ impl Engine {
             tx: &self.conn,
             programs: &self.library,
             groups: &self.options.groups,
+            outside: &self.outside,
             now: self.now(),
         });
+        self.outside.end_step(result.is_ok());
         if result.is_err() {
             // After some errors, such as a full disk, SQLite has undone the whole group
             // already. Those always end the engine, and the first error says why.
@@ -77,6 +79,7 @@ impl Engine {
         self.conn.prepare_cached("COMMIT")?.execute([])?;
         let group = self.group.take();
         self.hook("after saving a group");
+        self.outside.save();
         for what in group.steps {
             self.hook(&format!("after saving {what}"));
         }

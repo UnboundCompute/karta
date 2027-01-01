@@ -74,8 +74,24 @@ pub fn to_cell(ty: &Type, v: &Value) -> Result<Cell, String> {
         (t, v) if is_single(t) => {
             return Err(format!("it must be {}, not `{}`", t.show(), v.show()));
         }
+        (t, v) if !fits(t, v) => {
+            return Err(format!("it must be {}, not `{}`", t.show(), v.show()));
+        }
         (_, v) => Cell::Text(json(v)),
     })
+}
+
+/// Is everything inside a value of the right type? The compiler has made sure, except where
+/// work that began with an older program writes to data that has another form by now.
+fn fits(ty: &Type, v: &Value) -> bool {
+    match (ty, v) {
+        (Type::List(t), Value::List(items)) => items.iter().all(|v| fits(t, v)),
+        (Type::Option(_), Value::Variant(n, None)) => n == "None",
+        (Type::Option(t), Value::Variant(n, Some(v))) => n == "Some" && fits(t, v),
+        (Type::List(_) | Type::Option(_), _) => false,
+        (t, v) if is_single(t) => to_cell(t, v).is_ok(),
+        _ => true,
+    }
 }
 
 pub fn from_cell(ty: &Type, c: Cell) -> Result<Value, String> {

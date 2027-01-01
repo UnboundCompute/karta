@@ -20,7 +20,7 @@ fn ended(why: Fault) -> EngineError {
 impl Engine {
     pub(super) fn step_timers(&self) -> Res<bool> {
         let now = self.now();
-        let mut busy = false;
+        let mut busy = self.step_outside()?;
         let due: Option<(i64, i64, String)> = self
             .conn
             .prepare_cached(
@@ -82,6 +82,18 @@ impl Engine {
             )?;
         }
         Ok(busy | self.step_delete()?)
+    }
+
+    /// Saves changes of tables in other databases that did not get through at first.
+    pub(super) fn step_outside(&self) -> Res<bool> {
+        if !self.outside.is_due() {
+            return Ok(false);
+        }
+        self.write("changes outside", |desk| {
+            let settled = self.outside.settle(desk.tx, desk.now);
+            settled.map_err(ended)
+        })?;
+        Ok(true)
     }
 
     /// Deletes records whose time is over, and what is left of people to forget.
