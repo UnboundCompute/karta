@@ -1,0 +1,10 @@
+# The settings of adapter.kr. Who has which id in the service, and who may get messages.
+people:
+  Ann: { desk: U1 }
+  Bo: { desk: [U2, U9] }
+
+groups:
+  Staff: [Ann, Bo]
+
+values:
+  desk: "http://127.0.0.1:8801"

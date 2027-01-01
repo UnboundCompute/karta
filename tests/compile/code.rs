@@ -1,6 +1,11 @@
 //! Mistakes in functions, types, loops and what goes with them.
 
 use super::{case, inside, on, one, top};
+use std::path::Path;
+
+use karta::check;
+use karta::diag::Source;
+
 use crate::common::*;
 
 #[test]
@@ -104,13 +109,27 @@ fn files_that_import_each_other_in_a_circle_are_an_error() {
 
 #[test]
 fn every_example_compiles() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut folders = vec![dir.clone()];
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "kr") {
-            let text = std::fs::read_to_string(&path).unwrap();
-            if let Err(e) = try_compile(&text, &dir) {
-                panic!("{}: {e}", path.display());
+        // The files of this folder are parts of `parts.kr`.
+        if path.is_dir() && !path.ends_with("parts") {
+            folders.push(path);
+        }
+    }
+    for folder in folders {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "kr") || path.ends_with("adapter/desk.kr") {
+                continue;
+            }
+            let source = Source {
+                name: path.display().to_string(),
+                text: std::fs::read_to_string(&path).unwrap(),
+            };
+            if let Err(e) = check::compile(&source, &folder) {
+                panic!("{}", source.render_all(&e));
             }
         }
     }

@@ -16,11 +16,18 @@ agent Till(text: Text) {
 }
 ";
 
+/// An event whose signature holds the time.
+const TIMED: &str = "event Pinged(id: Id, text: Text) from webhook \"/pinged\"
+  signed hmac(\"X-Sign\", secret(\"KARTA_TEST_KEY\"), form: \"t={time},v1={sign}\", within: 5.minutes) {
+  return Pinged(id: body[\"id\"].id, text: body[\"text\"].text)
+}
+";
+
 fn start(name: &str) -> Web {
     let dir = folder(name);
     let chat = agent("  on Message(m) as reply { }");
     let chat = chat.replace("model Main = claude(\"test-model\")", "");
-    let text = chat.replace(" uses model Main", "") + PAID;
+    let text = chat.replace(" uses model Main", "") + PAID + TIMED;
     std::fs::write(dir.join("chat.kr"), text).unwrap();
     Web::start(&dir, &[])
 }
@@ -70,4 +77,22 @@ fn what_the_writer_leaves_out_is_ignored() {
     assert_eq!(got.status, 400);
     assert!(!got.body.contains("\"id\""), "{}", got.body);
     assert!(web.reports(false)[0].starts_with("The webhook /paid failed"));
+}
+
+#[test]
+fn a_signature_with_a_time_is_taken_only_while_it_is_new() {
+    let web = start("hook-time");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let post = |time: u64, signed: u64| {
+        let head = format!("t={time},v1={}", sign(&format!("{signed}.{BODY}")));
+        let headers = [("Host", "shop.example"), ("X-Sign", &*head)];
+        request(web.port, "POST /pinged", &headers, BODY).unwrap()
+    };
+    assert_eq!(post(now, now).json()["event"], "saved");
+    assert_eq!(post(now - 1000, now - 1000).status, 401);
+    // A new time with an old signature.
+    assert_eq!(post(now, now - 1000).status, 401);
 }

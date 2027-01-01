@@ -1,0 +1,6 @@
+# The settings of tea_shop.kr.
+groups:
+  Staff: [bo]
+
+values:
+  payments: "http://127.0.0.1:8801"

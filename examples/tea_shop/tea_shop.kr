@@ -1,0 +1,65 @@
+// Functions, types, saved records, tools and a payment service in one program.
+// Start it with PAY_KEY in the environment. See config.yaml for the group.
+use chat { Message, send }
+keep history 30.days
+
+model Main = claude("claude-opus-5-6")
+
+type Size = Small | Large(units: Int)
+
+data Product {
+  name:  Text
+  price: Int
+  unique name
+}
+
+data Order {
+  customer: Person
+  product:  Product
+  size:     Size
+  phone:    private Text      // the AI sees a stand-in
+  paid:     Bool = false
+  seen by customer, Staff
+
+  fn total() -> Int { return this.product.price * units(this.size) }
+}
+
+fn units(size: Size) -> Int {
+  return match size { Small => 1  Large(n) => n }
+}
+
+action charge(order: Order, amount: Int) -> Text within 10.seconds keyed {
+  if amount <= 0 { fail "there is nothing to pay" }
+  let paid = http.post("{Config.payments}/charges",
+    json: { "order": order.id, "item": order.product.name, "amount": amount },
+    headers: { "Authorization": "Bearer {secret("PAY_KEY")}", "Idempotency-Key": key })?
+  return paid.json["id"].text
+} undo {
+  http.delete("{Config.payments}/charges/{result}")?
+}
+
+agent Shop(customer: Person) uses model Main {
+  starts and receives Message(m) if m.from == customer
+  role "You sell tea. Ask for the size and a phone number, then place the order and let it be paid."
+  forbid pay(order) if order.total() > 50
+
+  tool products() -> List<Product> "All that can be bought" { return Product.all }
+
+  tool place(item: Text, size: Size, phone: Text) -> Order "Places an order" {
+    let product = Product.where(p => p.name == item).first?
+    return Order.add(customer: customer, product: product, size: size, phone: phone)
+  }
+
+  // If the payment fails, the order is as it was before.
+  tool pay(order: Order) -> Text "Pays an order" {
+    order.change(paid: true)
+    let id = charge(order, order.total())?
+    return "Paid as {id}"
+  }
+
+  on Message(m) if m.text.is("stock") as stock {
+    Product.add(name: "Tea", price: 4)
+    Product.add(name: "Honey", price: 9)
+  }
+  reply tools [products, place, pay]
+}

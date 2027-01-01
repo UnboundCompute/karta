@@ -12,6 +12,7 @@ fn tool() -> ToolInfo {
         name: "look".into(),
         what: "Looks".into(),
         inputs: json!({ "type": "object" }),
+        loose: false,
     }
 }
 

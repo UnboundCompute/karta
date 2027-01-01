@@ -60,3 +60,38 @@ event G(x: Id) from webhook \"/api/x\" { return G(x: body[\"id\"].id) }"));
         assert!(got.contains(part), "no `{part}` in\n{got}");
     }
 }
+
+#[test]
+fn an_adapter_is_a_plain_file() {
+    let dir = folder("adapter");
+    let text = "type Level = Low | High
+data Ticket { by: Person  open: Bool = true }
+fn word(l: Level) -> Text { return match l { Low => \"low\"  High => \"high\" } }
+event Called(id: Id, by: Person) from webhook \"/calls\" signed hmac(\"X-Sign\", secret(\"KEY_A\")) {
+  return Called(id: body[\"id\"].id, by: Person(\"desk\", body[\"by\"].id))
+}
+action ring(to: Person) { http.post(\"http://127.0.0.1:1/ring\", form: { to: to.id_in(\"desk\") })? }
+tool raise(ticket: Ticket, level: Level) -> Text \"Raises a ticket\" { return word(level) }
+";
+    std::fs::write(dir.join("desk.kr"), text).unwrap();
+    let main = "import \"desk.kr\"
+model Main = claude(\"test-model\")
+agent Help(you: Person) uses model Main {
+  starts and receives Called(c) if c.by == you
+  on Called(c) as help {
+    let t = Ticket.add(by: you)
+    think<Text>(Context(t), tools: [raise])?
+    ring(you)?
+  }
+}
+";
+    try_compile(main, &dir).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn an_action_does_not_reach_data_through_a_function() {
+    let got = errors(&top("\ndata Note { text: Text }
+fn stored() -> Int { return Note.size }
+action a() -> Int { return stored() }"));
+    assert!(got.contains("`stored`"), "{got}");
+}

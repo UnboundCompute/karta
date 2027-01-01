@@ -82,7 +82,12 @@ impl Desk<'_> {
             }
         }
         for seq in rows.into_iter().rev() {
-            taken.left.extend(self.back_row(agent, owner, seq)?);
+            // Several changes of one record give the same reason once.
+            if let Some(why) = self.back_row(agent, owner, seq)?
+                && !taken.left.contains(&why)
+            {
+                taken.left.push(why);
+            }
         }
         self.tx
             .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1 AND n >= ?2")?

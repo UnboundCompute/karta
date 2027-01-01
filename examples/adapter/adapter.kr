@@ -1,0 +1,18 @@
+// An agent that talks over the service in desk.kr. Another service is another file with the
+// same names. Start it with DESK_KEY in the environment, and --port 8080.
+import "desk.kr"
+keep history 30.days
+
+model Main = claude("claude-opus-5-6")
+
+agent Help(you: Person) uses model Main {
+  starts and receives Message(m) if m.from == you
+  role "You sort tickets. Mark one as urgent if somebody cannot work."
+  allow send(to, _) if to in Staff
+
+  on Message(m) as sorting {
+    let ticket = Ticket.add(by: you, text: m.text)
+    let answer = think<Text>(Context(role, ticket), tools: [hurry])?
+    send(you, answer)
+  }
+}

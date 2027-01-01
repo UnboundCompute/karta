@@ -1,0 +1,25 @@
+// The adapter of a message service: a plain file with its events, its actions and its tools.
+event Message(id: Id, from: Person, text: Text)
+  from webhook "/messages" signed hmac("Desk-Signature", secret("DESK_KEY"),
+    form: "t={time},v1={sign}", within: 5.minutes) {
+  // `people` in config.yaml says who has which id in `desk`.
+  return Message(id: body["id"].id, from: Person("desk", body["from"]["id"].id), text: body["text"].text)
+}
+
+action send(to: Person, text: Text) within 10.seconds keyed {
+  http.post("{Config.desk}/messages",
+    form: { to: to.id_in("desk"), text: text },
+    headers: { "Authorization": "Bearer {secret("DESK_KEY")}", "Idempotency-Key": key })?
+}
+
+data Ticket {
+  by:     Person
+  text:   Text
+  urgent: Bool = false
+}
+
+// Every agent that uses a model has this tool.
+tool hurry(ticket: Ticket) -> Text "Marks a ticket as urgent" {
+  ticket.change(urgent: true)
+  return "Ticket {ticket.id} is urgent"
+}

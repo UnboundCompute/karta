@@ -7,6 +7,7 @@ mod common;
 mod errors;
 mod failures;
 mod groups;
+mod joined;
 mod limits;
 mod long;
 mod lost;

@@ -1,0 +1,25 @@
+// The AI uses the tools of an MCP server next to one of the program. The rules hold for both.
+// Start it in a folder with a folder `notes`.
+use chat { Message, send }
+keep history 30.days
+
+model Main = claude("claude-opus-5-6")
+mcp Files = mcp("npx -y @modelcontextprotocol/server-filesystem notes")
+
+forbid Files.write_file
+forbid Files.read_text_file(path) if path.text.has("private")
+
+agent Librarian(person: Person) uses model Main {
+  starts and receives Message(m) if m.from == person
+  role "You answer from the files in the folder `notes`."
+
+  tool today() -> Time "The time now" { return now }
+
+  // `Files` stands for all its tools, and `Files.list_directory` would be that one.
+  on Message(m) as answering {
+    match think<Text>(Context(role, m.text), tools: [Files, today]) {
+      Answer(text) => send(person, text)
+      _            => send(person, "I could not find out.")
+    }
+  }
+}
