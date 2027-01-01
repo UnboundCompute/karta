@@ -1,0 +1,117 @@
+//! Between the chat and the engine: hands over what was typed, and keeps what agents send.
+
+use std::time::Duration;
+
+use rusqlite::{Row, params};
+
+use super::group::GROUP;
+use super::names::clean_name;
+use super::{No, Res, WebChat, enter};
+use crate::adapters::{Chat, Clock, Incoming, SendRequest, SendResult, SystemClock, lock};
+use crate::engine::Handle;
+
+impl WebChat {
+    /// Gives typed messages to the engine in their order, until `close` is called or the
+    /// engine has stopped. Only one thread may do this, or the order is lost.
+    pub fn hand_over(&self, engine: &Handle) -> Res<()> {
+        loop {
+            let next: Vec<Incoming> = lock(&self.reader)
+                .prepare_cached(&format!(
+                    "{INCOMING} WHERE m.taken = 0 ORDER BY m.seq LIMIT ?1"
+                ))?
+                .query_map([GROUP], incoming)?
+                .collect::<Result<_, _>>()?;
+            if lock(&self.open).1 {
+                return Ok(());
+            }
+            if !next.is_empty() {
+                let ids: Vec<String> = next.iter().map(|e| e.id.clone()).collect();
+                self.hook("before handing over");
+                // Comes back once all of them are saved there.
+                engine.events(next)?;
+                self.hook("after handing over");
+                let marked = self.write("that it was taken", move |tx| {
+                    let mut mark =
+                        tx.prepare_cached("UPDATE messages SET taken = 1 WHERE event = ?1")?;
+                    for id in ids {
+                        mark.execute([id])?;
+                    }
+                    Ok(())
+                });
+                if let Err(No::Broken(e)) = marked {
+                    return Err(e);
+                }
+                continue;
+            }
+            let open = lock(&self.open);
+            // Looks again now and then, for what another process saved here while it was
+            // being replaced by this one.
+            let (mut open, _) = self
+                .changed
+                .wait_timeout_while(open, Duration::from_secs(2), |o| !o.0 && !o.1)
+                .unwrap_or_else(|e| e.into_inner());
+            open.0 = false;
+        }
+    }
+
+    /// Ends `hand_over`. What is not handed over yet waits in the file for the next run.
+    pub fn close(&self) {
+        lock(&self.open).1 = true;
+        self.changed.notify_all();
+    }
+
+    pub fn is_closed(&self) -> bool {
+        lock(&self.open).1
+    }
+}
+
+const INCOMING: &str =
+    "SELECT m.event, p.name, m.text FROM messages m JOIN people p ON p.id = m.person";
+
+fn incoming(r: &Row) -> Result<Incoming, rusqlite::Error> {
+    Ok(Incoming {
+        id: r.get(0)?,
+        from: r.get(1)?,
+        text: r.get(2)?,
+    })
+}
+
+impl Chat for WebChat {
+    /// `raw` is the ID of a saved message. Who sent it was settled when it was saved.
+    fn receive(&self, raw: &str) -> Option<Incoming> {
+        lock(&self.reader)
+            .prepare_cached(&format!("{INCOMING} WHERE m.event = ?1"))
+            .and_then(|mut s| s.query_row([raw], incoming))
+            .ok()
+    }
+
+    /// A message to a name that is not in the list is kept too, in a chat that can only be
+    /// read. It happens when this file was deleted and the one of the engine was not. Failing
+    /// would hide from a tester what the agent wanted to say, and to whom. Only a name that
+    /// could never be in the list fails.
+    fn send(&self, request: &SendRequest) -> SendResult {
+        let failed = |why: String, every_attempt| SendResult::Failed { why, every_attempt };
+        let Some(letter) = request.letter() else {
+            return failed("The request cannot be read".into(), true);
+        };
+        if clean_name(&letter.to).as_ref() != Ok(&letter.to) {
+            return failed("Nobody in this chat can have that name".into(), true);
+        }
+        let key = request.key.clone();
+        let saved = self.write("a delivery", move |tx| {
+            let person = enter(tx, &letter.to, false)?;
+            tx.prepare_cached(
+                "INSERT INTO messages (person, mine, text, at, action) VALUES (?1, 0, ?2, ?3, ?4)
+                 ON CONFLICT (action) DO NOTHING",
+            )?
+            .execute(params![person, letter.text, SystemClock.now(), key])?;
+            Ok(())
+        });
+        match saved {
+            Ok(()) => SendResult::Done,
+            Err(No::Wrong(why) | No::Clash(why)) => failed(why, false),
+            // It may have failed after the disk had it. The same key makes a retry safe.
+            Err(No::Broken(_)) => SendResult::Lost,
+        }
+    }
+}
