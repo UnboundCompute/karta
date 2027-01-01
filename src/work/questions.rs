@@ -1,9 +1,9 @@
 //! Questions to people, from the moment they are asked until an answer is there.
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, params};
 
-use super::{Desk, Entry, Res};
-use crate::ai::Shape;
+use super::asked::{all, people};
+use super::{Asked, Before, Desk, Entry, Res};
 use crate::store::{json, unjson};
 use crate::turn::Frame;
 use crate::value::Value;
@@ -42,91 +42,9 @@ CREATE INDEX IF NOT EXISTS karta_asked_person ON karta_asked(person, question);
 CREATE INDEX IF NOT EXISTS karta_asked_action ON karta_asked(action);
 ";
 
-/// A question as it is saved.
-#[derive(Clone, Debug)]
-pub struct Asked {
-    pub id: i64,
-    pub agent: i64,
-    pub work: i64,
-    /// The flow, the step, and the place among the questions of that step.
-    pub place: Option<(i64, String, u32)>,
-    pub purpose: String,
-    pub text: String,
-    pub shape: Shape,
-    /// How many numbered things it is about.
-    pub items: Option<usize>,
-    pub exact: bool,
-    /// The names and the last values of the inputs of `send`.
-    pub send: Option<(Vec<String>, Vec<Value>)>,
-    pub parts: Vec<(usize, Value)>,
-    pub tries: Option<i64>,
-    /// How many changes its case had made before it was asked.
-    pub changes: i64,
-    pub at: i64,
-}
-
-/// A question that was answered, as the place that a case can go back to.
-pub struct Before {
-    pub question: i64,
-    pub step: String,
-    pub n: u32,
-    pub changes: i64,
-    /// Where its answer stands among all that the flow has saved.
-    answer: i64,
-}
-
-impl Asked {
-    /// The answer, if it takes no AI to read it.
-    pub fn read_plain(&self, text: &str) -> Option<Value> {
-        match self.items {
-            None => self.shape.read_plain(text),
-            Some(_) => None,
-        }
-    }
-}
-
-const ALL: &str = "SELECT q.id, q.agent, q.work, q.flow, q.step, q.n, q.purpose, q.text, q.shape,
-                          q.items, q.exact, q.send, q.parts, q.tries, q.at, q.changes
-                   FROM karta_questions q";
-
-fn read(r: &Row) -> rusqlite::Result<(Asked, String, Option<String>, String)> {
-    let flow: Option<i64> = r.get(3)?;
-    let asked = Asked {
-        id: r.get(0)?,
-        agent: r.get(1)?,
-        work: r.get(2)?,
-        place: match flow {
-            Some(flow) => Some((flow, r.get(4)?, r.get(5)?)),
-            None => None,
-        },
-        purpose: r.get(6)?,
-        text: r.get(7)?,
-        shape: Shape::Text,
-        items: r.get(9)?,
-        exact: r.get(10)?,
-        send: None,
-        parts: Vec::new(),
-        tries: r.get(13)?,
-        at: r.get(14)?,
-        changes: r.get(15)?,
-    };
-    Ok((asked, r.get(8)?, r.get(11)?, r.get(12)?))
-}
-
 impl Desk<'_> {
     fn questions(&self, which: &str, with: impl rusqlite::Params) -> Res<Vec<Asked>> {
-        let rows: Vec<_> = self
-            .tx
-            .prepare_cached(&format!("{ALL} {which}"))?
-            .query_map(with, read)?
-            .collect::<Result<_, _>>()?;
-        let all = rows.into_iter().map(|(mut q, shape, send, parts)| {
-            q.shape = unjson(&shape)?;
-            q.send = send.as_deref().map(unjson).transpose()?;
-            q.parts = unjson(&parts)?;
-            Ok(q)
-        });
-        all.collect()
+        all(self.tx, which, with)
     }
 
     pub fn question(&self, id: i64) -> Res<Option<Asked>> {
@@ -190,11 +108,7 @@ impl Desk<'_> {
     }
 
     pub(crate) fn people_of(&self, question: i64) -> Res<Vec<String>> {
-        let mut stmt = self.tx.prepare_cached(
-            "SELECT person FROM karta_asked WHERE question = ?1 AND NOT lost ORDER BY person",
-        )?;
-        let all = stmt.query_map([question], |r| r.get(0))?;
-        Ok(all.collect::<Result<_, _>>()?)
+        people(self.tx, question)
     }
 
     /// What came back when the question was sent to this person.

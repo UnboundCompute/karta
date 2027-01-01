@@ -100,5 +100,6 @@ pub(super) fn drop_event(tx: &Connection, event: i64) -> Res<()> {
     ] {
         tx.prepare_cached(sql)?.execute([event])?;
     }
+    crate::work::forget_flows(tx, "event = ?1", [event])?;
     Ok(())
 }

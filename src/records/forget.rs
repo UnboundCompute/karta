@@ -15,7 +15,7 @@ use crate::ast::BinOp;
 use crate::program::{DataDef, Filter, With};
 use crate::store::{EngineError, Fault, json};
 use crate::value::{RowId, Type, Value};
-use crate::work::ACTIVE;
+use crate::work::{ACTIVE, forget_asked};
 
 type Res<T> = Result<T, Fault>;
 
@@ -191,6 +191,7 @@ pub fn rest(tx: &Connection, person: &str) -> Result<(), EngineError> {
         params![person, event],
     )?;
     agents(tx, person, &empty)?;
+    forget_asked(tx, person)?;
     // What others said to them or about them, as far as it names them.
     let old = format!("id <= {action} AND state IN {ENDED}");
     tx.execute_batch(&format!(

@@ -3,12 +3,12 @@
 
 use rusqlite::params;
 
-use super::flow::FlowWork;
+use super::flow::{FlowWork, find};
 use super::{Engine, Res};
 use crate::store::{Fault, json, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
-use crate::work::Desk;
+use crate::work::{Change, Desk};
 
 /// For an agent without a model, and for an AI that gives no answer.
 const PLAIN: &str = "This could not be completed, so please disregard the last messages about it.";
@@ -38,6 +38,25 @@ impl Engine {
             log.telling = people;
         }
         self.tell(desk, agent, work, frame)
+    }
+
+    /// What somebody does to a flow by hand.
+    pub(super) fn change_flow(&self, id: i64, change: &Change) -> Res<Result<(), String>> {
+        self.write("a change of a flow", |desk| {
+            if *change != Change::Cancel {
+                return desk.change_flow(id, change);
+            }
+            let (flow, frame) = match desk.cancel_flow(id)? {
+                Ok(found) => found,
+                Err(why) => return Ok(Err(why)),
+            };
+            let (program, kind) = (self.newest(), self.kind(flow.agent)?);
+            // Without a transaction, what was said stays true.
+            if find(&program, &kind, &flow.name).is_none_or(|(_, _, plan)| plan.transaction) {
+                self.tell_all(desk, flow.agent, flow.work, id, frame)?;
+            }
+            Ok(Ok(()))
+        })
     }
 
     /// The words for the first person are there.

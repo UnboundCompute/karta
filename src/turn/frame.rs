@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::catch::Mark;
-use super::journal::Log;
+use super::log::Log;
 use super::slice::Open;
 use crate::program::{Code, FIRST_SLOT, KEY_SLOT, Program, START_SLOT};
 use crate::store::{EngineError, Fault, unjson};

@@ -97,6 +97,16 @@ impl Parser {
                 self.next();
                 Some(self.step(span))
             }
+            "step" if self.ahead_is(2, "=") || self.ahead_is(2, "{") => {
+                self.next();
+                let at = self.span();
+                Some(
+                    self.error(
+                        Diag::new(at, format!("A step cannot be called `{next}`"))
+                            .hint("This is a word of the language. Take another name"),
+                    ),
+                )
+            }
             "transaction" if next == "off" => {
                 self.next();
                 self.next();

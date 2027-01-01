@@ -5,6 +5,18 @@
 //! 3. `sort`: one AI call about all that is left, built in `choose.rs`. There is never a
 //!    second one for the same message. Its number is saved with the event.
 //! 4. `deliver` of the events: `on Message` and the work that it starts.
+//!
+//! To add another kind of choice, for example a case by its meaning:
+//! - `sort`: gather the choices next to `open`, and go on if either has some. What code can
+//!   tell alone comes before `choose`.
+//! - `form` in `choose.rs`: one more field in the record that the AI fills in. `choose` and
+//!   `TASK`: say what the field is about.
+//! - `save_choice`: keep which choices stood behind the fields, by ID or by name, never by
+//!   place. The program may be another one when the answer comes.
+//! - `take_chosen`: act on the field, in one `write` that also ends the event. A case starts
+//!   with `desk.begin_flow`, as in `try_case`. `belongs_nowhere` is for none or unsure.
+//!
+//! An event comes back to `sort` with `think` set once the AI has answered, also after a crash.
 
 mod answer;
 mod choose;

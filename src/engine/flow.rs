@@ -23,7 +23,11 @@ pub(super) struct FlowWork {
 }
 
 /// Finds a case by the words that it is saved under.
-fn find<'p>(program: &'p Program, kind: &str, name: &str) -> Option<(usize, &'p Case, &'p Plan)> {
+pub(super) fn find<'p>(
+    program: &'p Program,
+    kind: &str,
+    name: &str,
+) -> Option<(usize, &'p Case, &'p Plan)> {
     let cases = program.agent(kind)?.cases.iter().enumerate();
     cases
         .filter_map(|(i, c)| Some((i, c, c.plan.as_ref()?)))
@@ -38,7 +42,7 @@ impl Engine {
         };
         let bytes = w.frame.len();
         let mut frame = Frame::read(&w.frame)?;
-        if flow.state == "reverted" {
+        if matches!(flow.state.as_str(), "reverted" | "cancelled") {
             return self.tell_next(&w, frame);
         }
         let newest = self.newest();

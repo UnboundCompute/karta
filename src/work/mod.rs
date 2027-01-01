@@ -2,7 +2,9 @@
 //!
 //! Everything here runs inside a transaction that the caller commits.
 
+mod asked;
 mod cancel;
+mod control;
 mod flows;
 mod questions;
 mod undo;
@@ -18,8 +20,11 @@ use crate::store::{EngineError, json, unjson, write_report};
 use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
 
+pub use asked::{Asked, Before};
+pub use control::{Change, entries, flows as all_flows, waiting_for};
+pub(crate) use control::{forget as forget_flows, forget_asked};
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
-pub use questions::{Asked, Before, SCHEMA as QUESTIONS};
+pub use questions::SCHEMA as QUESTIONS;
 
 type Res<T> = Result<T, EngineError>;
 

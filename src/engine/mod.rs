@@ -46,7 +46,7 @@ use crate::records::shape;
 use crate::settings::Settings;
 use crate::store;
 use crate::store::{EngineError, Fault, unjson};
-use crate::work::Programs;
+use crate::work::{Change, Programs};
 use group::Group;
 
 type Res<T> = Result<T, EngineError>;
@@ -90,6 +90,9 @@ enum Msg {
     /// The action, or the action that is undone with a minus, and which attempt it was.
     Sent(i64, i64, Ran),
     Undo(i64, Sender<Result<(), String>>),
+    Flow(i64, Change, Sender<Result<(), String>>),
+    /// A question, and the words that answer it.
+    Answer(i64, String, Sender<Result<(), String>>),
     Thought(i64, Thought),
     Report(String),
     Replace(Box<Program>, Sender<Result<(), String>>),
