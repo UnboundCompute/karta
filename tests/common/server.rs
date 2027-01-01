@@ -114,10 +114,11 @@ fn serve(stream: TcpStream, seen: &Mutex<Vec<Request>>, plan: &Mutex<VecDeque<Re
         body: Json::Null,
         at: Instant::now(),
     };
-    let length = request.header("content-length").unwrap().parse().unwrap();
+    let length = request.header("content-length");
+    let length = length.map_or(0, |l| l.parse().unwrap());
     let mut body = vec![0; length];
     input.read_exact(&mut body).unwrap();
-    request.body = serde_json::from_slice(&body).unwrap();
+    request.body = serde_json::from_slice(&body).unwrap_or_default();
     let reply = {
         // Both at once, so that replies and requests stay in the same order.
         let mut seen = seen.lock().unwrap();

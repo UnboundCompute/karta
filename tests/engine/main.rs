@@ -8,6 +8,7 @@ mod groups;
 mod limits;
 mod lost;
 mod names;
+mod outside;
 mod rules;
 mod stopping;
 mod versions;

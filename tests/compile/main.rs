@@ -5,6 +5,7 @@ mod any_input;
 mod common;
 mod mistakes;
 mod models;
+mod outside;
 mod roles;
 mod texts;
 mod unsupported;

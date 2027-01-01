@@ -4,6 +4,7 @@
 mod common;
 mod crash;
 mod groups;
+mod hooks;
 mod page;
 mod people;
 mod safety;
