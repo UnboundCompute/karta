@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{START, compile, folder};
+use common::{NEVER, START, compile, folder};
 use karta::adapters::{
     Chat, Clock, Incoming, Model, ModelRequest, ModelResult, SendRequest, SendResult, Thought,
     Usage,
@@ -133,14 +133,17 @@ fn child() {
         return;
     };
     let dir = PathBuf::from(dir);
-    let die_at: usize = std::env::var(POINT).unwrap().parse().unwrap();
+    let (die_at, kind) = common::point(&std::env::var(POINT).unwrap());
     // The lock is kept while dying, so no other thread gets past its own next point.
     let count = Mutex::new(0);
     let points = dir.join("points");
     let hook: Hook = Arc::new(move |what| {
         let mut n = count.lock().unwrap();
-        *n += 1;
         add_line(&points, what);
+        if kind.as_ref().is_some_and(|k| k != what) {
+            return;
+        }
+        *n += 1;
         if *n == die_at {
             println!("\nDIE {what}");
             loop {
@@ -165,6 +168,7 @@ fn child() {
             text: (*text).into(),
         };
         handle.event(e).unwrap();
+        add_line(&dir.join("told"), &format!("e{i}"));
         if i == 0 {
             handle.idle().unwrap();
         }
@@ -177,8 +181,48 @@ fn child() {
     println!("\nFINISHED");
 }
 
+/// The steps that were run but not saved when the process died.
+fn open_steps(dir: &Path) -> usize {
+    let points = lines(&dir.join("points"));
+    let last = points.iter().rev();
+    last.take_while(|p| !p.ends_with("saving a group"))
+        .filter(|p| p.starts_with("before saving "))
+        .count()
+}
+
+/// Whatever has left the process is saved, no matter when it died.
+fn check_what_went_out(dir: &Path, about: &str) {
+    let (attempts, asked) = (lines(&dir.join("attempts")), lines(&dir.join("asked")));
+    let told = lines(&dir.join("told"));
+    if attempts.is_empty() && asked.is_empty() && told.is_empty() {
+        return;
+    }
+    let conn = store::read_only(&dir.join("state.db")).unwrap();
+    let count = |sql: &str, id: &str| -> usize {
+        let n = conn.query_row(sql, [id], |r| r.get::<_, i64>(0));
+        n.unwrap().try_into().unwrap()
+    };
+    let mut sent: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in &attempts {
+        *sent.entry(line.split('\t').next().unwrap()).or_default() += 1;
+    }
+    for (key, n) in sent {
+        let sql = "SELECT COALESCE(SUM(attempts), 0) FROM actions WHERE key = ?1";
+        let saved = count(sql, key);
+        assert!(saved >= n, "{about}: sent {n} times, {saved} are saved");
+    }
+    for id in asked {
+        let sql = "SELECT COUNT(*) FROM thinks WHERE id = CAST(?1 AS INTEGER)";
+        assert_eq!(count(sql, &id), 1, "{about}: the AI call {id} is not saved");
+    }
+    for id in told {
+        let sql = "SELECT COUNT(*) FROM events WHERE id = ?1";
+        assert_eq!(count(sql, &id), 1, "{about}: the event {id} is not saved");
+    }
+}
+
 /// Runs the child. Gives the point it was killed at, or `None` if it finished.
-fn run(dir: &Path, die_at: usize) -> Option<String> {
+fn run(dir: &Path, die_at: &str) -> Option<String> {
     let mut command = Command::new(std::env::current_exe().unwrap());
     if dir.to_string_lossy().contains("twice") {
         command.env(FAST, "1");
@@ -186,7 +230,7 @@ fn run(dir: &Path, die_at: usize) -> Option<String> {
     let mut child = command
         .args(["--exact", "child", "--nocapture", "--test-threads=1"])
         .env(FOLDER, dir)
-        .env(POINT, die_at.to_string())
+        .env(POINT, die_at)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -282,14 +326,15 @@ fn check_the_world(dir: &Path, about: &str) {
 
 /// Kills the process at the given points, one run after another, then lets it finish.
 /// Gives the points it really died at.
-fn trial(name: &str, deaths: &[usize]) -> Vec<String> {
+fn trial(name: &str, deaths: &[String]) -> Vec<String> {
     let dir = folder(name);
     let mut died = Vec::new();
     let mut saved = BTreeSet::new();
     let mut asked = 0;
-    for die_at in deaths.iter().copied().chain([usize::MAX]) {
+    for die_at in deaths.iter().map(String::as_str).chain([NEVER]) {
         let end = run(&dir, die_at);
         let about = format!("{name} {deaths:?}, died at {died:?}, then {end:?}");
+        check_what_went_out(&dir, &about);
         let asks = lines(&dir.join("asked"));
         for id in &asks[asked..] {
             assert!(
@@ -318,8 +363,8 @@ fn every_point(name: &str, then: impl Fn(usize) -> Vec<usize> + Sync) -> (usize,
             s.spawn(|| {
                 loop {
                     let n = next.fetch_add(1, Ordering::SeqCst);
-                    let mut deaths = vec![n];
-                    deaths.extend(then(n));
+                    let mut deaths = vec![n.to_string()];
+                    deaths.extend(then(n).iter().map(usize::to_string));
                     let died = trial(name, &deaths);
                     if died.is_empty() {
                         return;
@@ -338,7 +383,7 @@ fn every_point(name: &str, then: impl Fn(usize) -> Vec<usize> + Sync) -> (usize,
 fn killed_at_every_point() {
     // First once without dying, to know which kinds of points there are.
     let dir = folder("crash-none");
-    assert_eq!(run(&dir, usize::MAX), None);
+    assert_eq!(run(&dir, NEVER), None);
     check_the_world(&dir, "no crash");
     let points = lines(&dir.join("points"));
     let all: BTreeSet<String> = points.iter().cloned().collect();
@@ -346,8 +391,26 @@ fn killed_at_every_point() {
     let (n, died) = every_point("crash", |_| vec![]);
     println!("killed at {n} points of {} kinds", died.len());
     assert!(n >= points.len() - 8, "only {n} of {}", points.len());
-    let missed: Vec<_> = all.difference(&died).collect();
-    assert!(missed.is_empty(), "never died at {missed:?}");
+    // Which steps share a group is not the same in every run, so a number alone may miss a
+    // kind. Each is also hit by its name, the first three times that it comes.
+    let named: Vec<String> = all
+        .iter()
+        .flat_map(|kind| (1..=3).map(move |n| format!("{n} {kind}")))
+        .collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                while let Some(point) = named.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    let died = trial("crash-named", std::slice::from_ref(point));
+                    // The second and third time may not come.
+                    if let Some(kind) = point.strip_prefix("1 ") {
+                        assert_eq!(died, [kind]);
+                    }
+                }
+            });
+        }
+    });
     for kind in [
         "before sending",
         "after sending",
@@ -356,9 +419,31 @@ fn killed_at_every_point() {
         "after saving an AI answer",
         "before saving a turn",
         "after saving a resend",
+        "before saving a group",
+        "after saving a group",
     ] {
-        assert!(died.contains(kind), "no point {kind}");
+        assert!(all.contains(kind), "no point {kind}");
     }
+}
+
+#[test]
+fn killed_in_the_middle_of_a_group() {
+    let mut most = 0;
+    for kind in ["a turn", "a send", "where an event goes"] {
+        for n in 1..=4 {
+            let dir = folder("crash-middle");
+            let end = run(&dir, &format!("{n} before saving {kind}"));
+            let about = format!("middle {n} {kind}");
+            assert!(end.is_some(), "{about}");
+            check_what_went_out(&dir, &about);
+            most = most.max(open_steps(&dir));
+            assert_eq!(run(&dir, NEVER), None);
+            check_the_world(&dir, &about);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+    // Several steps were undone together.
+    assert!(most >= 3, "at most {most} steps were open");
 }
 
 #[test]

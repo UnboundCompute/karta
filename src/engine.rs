@@ -1,9 +1,14 @@
 //! The engine: one thread that owns the database file and does everything in small steps.
 //!
-//! Each step is one transaction, chosen by looking at what is saved. So there is no separate
-//! way to recover: after a crash the same steps simply go on. Only sending and asking the AI
-//! happen on other threads. They are saved before they begin, and their results come back as
-//! messages, so a slow service never holds up a "stop".
+//! Each step is chosen by looking at what is saved. So there is no separate way to recover:
+//! after a crash the same steps simply go on. Only sending and asking the AI happen on other
+//! threads. They are saved before they begin, and their results come back as messages, so a
+//! slow service never holds up a "stop".
+//!
+//! Waiting for the disk takes far longer than a step, so the steps that are ready are saved
+//! together, as one group in one transaction. Nothing leaves this thread before its group is
+//! saved: no send, no AI call, and no word to a caller that an event was taken. A crash
+//! undoes the whole group, which is as if none of its steps had run yet.
 
 use crate::adapters::{
     Chat, Clock, Incoming, Model, ModelRequest, ModelResult, SendRequest, SendResult, Thought,
@@ -15,14 +20,14 @@ use crate::store::{self, EngineError, Fault, json, next_turn, unjson, write_repo
 use crate::turn::{End, Frame, Question, Turn, Who, WorkRef};
 use crate::value::Value;
 use crate::work::{Desk, Programs};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Res<T> = Result<T, EngineError>;
 
@@ -39,10 +44,18 @@ pub const THINK_GRACE: i64 = 5 * SECOND;
 pub const HOLD_FOR: i64 = HOUR;
 /// Threads that may be out at once, for sending and for AI calls separately.
 const MAX_OUT: usize = 256;
-/// Events go first, but after this many the rest gets a turn too.
-const EVENTS_IN_A_ROW: usize = 16;
+/// Each part of a group ends after this many steps or this much time, whichever is first. So
+/// no part can keep the others waiting, and a caller is not kept waiting for long.
+const STEPS: usize = 256;
+const PART: Duration = Duration::from_millis(20);
+/// Tighter for sends, because the first of them was checked before all the others and the
+/// save. In that time a new "stop" cannot hold it back any more.
+const SENDS: usize = 32;
+const SENDS_PART: Duration = Duration::from_millis(5);
 
-/// Called before and after everything that must survive a crash, with its name.
+/// Called before and after everything that must survive a crash, with its name. Several steps
+/// can be saved together: "before saving" a step means that it has run, and "after saving" it
+/// comes once its whole group is saved.
 pub type Hook = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub struct Options {
@@ -92,6 +105,19 @@ impl Handle {
     /// Saves an event and returns once it is saved. False means that it was saved before.
     pub fn event(&self, e: Incoming) -> Res<bool> {
         self.ask(|tx| Msg::Event(e, tx))
+    }
+    /// The same for several, in their order. They can be saved together, so this is faster
+    /// than one call for each.
+    pub fn events(&self, all: Vec<Incoming>) -> Res<Vec<bool>> {
+        let gone = || EngineError::Other(GONE.into());
+        let mut answers = Vec::new();
+        for e in all {
+            let (tx, rx) = mpsc::channel();
+            self.to.send(Msg::Event(e, tx)).map_err(|_| gone())?;
+            answers.push(rx);
+        }
+        let answers = answers.into_iter().map(|rx| rx.recv().map_err(|_| gone()));
+        answers.collect()
     }
     /// Waits until only time can bring new work.
     pub fn idle(&self) -> Res<Idle> {
@@ -177,6 +203,38 @@ struct Engine {
     back: Sender<Msg>,
     /// The work that ran last, so that all work gets its turn.
     last_work: Cell<i64>,
+    group: RefCell<Group>,
+    /// Messages that wait for a group that can take them.
+    later: RefCell<VecDeque<Msg>>,
+    /// Sends are waiting for events to be looked at, so no new event is saved.
+    behind: Cell<bool>,
+}
+
+/// What belongs to the transaction that is open now.
+#[derive(Default)]
+struct Group {
+    open: bool,
+    /// The names of its steps.
+    steps: Vec<String>,
+    /// What may only happen once it is saved.
+    after: Vec<After>,
+}
+
+enum After {
+    Tell(Sender<bool>, bool),
+    Send(i64, i64, SendRequest),
+}
+
+/// Runs a step again and again, as long as it finds something to do and the limits allow.
+/// Says if it did anything.
+fn repeat(steps: usize, time: Duration, mut step: impl FnMut() -> Res<bool>) -> Res<bool> {
+    let end = Instant::now() + time;
+    for n in 0..steps {
+        if (n > 0 && Instant::now() >= end) || !step()? {
+            return Ok(n > 0);
+        }
+    }
+    Ok(true)
 }
 
 /// Opens the file, takes it over and starts the engine.
@@ -193,9 +251,13 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         thinks: RefCell::default(),
         back: to.clone(),
         last_work: Cell::new(0),
+        group: RefCell::default(),
+        later: RefCell::default(),
+        behind: Cell::new(false),
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
+    engine.save()?;
     let thread = std::thread::Builder::new()
         .name("karta engine".into())
         // Conditions inside conditions use the stack, up to a limit set by the parser.
@@ -234,22 +296,72 @@ impl Engine {
         }
     }
 
-    /// Runs one step as one transaction. An error from the program undoes it.
+    /// Runs one step inside the group that is open, or opens one. An error undoes this step
+    /// and no other. The step is saved with its group, by `save`.
     fn write<T, E: From<EngineError>>(
         &self,
         what: &str,
         f: impl FnOnce(&Desk) -> Result<T, E>,
     ) -> Result<T, E> {
-        let tx: Transaction = store::begin(&self.conn, self.owner)?;
-        let value = f(&Desk {
-            tx: &tx,
+        let sql = |sql: &str| -> Res<()> {
+            self.conn.prepare_cached(sql)?.execute([])?;
+            Ok(())
+        };
+        if !self.group.borrow().open {
+            // The file stays locked until the group is saved, so nobody can take it over in
+            // the middle.
+            store::begin(&self.conn, self.owner)?;
+            self.group.borrow_mut().open = true;
+        }
+        sql("SAVEPOINT step")?;
+        let result = f(&Desk {
+            tx: &self.conn,
             programs: &self.library,
             now: self.now(),
-        })?;
+        });
+        if result.is_err() {
+            // After some errors, such as a full disk, SQLite has undone the whole group
+            // already. Those always end the engine, and the first error says why.
+            if !self.conn.is_autocommit() {
+                sql("ROLLBACK TO step")?;
+                sql("RELEASE step")?;
+            }
+            return result;
+        }
+        sql("RELEASE step")?;
         self.hook(&format!("before saving {what}"));
-        tx.commit().map_err(EngineError::from)?;
-        self.hook(&format!("after saving {what}"));
-        Ok(value)
+        if self.options.hook.is_some() {
+            self.group.borrow_mut().steps.push(what.into());
+        }
+        result
+    }
+
+    /// Saves the group that is open, and only then lets out what its steps asked for. If it
+    /// cannot be saved, the engine ends and none of that happens.
+    fn save(&self) -> Res<()> {
+        if !self.group.borrow().open {
+            return Ok(());
+        }
+        self.hook("before saving a group");
+        self.conn.prepare_cached("COMMIT")?.execute([])?;
+        let group = self.group.take();
+        self.hook("after saving a group");
+        for what in group.steps {
+            self.hook(&format!("after saving {what}"));
+        }
+        for after in group.after {
+            match after {
+                After::Send(id, attempt, request) => self.start_send(id, attempt, request),
+                After::Tell(to, new) => {
+                    let _ = to.send(new);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn after(&self, what: After) {
+        self.group.borrow_mut().after.push(what);
     }
 
     fn newest(&self) -> Arc<Program> {
@@ -257,7 +369,10 @@ impl Engine {
     }
 
     /// Makes a program the newest one. Refused if saved data has another shape.
+    ///
+    /// Saved by itself, because it must be saved before any step can use it.
     fn install(&self, program: Program) -> Res<Result<(), String>> {
+        self.save()?;
         let hash = program.hash();
         let refused = self.write("the program", |desk| -> Res<Option<String>> {
             let tx = desk.tx;
@@ -295,6 +410,7 @@ impl Engine {
             )?;
             Ok(None)
         })?;
+        self.save()?;
         if let Some(why) = refused {
             return Ok(Err(why));
         }
@@ -329,25 +445,13 @@ impl Engine {
 
     fn serve(&self, from: &Receiver<Msg>) -> Res<()> {
         let mut waiting: Vec<Sender<Idle>> = Vec::new();
-        let mut events = 0;
         loop {
-            while let Ok(msg) = from.try_recv() {
-                if !self.receive(msg, &mut waiting)? {
-                    return Ok(());
-                }
-            }
-            if events < EVENTS_IN_A_ROW && self.step_event()? {
-                events += 1;
-                continue;
-            }
-            events = 0;
-            // Each of these is tried, so that none can keep the others from running.
-            let mut busy = self.step_timers()?;
-            busy |= self.step_work()?;
-            busy |= self.step_send()?;
-            busy |= self.step_resend()?;
-            busy |= self.step_think()?;
-            if busy || self.has_event()? {
+            let Some(busy) = self.fill(from, &mut waiting)? else {
+                return self.save();
+            };
+            self.save()?;
+            self.start_thinks()?;
+            if busy || self.has_event()? || !self.later.borrow().is_empty() {
                 continue;
             }
             let next = self.next_time()?;
@@ -365,26 +469,80 @@ impl Engine {
             // At most a minute, because the clock of the machine may be set.
             let sleep = next.map_or(MINUTE, |t| (t - self.now()).clamp(1, MINUTE));
             match from.recv_timeout(Duration::from_millis(sleep.unsigned_abs())) {
-                Ok(msg) => {
-                    if !self.receive(msg, &mut waiting)? {
-                        return Ok(());
-                    }
-                }
+                Ok(msg) => self.later.borrow_mut().push_back(msg),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
     }
 
+    /// Runs the steps that are ready, as one group. Says if there may be more to do, or
+    /// `None` if the engine should stop.
+    ///
+    /// The order matters. A send is checked against what is saved, so sends come last, and
+    /// right after one more look at what has arrived. Nothing can be saved between the check
+    /// of a send and the save of its group.
+    fn fill(&self, from: &Receiver<Msg>, waiting: &mut Vec<Sender<Idle>>) -> Res<Option<bool>> {
+        let events = || repeat(STEPS, PART, || self.step_event());
+        let Some(mut busy) = self.take_in(from, waiting)? else {
+            return Ok(None);
+        };
+        busy |= events()?;
+        // Each of these is tried, so that none can keep the others from running.
+        busy |= repeat(STEPS, PART, || self.step_timers())?;
+        busy |= repeat(STEPS, PART, || self.step_work())?;
+        let Some(more) = self.take_in(from, waiting)? else {
+            return Ok(None);
+        };
+        busy |= more | events()?;
+        // A "stop" that is saved must win over a send that has not started, so no send starts
+        // while there is an event that nobody has looked at. No new one is saved until the
+        // sends had their turn, so a flood of events cannot hold them back for ever.
+        self.behind.set(self.has_event()?);
+        if !self.behind.get() {
+            busy |= repeat(SENDS, SENDS_PART, || self.step_send())?;
+            busy |= repeat(SENDS, SENDS_PART, || self.step_resend())?;
+        }
+        Ok(Some(busy))
+    }
+
+    /// Takes in what has arrived, in its order. Says if there was anything, or `None` if the
+    /// engine should stop.
+    fn take_in(&self, from: &Receiver<Msg>, waiting: &mut Vec<Sender<Idle>>) -> Res<Option<bool>> {
+        let mut kept = VecDeque::new();
+        let mut go_on = true;
+        let any = repeat(STEPS, PART, || {
+            let msg = self.later.borrow_mut().pop_front();
+            let Some(msg) = msg.or_else(|| from.try_recv().ok()) else {
+                return Ok(false);
+            };
+            if self.behind.get() && matches!(msg, Msg::Event(..)) {
+                kept.push_back(msg);
+            } else {
+                go_on = self.receive(msg, waiting)?;
+            }
+            Ok(go_on)
+        })?;
+        // These came before whatever is still there.
+        let mut later = self.later.borrow_mut();
+        kept.append(&mut later);
+        *later = kept;
+        Ok(go_on.then_some(any))
+    }
+
     fn receive(&self, msg: Msg, waiting: &mut Vec<Sender<Idle>>) -> Res<bool> {
         match msg {
             Msg::Stop => return Ok(false),
             Msg::Wake => {}
-            Msg::Look(f) => f(&self.conn),
+            Msg::Look(f) => {
+                // Only what is saved may be seen.
+                self.save()?;
+                f(&self.conn);
+            }
             Msg::Idle(tx) => waiting.push(tx),
             Msg::Event(e, tx) => {
                 let new = self.save_event(&e)?;
-                let _ = tx.send(new);
+                self.after(After::Tell(tx, new));
             }
             Msg::Replace(program, tx) => {
                 let result = self.install(*program)?;
@@ -952,8 +1110,15 @@ impl Engine {
 
     // Sending
 
+    /// Sends that are out, and those that go out when the group is saved.
+    fn sends_out(&self) -> usize {
+        let group = self.group.borrow();
+        let new = group.after.iter().filter(|a| matches!(a, After::Send(..)));
+        self.sends.borrow().len() + new.count()
+    }
+
     fn step_send(&self) -> Res<bool> {
-        if self.sends.borrow().len() >= MAX_OUT {
+        if self.sends_out() >= MAX_OUT {
             return Ok(false);
         }
         // One at a time for each agent, so that a person reads messages in the right order.
@@ -973,7 +1138,7 @@ impl Engine {
     }
 
     fn step_resend(&self) -> Res<bool> {
-        if self.sends.borrow().len() >= MAX_OUT {
+        if self.sends_out() >= MAX_OUT {
             return Ok(false);
         }
         let next: Option<i64> = self
@@ -1074,9 +1239,14 @@ impl Engine {
                 .execute(params![id, desk.now])?;
             Ok(Some((attempt, SendRequest { key, bytes })))
         })?;
-        let Some((attempt, request)) = out else {
-            return Ok(());
-        };
+        if let Some((attempt, request)) = out {
+            self.after(After::Send(id, attempt, request));
+        }
+        Ok(())
+    }
+
+    /// Only for a send that is saved.
+    fn start_send(&self, id: i64, attempt: i64, request: SendRequest) {
         self.sends
             .borrow_mut()
             .insert((id, attempt), self.now() + SEND_WITHIN);
@@ -1092,7 +1262,6 @@ impl Engine {
             hook("after sending");
             let _ = back.send(Msg::Sent(id, attempt, result));
         });
-        Ok(())
     }
 
     /// Runs something on its own thread. If there is no thread to be had, `failed` is the
@@ -1135,29 +1304,34 @@ impl Engine {
 
     // The AI
 
-    fn step_think(&self) -> Res<bool> {
-        if self.thinks.borrow().len() >= MAX_OUT {
-            return Ok(false);
+    /// Starts the AI calls that are saved and not out yet. Never while a group is open, so
+    /// that no call is made for something that a crash could still undo.
+    fn start_thinks(&self) -> Res<()> {
+        let free = MAX_OUT.saturating_sub(self.thinks.borrow().len());
+        if free == 0 {
+            return Ok(());
         }
-        let next = {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT id, model, request FROM thinks WHERE state = 'asked' ORDER BY id",
-            )?;
-            let mut rows = stmt.query([])?;
-            let mut next: Option<(i64, String, String)> = None;
-            while let Some(r) = rows.next()? {
-                let id = r.get(0)?;
-                if !self.thinks.borrow().contains_key(&id) {
-                    next = Some((id, r.get(1)?, r.get(2)?));
-                    break;
-                }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, model, request FROM thinks WHERE state = 'asked' ORDER BY id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut new: Vec<(i64, String, String)> = Vec::new();
+        while new.len() < free
+            && let Some(r) = rows.next()?
+        {
+            let id = r.get(0)?;
+            if !self.thinks.borrow().contains_key(&id) {
+                new.push((id, r.get(1)?, r.get(2)?));
             }
-            next
-        };
-        let Some((id, model, question)) = next else {
-            return Ok(false);
-        };
-        let Question { role, parts } = Question::read(&question)?;
+        }
+        for (id, model, question) in new {
+            self.start_think(id, model, &question)?;
+        }
+        Ok(())
+    }
+
+    fn start_think(&self, id: i64, model: String, question: &str) -> Res<()> {
+        let Question { role, parts } = Question::read(question)?;
         // The newest program decides where a model runs, also for work that began before it.
         // One that is gone fails at once, so its time does not matter.
         let models = &self.newest().models;
@@ -1186,7 +1360,7 @@ impl Engine {
             hook("after asking the AI");
             let _ = back.send(Msg::Thought(id, thought));
         });
-        Ok(true)
+        Ok(())
     }
 
     /// Saves the answer and gives it to its work in one step, so an answer that was saved is

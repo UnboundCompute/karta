@@ -171,12 +171,14 @@ pub fn read_only(path: &Path) -> Result<Connection, EngineError> {
     Ok(conn)
 }
 
-pub fn begin(conn: &Connection, owner: i64) -> Result<Transaction<'_>, EngineError> {
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    if meta(&tx, "owner")? != Some(owner) {
+/// Takes the write lock, until `COMMIT` or until the connection is closed.
+pub fn begin(conn: &Connection, owner: i64) -> Result<(), EngineError> {
+    conn.prepare_cached("BEGIN IMMEDIATE")?.execute([])?;
+    if meta(conn, "owner")? != Some(owner) {
+        conn.execute_batch("ROLLBACK")?;
         return Err(EngineError::NotOwner);
     }
-    Ok(tx)
+    Ok(())
 }
 
 pub fn meta(conn: &Connection, name: &str) -> Result<Option<i64>, rusqlite::Error> {

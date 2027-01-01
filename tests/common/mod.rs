@@ -8,11 +8,11 @@ use fakes::{FakeChat, FakeClock, FakeModel};
 use karta::adapters::Incoming;
 use karta::check;
 use karta::diag::Source;
-use karta::engine::{self, Handle, Idle, Options};
+use karta::engine::{self, Handle, Hook, Idle, Options};
 use karta::program::Program;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const START: i64 = 1_800_000_000_000;
@@ -62,17 +62,22 @@ pub struct Bench {
     pub model: Arc<FakeModel>,
     pub clock: Arc<FakeClock>,
     pub db: PathBuf,
+    pub hook: Option<Hook>,
     handle: Option<Handle>,
     count: AtomicUsize,
 }
 
 impl Bench {
     pub fn new(name: &str, text: &str) -> Bench {
+        Bench::with(name, text, None)
+    }
+    pub fn with(name: &str, text: &str, hook: Option<Hook>) -> Bench {
         let mut b = Bench {
             chat: Arc::default(),
             model: Arc::default(),
             clock: Arc::new(FakeClock::new(START)),
             db: folder(name).join("state.db"),
+            hook,
             handle: None,
             count: AtomicUsize::new(0),
         };
@@ -89,7 +94,7 @@ impl Bench {
             model: self.model.clone(),
             clock: self.clock.clone(),
             full_sync: false,
-            hook: None,
+            hook: self.hook.clone(),
         }
     }
     pub fn handle(&self) -> &Handle {
@@ -97,6 +102,10 @@ impl Bench {
     }
     pub fn restart(&mut self, text: &str) {
         self.handle.take().unwrap().stop().unwrap();
+        self.handle = Some(self.open(text));
+    }
+    /// Starts again after the old engine is gone.
+    pub fn restart_after_a_crash(&mut self, text: &str) {
         self.handle = Some(self.open(text));
     }
     pub fn take(&mut self) -> Handle {
@@ -152,6 +161,84 @@ impl Bench {
     pub fn logs(&self) -> Vec<String> {
         self.rows("SELECT text FROM reports WHERE log ORDER BY id")
     }
+}
+
+/// Where a process is told to die: `12` is the twelfth point, and `2 before sending` the
+/// second one with that name.
+pub fn point(text: &str) -> (usize, Option<String>) {
+    let (n, kind) = match text.split_once(' ') {
+        Some((n, kind)) => (n, Some(kind.to_string())),
+        None => (text, None),
+    };
+    (n.parse().unwrap(), kind)
+}
+pub const NEVER: &str = "1000000000";
+
+/// Stops the engine or the chat at a point, and remembers all points.
+#[derive(Default)]
+pub struct Hold {
+    state: Mutex<HoldState>,
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct HoldState {
+    at: Option<&'static str>,
+    held: bool,
+    points: Vec<String>,
+}
+
+impl Hold {
+    pub fn hook(self: &Arc<Self>) -> Hook {
+        let me = self.clone();
+        Arc::new(move |what| {
+            let mut s = me.state.lock().unwrap();
+            s.points.push(what.into());
+            if s.at == Some(what) {
+                s.at = None;
+                s.held = true;
+                me.moved.notify_all();
+                while s.held {
+                    s = me.moved.wait(s).unwrap();
+                }
+            }
+        })
+    }
+    /// Stops whoever comes to this point next.
+    pub fn at(&self, what: &'static str) {
+        self.state.lock().unwrap().at = Some(what);
+    }
+    pub fn wait(&self) {
+        until("held", || self.state.lock().unwrap().held);
+    }
+    pub fn go(&self) {
+        self.state.lock().unwrap().held = false;
+        self.moved.notify_all();
+    }
+    /// The steps of each group that was saved, or is open, in their order.
+    pub fn groups(&self) -> Vec<Vec<String>> {
+        let mut groups = vec![vec![]];
+        for p in &self.state.lock().unwrap().points {
+            if p.starts_with("before saving a group") {
+                groups.push(vec![]);
+            } else if let Some(step) = p.strip_prefix("before saving ") {
+                groups.last_mut().unwrap().push(step.into());
+            }
+        }
+        groups
+    }
+}
+
+/// How often a step is in a group.
+pub fn times(group: &[String], step: &str) -> usize {
+    group.iter().filter(|s| *s == step).count()
+}
+
+/// What is ready at the same time is nearly always saved together, but a busy machine can cut
+/// a group short. So this tries again until `f` says that it saw the group it is about. What
+/// must always be true is checked each time.
+pub fn until_grouped(f: impl Fn() -> bool) {
+    assert!((0..20).any(|_| f()), "never in one group");
 }
 
 /// Waits for something that happens on another thread.
