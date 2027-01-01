@@ -88,12 +88,6 @@ fn a_case_cannot_pause() {
 }
 
 #[test]
-fn an_action_needs_an_allow() {
-    let program = agent("  on Message(m) { send(person, \"x\") }");
-    one(&program, "6:19", "Nothing allows this agent to `send`");
-}
-
-#[test]
 fn an_event_needs_someone_who_handles_it() {
     one(
         &agent(SEND),

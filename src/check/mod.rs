@@ -5,6 +5,7 @@
 //! message. A program with any error is thrown away whole.
 
 mod agent;
+mod assign;
 mod call;
 mod code;
 mod data;
@@ -15,6 +16,7 @@ mod matching;
 mod methods;
 mod model;
 mod names;
+mod operators;
 mod parallel;
 mod rules;
 mod stmt;

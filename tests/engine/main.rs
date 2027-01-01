@@ -1,11 +1,14 @@
 //! What the engine promises, one behaviour a test.
 
 mod agents;
+mod code;
 #[path = "../common/mod.rs"]
 mod common;
 mod errors;
+mod failures;
 mod groups;
 mod limits;
+mod long;
 mod lost;
 mod names;
 mod rules;

@@ -103,6 +103,23 @@ const WORDS: &[&str] = &[
     "judge",
     "//",
     "file",
+    "fn",
+    "type",
+    "while",
+    "break",
+    "continue",
+    "return",
+    "fail",
+    "try",
+    "except",
+    "parallel",
+    "part",
+    "parts",
+    "import",
+    "this",
+    "1.5",
+    "|",
+    "->",
     "\"x\"",
     "\r",
     "\u{301}",
@@ -125,7 +142,19 @@ fn no_input_makes_the_compiler_panic() {
     wait for 3.seconds
     do other([1, 2], n)
   }
-  work other(a: List<Int>, b: Int) { Log.set(\"a\", \"b\", Some(b / 2)) }",
+  work other(a: List<Int>, b: Int) { Log.set(\"a\", \"b\", Some(b / 2)) }
+  fn sum(c: Cart, by: Decimal = 1.5) -> Decimal {
+    var all_in = 0.0
+    for i in c.items { if i < 0 { continue } all_in += i * by }
+    var seen = { \"a\": 1 }
+    while seen[\"a\"] < 3 { seen[\"a\"] += 1  if all_in > 9 { break } }
+    try { if c.items[0] == 2 { fail \"two\" } } except e { report(e.why) }
+    let r = parallel for x in c.items { return x + 1 }
+    match c.size { Small => { return all_in } Large(n) => { return c.twice(n) } }
+  }
+}
+type Size = Small | Large(n: Int)
+type Cart { items: List<Int>, size: Size\n fn twice(n: Int) -> Decimal { return this.items.sum * n * 2.0 }",
     );
     compile(&bigger);
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");

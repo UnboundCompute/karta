@@ -1,6 +1,7 @@
 //! What the compiler refuses, and how it says so.
 
 mod any_input;
+mod code;
 #[path = "../common/mod.rs"]
 mod common;
 mod mistakes;
