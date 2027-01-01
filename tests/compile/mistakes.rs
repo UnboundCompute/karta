@@ -1,0 +1,140 @@
+//! Mistakes that the checker must catch.
+
+use super::{SEND, case, errors, inside, on, one, top};
+use crate::common::*;
+
+#[test]
+fn unknown_names_and_fields() {
+    one(
+        &on("send(person, nobody)?"),
+        "8:14",
+        "There is no name called `nobody`",
+    );
+    one(
+        &on("sned(person, \"a\")"),
+        "8:1",
+        "There is no function called `sned`",
+    );
+    one(
+        &inside("forbid sned"),
+        "8:8",
+        "There is no action called `sned`",
+    );
+    one(
+        &inside("forbid send(to, _) if to.age == 5"),
+        "8:26",
+        "A Person has no field `age`",
+    );
+    one(
+        &inside("forbid send if count(send, who: person) > 3"),
+        "8:28",
+        "`send` has no input called `who`",
+    );
+    one(
+        &on("let a = \"{nobody}\""),
+        "8:11",
+        "There is no name called `nobody`",
+    );
+}
+
+#[test]
+fn wrong_types_and_numbers_of_inputs() {
+    one(&on("send(person)?"), "8:1", "`send` takes 2 inputs but 1");
+    one(
+        &on("send(\"ann\", \"a\")?"),
+        "8:6",
+        "The input `to` must be a Person",
+    );
+    one(
+        &inside("forbid send(to, _) if to == 5"),
+        "8:23",
+        "A Person can never equal an Int",
+    );
+    one(
+        &inside("forbid send if count(send, to: 5) > 3"),
+        "8:32",
+        "The input `to` must be a Person",
+    );
+    one(&on("if 5 { }"), "8:4", "This condition must be a Bool");
+    one(&on("let a = \"x\" + 5"), "8:9", "`+` does not work between");
+    one(
+        &on("match send(person, \"a\") { Unknown => {} }"),
+        "8:1",
+        "This `match` does not say what to do with",
+    );
+    one(&on("let a = 1\na = 2"), "9:1", "`a` cannot change");
+}
+
+#[test]
+fn a_case_cannot_pause() {
+    one(
+        &case("let a = think<Text>(Context(m.text))?"),
+        "8:9",
+        "A case cannot pause, so `think`",
+    );
+    one(
+        &case("wait for 3.seconds"),
+        "8:1",
+        "A case cannot pause, so `wait`",
+    );
+    for line in [
+        "let r = send(person, \"x\")",
+        "send(person, \"x\")?",
+        "match send(person, \"x\") { _ => {} }",
+    ] {
+        let got = errors(&case(line));
+        assert!(got.contains("cannot use the result of `send`"), "{got}");
+    }
+}
+
+#[test]
+fn an_action_needs_an_allow() {
+    let program = agent("  on Message(m) { send(person, \"x\") }");
+    one(&program, "6:19", "Nothing allows this agent to `send`");
+}
+
+#[test]
+fn an_event_needs_someone_who_handles_it() {
+    one(
+        &agent(SEND),
+        "4:23",
+        "Nothing in `Helper` handles `Message`",
+    );
+}
+
+#[test]
+fn only_the_writer_writes() {
+    let program = "use chat { Message, send }
+keep history 30.days
+data Log(line: Text) writer Clerk keep 7.days
+agent Clerk(person: Person) {
+  starts and receives Message(m) if m.from == person and m.text == \"a\"
+  on Message(m) { Log.add(m.text) }
+}
+agent Reader(person: Person) {
+  starts and receives Message(m) if m.from == person and m.text == \"b\"
+  on Message(m) { Log.add(m.text) }
+}
+";
+    one(program, "10:19", "`Reader` may not write `Log`");
+}
+
+#[test]
+fn duplicate_names() {
+    let data = "data A(x: Text) writer Helper keep forever\n";
+    one(&top(&data.repeat(2)), "10:6", "`A` is already defined");
+    one(&on("let a = 1\nlet a = 2"), "9:5", "`a` is already defined");
+    one(
+        &inside("work w() {}\nwork w() {}"),
+        "9:6",
+        "`w` is already defined",
+    );
+    one(
+        &inside("data D(x: Text, x: Text) writer Helper keep forever"),
+        "8:17",
+        "`x` is already defined",
+    );
+    let agents = agent("  on Message(m) {}");
+    let twice = format!("{agents}{}", agents.split_once("days\n").unwrap().1);
+    assert!(errors(&twice).contains("`Helper` is already defined"));
+}
