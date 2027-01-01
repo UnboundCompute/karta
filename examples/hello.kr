@@ -1,0 +1,4 @@
+// The smallest agent: whoever writes to it gets an answer.
+agent Shop(customer: Person) {
+  on Message(m) { send(customer, "hi") }
+}

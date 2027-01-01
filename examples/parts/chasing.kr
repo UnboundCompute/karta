@@ -1,0 +1,7 @@
+part Chasing(person: Person) {
+  work chase() {
+    wait for 2.seconds
+    send(person, "Are you still there?")
+    Log.add("asked again")
+  }
+}

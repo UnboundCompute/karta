@@ -10,28 +10,30 @@ impl Desk<'_> {
     /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
     /// its name.
     pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<()> {
-        let children: Vec<i64> = self
+        let undo = if spare.running == Some(id) {
+            None
+        } else {
+            self.undo_from(id)?
+        };
+        let children: Vec<(i64, i64)> = self
             .tx
             .prepare_cached(&format!(
-                "SELECT id FROM work WHERE parent = ?1 AND state IN {ACTIVE}"
+                "SELECT id, agent FROM work WHERE parent = ?1 AND state IN {ACTIVE}"
             ))?
-            .query_map([id], |r| r.get(0))?
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
-        for c in children {
-            self.cancel_work(c, spare)?;
+        for (child, agent) in children {
+            if undo.is_some() {
+                self.take_back(agent, child, 0)?;
+            }
+            self.cancel_work(child, spare)?;
         }
-        // The first part of a turn that did not reach its end must not stay.
-        let moved: Option<(i64, String)> = self
-            .tx
-            .prepare_cached("SELECT agent, frame FROM work WHERE id = ?1 AND state = 'moved'")?
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-        if let Some((agent, frame)) = moved
-            && let Some(open) = Frame::read(&frame)?.open()
-        {
-            self.take_back(agent, id, open.changes)?;
+        if let Some((agent, from)) = undo {
+            self.take_back(agent, id, from)?;
         }
-        self.forget(id)?;
+        if spare.running != Some(id) {
+            self.forget(id)?;
+        }
         self.tx
             .prepare_cached("UPDATE work SET state = 'cancelled', frame = NULL WHERE id = ?1")?
             .execute([id])?;
@@ -43,6 +45,20 @@ impl Desk<'_> {
         let sql = "SELECT id, turn, by_case, event, state FROM actions
                    WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, id, spare)
+    }
+
+    /// The first change of paused work that an open `try` or an unfinished turn has made, with
+    /// the agent of the work.
+    fn undo_from(&self, id: i64) -> Res<Option<(i64, i64)>> {
+        let paused: Option<(i64, String)> = self
+            .tx
+            .prepare_cached("SELECT agent, frame FROM work WHERE id = ?1 AND frame IS NOT NULL")?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((agent, frame)) = paused else {
+            return Ok(None);
+        };
+        Ok(Frame::read(&frame)?.undo_from().map(|from| (agent, from)))
     }
 
     fn stop_actions(&self, sql: &str, param: i64, spare: Spare) -> Res<()> {

@@ -70,7 +70,8 @@ impl Engine {
         };
         let bytes = frame.len();
         let mut frame = Frame::read(&frame)?;
-        let open = frame.open().map(|o| (o.turn, o.changes));
+        let open = frame.open().map(|o| o.turn);
+        let undo = frame.undo_from();
         let result = self.write("a turn", |desk| -> Result<(), Fault> {
             let who = Who {
                 agent,
@@ -78,7 +79,7 @@ impl Engine {
                 work: Some(id),
                 event,
                 turn: match open {
-                    Some((turn, _)) => turn,
+                    Some(turn) => turn,
                     None => next_turn(desk.tx)?,
                 },
             };
@@ -121,7 +122,7 @@ impl Engine {
             Ok(()) => {}
             Err(Fault::Engine(e)) => return Err(e),
             Err(Fault::Error(why)) => self.write("a failed turn", |desk| {
-                if let Some((_, changes)) = open {
+                if let Some(changes) = undo {
                     let stopped = desk.take_back(agent, id, changes)?;
                     self.settle_all(desk, agent, stopped)?;
                 }

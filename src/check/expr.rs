@@ -348,7 +348,7 @@ impl Checker<'_> {
         }
         let d = Diag::new(name.span, format!("{} has no field `{n}`", capital(&a(&t))));
         self.error(match t {
-            Type::Option(_) => d.hint("It may be missing. Use `?` or `match` first"),
+            Type::Option(_) => d.hint("It may be missing. Use `?`, `.or(...)` or `match` first"),
             Type::Action(_) | Type::Think(_) => {
                 d.hint("It may have failed. Use `?` or `match` first")
             }

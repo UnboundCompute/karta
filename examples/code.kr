@@ -1,0 +1,45 @@
+// Functions, types, loops and maps. Send it lines like "tea 2, cake 1".
+type Product {
+  name: Text
+  price: Decimal
+}
+
+type Cart {
+  items: List<Product>
+  fn total(tax: Decimal = 0.05) -> Decimal {
+    return (this.items.map(p => p.price).sum * (1 + tax)).round(2)
+  }
+}
+
+type Order = Empty | Filled(cart: Cart)
+
+fn prices() -> Map<Text, Decimal> {
+  return { "tea": 1.20, "cake": 3.50 }
+}
+
+fn read(line: Text) -> Order {
+  var cart = Cart(items: [])
+  for entry in line.lower.split(",") {
+    let words = entry.words
+    if words.size == 0 { continue }
+    if let Some(price) = prices().get(words[0]) {
+      var left = 1
+      if words.size > 1 { left = words[1].to_int.or(1) }
+      while left > 0 and cart.items.size < 50 {
+        cart.items += [Product(name: words[0], price: price)]
+        left -= 1
+      }
+    }
+  }
+  if cart.items.is_empty { return Empty }
+  return Filled(cart)
+}
+
+agent Shop(customer: Person) {
+  on Message(m) {
+    match read(m.text) {
+      Empty => { send(customer, "We have {prices().keys.join(" and ")}.") }
+      Filled(cart) => { send(customer, "{cart.items.size} items, {cart.total()} in all.") }
+    }
+  }
+}

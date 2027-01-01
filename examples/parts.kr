@@ -1,0 +1,8 @@
+// One agent from two parts, which stand in files of their own and share `Log`.
+import "parts/chasing.kr"
+import "parts/talking.kr"
+
+agent Shop(customer: Person) {
+  parts Chasing, Talking
+  data Log(line: Text) keep 30.days
+}

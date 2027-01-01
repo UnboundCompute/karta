@@ -114,7 +114,7 @@ impl<'a> Turn<'a> {
                 let why = f.pop()?.show();
                 return error(why);
             }
-            Op::TryBegin { to } => self.open_try(f, *to),
+            Op::TryBegin { to, inner } => self.open_try(f, *to, *inner),
             Op::TryEnd => {
                 f.now.tries.pop();
             }

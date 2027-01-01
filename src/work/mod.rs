@@ -19,6 +19,9 @@ type Res<T> = Result<T, EngineError>;
 pub struct Spare {
     pub turn: Option<i64>,
     pub event: Option<i64>,
+    /// The work that cancels. If that is its own end, it keeps what it has done, as with
+    /// `return`. Others are cut off in the middle, so their open `try` is taken back.
+    pub running: Option<i64>,
 }
 
 impl Spare {

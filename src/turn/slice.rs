@@ -31,6 +31,7 @@ const SLICE: Duration = Duration::from_millis(20);
 /// Saving takes time too. So a large frame runs longer before it is saved again.
 const BYTES_PER_MS: usize = 50_000;
 const MAX_FRAME: usize = 32_000_000;
+const TOO_LARGE: &str = "This work holds too much to be saved";
 
 /// A turn that was moved aside before its end.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -78,6 +79,14 @@ impl Frame {
     pub fn open(&self) -> Option<&Open> {
         self.turn.as_ref()
     }
+
+    fn is_too_large(&self) -> bool {
+        let calls = || std::iter::once(&self.now).chain(&self.callers);
+        let values = calls().flat_map(|c| c.stack.iter().chain(&c.locals));
+        // Writing it out takes time, so only what may be too large is measured exactly.
+        let parts: usize = values.map(|v| weigh(v).0).sum();
+        parts > MAX_FRAME / 100 && json(self).len() > MAX_FRAME
+    }
 }
 
 impl<'a> Turn<'a> {
@@ -99,7 +108,15 @@ impl<'a> Turn<'a> {
         }
         self.clock.slice = SLICE + Duration::from_millis((bytes / BYTES_PER_MS) as u64);
         self.clock.inside = false;
-        let end = self.run(main, f)?;
+        let end = loop {
+            let end = self.run(main, f)?;
+            // Found out here, so that a `try` in the code can handle it.
+            if matches!(end, End::Moved | End::Wait(_)) && f.is_too_large() {
+                self.caught(f, TOO_LARGE.into())?;
+                continue;
+            }
+            break end;
+        };
         self.clock.inside = true;
         self.close(f, &end)?;
         Ok(end)
@@ -204,7 +221,7 @@ impl<'a> Turn<'a> {
     pub fn save(&self, frame: &Frame) -> Res<String> {
         let text = json(frame);
         if text.len() > MAX_FRAME {
-            return error("This work holds too much to be saved");
+            return error(TOO_LARGE);
         }
         Ok(text)
     }

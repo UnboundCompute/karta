@@ -1,0 +1,21 @@
+// Each item gets a branch of its own. The results come back in the order of the list.
+fn price(city: Text) -> Int {
+  wait for 1.seconds
+  if city == "nowhere" { fail "no such city" }
+  return city.size * 10
+}
+
+agent Travel(customer: Person) {
+  on Message(m) {
+    let cities = ["oslo", "nowhere", "lisbon"]
+    let found = parallel for city in cities { return price(city) }
+    var i = 0
+    for f in found {
+      match f {
+        Done(p) => { send(customer, "{cities[i]}: {p}") }
+        Failed(why) => { send(customer, "{cities[i]}: {why}") }
+      }
+      i += 1
+    }
+  }
+}

@@ -24,6 +24,7 @@ pub(super) fn part(of: &Type, name: &str) -> Option<Type> {
         },
         (T::Map(k, _), "keys") => T::List(k.clone()),
         (T::Map(_, v), "values") => T::List(v.clone()),
+        (T::Option(_), "is_some" | "is_none") => T::Bool,
         (T::Int | T::Decimal, "abs") => of.clone(),
         (T::Int, "to_decimal") => T::Decimal,
         (T::Decimal, "round" | "floor" | "ceil") => T::Int,
@@ -51,6 +52,7 @@ fn with_inputs(of: &Type, name: &str) -> Option<(Vec<Type>, Type)> {
         (T::Map(k, _), "has" | "contains") => (vec![(**k).clone()], T::Bool),
         (T::Map(k, v), "get") => (vec![(**k).clone()], T::Option(v.clone())),
         (T::Map(k, _), "without") => (vec![(**k).clone()], of.clone()),
+        (T::Option(t), "or") => (vec![(**t).clone()], (**t).clone()),
         (T::Decimal, "round") => (vec![T::Int], T::Decimal),
         _ => return None,
     })
@@ -166,7 +168,7 @@ impl Checker<'_> {
             Type::Map(..) => {
                 "A map has size, is_empty, keys, values, has, get and without. Set a value with `map[key] = value`"
             }
-            Type::Option(_) => "It may be missing. Use `?` or `match` first",
+            Type::Option(_) => "It may be missing. Use `?`, `.or(...)` or `match` first",
             _ => "Check the name",
         };
         self.wrong_hint(

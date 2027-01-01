@@ -22,6 +22,7 @@ pub(super) fn method(of: Value, name: &str, args: &[Value]) -> Res<Value> {
         Value::Text(s) => text(&s, name, args),
         Value::List(l) => list(l, name, args),
         Value::Map(m) => map(m, name, args),
+        Value::Variant(..) => may_miss(of, name, args),
         Value::Int(_) | Value::Decimal(_) => number(of, name, args),
         _ => error(format!("`{name}` does not work with this value")),
     }
@@ -84,6 +85,20 @@ fn text(s: &str, name: &str, args: &[Value]) -> Res<Value> {
             Value::Text(s.repeat(if s.is_empty() { 0 } else { n }))
         }
         _ => return error(format!("A text has nothing called `{name}`")),
+    })
+}
+
+/// For a value that may be missing.
+fn may_miss(of: Value, name: &str, args: &[Value]) -> Res<Value> {
+    let inner = match of {
+        Value::Variant(some, Some(v)) if some == "Some" => Some(*v),
+        _ => None,
+    };
+    Ok(match (name, args) {
+        ("is_some", []) => Value::Bool(inner.is_some()),
+        ("is_none", []) => Value::Bool(inner.is_none()),
+        ("or", [other]) => inner.unwrap_or_else(|| other.clone()),
+        _ => return error(format!("This value has nothing called `{name}`")),
     })
 }
 

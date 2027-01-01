@@ -183,6 +183,7 @@ impl<'a> Turn<'a> {
         Ok(Spare {
             turn: Some(who.turn),
             event: who.event,
+            running: who.work,
         })
     }
 

@@ -12,6 +12,8 @@ use crate::value::Value;
 pub(super) struct Mark {
     /// Where its `except` begins.
     to: usize,
+    /// The first of the local values that only its lines use.
+    inner: usize,
     /// How much was on the stack.
     depth: usize,
     /// The number that the next change had.
@@ -23,6 +25,20 @@ impl Frame {
     pub(super) fn may_go_back(&self) -> bool {
         let open = |c: &super::frame::Call| !c.tries.is_empty() || c.guard.is_some();
         self.keep || open(&self.now) || self.callers.iter().any(open)
+    }
+
+    /// The first change that its outermost open `try` would take back.
+    fn tried_from(&self) -> Option<i64> {
+        let calls = self.callers.iter().chain([&self.now]);
+        calls
+            .flat_map(|c| c.guard.into_iter().chain(c.tries.iter().map(|m| m.changes)))
+            .min()
+    }
+
+    /// The first change to take back if this work ends here, without going on.
+    pub fn undo_from(&self) -> Option<i64> {
+        let turn = self.open().map(|o| o.changes);
+        turn.into_iter().chain(self.tried_from()).min()
     }
 }
 
@@ -36,9 +52,14 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
-    pub(super) fn open_try(&self, f: &mut Frame, to: usize) {
+    pub(super) fn open_try(&self, f: &mut Frame, to: usize, inner: usize) {
         let (depth, changes) = (f.now.stack.len(), f.changes);
-        f.now.tries.push(Mark { to, depth, changes });
+        f.now.tries.push(Mark {
+            to,
+            inner,
+            depth,
+            changes,
+        });
     }
 
     /// Finds the innermost place that handles this failure and makes the frame go on there.
@@ -48,6 +69,7 @@ impl<'a> Turn<'a> {
             if let Some(m) = f.now.tries.pop() {
                 self.go_back(f, m.changes)?;
                 f.now.stack.truncate(m.depth);
+                f.now.locals.truncate(m.inner);
                 f.now.pc = m.to;
                 f.push(Value::Record(vec![("why".into(), Value::Text(why))]));
                 return Ok(());

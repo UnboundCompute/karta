@@ -1,0 +1,20 @@
+// What fails in a `try` is taken back, also after a pause or a crash.
+fn check(amount: Int) -> Int {
+  if amount > 100 { fail "{amount} is more than we have" }
+  return amount
+}
+
+agent Stock(customer: Person) {
+  data Taken(amount: Int) keep forever
+
+  on Message(m) {
+    let amount = m.text.to_int.or(0)
+    try {
+      Taken.add(amount)
+      send(customer, "You never read this if the check fails.")
+      check(amount)
+    } except e {
+      send(customer, "Sorry: {e.why}. Taken until now: {Taken.size}")
+    }
+  }
+}

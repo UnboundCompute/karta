@@ -97,7 +97,7 @@ impl Checker<'_> {
             | Op::JumpKeep { to: t, .. }
             | Op::Each { end: t, .. }
             | Op::Match { fail: t, .. }
-            | Op::TryBegin { to: t }
+            | Op::TryBegin { to: t, .. }
             | Op::Next { end: t, .. } => *t = to,
             other => unreachable!("not a jump: {other:?}"),
         }

@@ -140,6 +140,8 @@ pub enum Op {
     /// What fails from here on is taken back, and goes on at `to` with the reason.
     TryBegin {
         to: usize,
+        /// Local values from here on are only used inside.
+        inner: usize,
     },
     TryEnd,
     /// Runs `fns[func]` once for each item of the list on the stack, all at the same time.

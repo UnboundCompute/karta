@@ -202,7 +202,12 @@ impl Checker<'_> {
     }
 
     pub(super) fn try_block(&mut self, body: &Block, name: Option<&Name>, except: &Block) -> bool {
-        let begin = self.op(Op::TryBegin { to: 0 });
+        // A branch copies values from outside when it first meets them, also in here.
+        let inner = match self.outer.is_empty() {
+            true => self.code.slots,
+            false => usize::MAX,
+        };
+        let begin = self.op(Op::TryBegin { to: 0, inner });
         self.flow.tries += 1;
         let left = self.block(body);
         self.flow.tries -= 1;
