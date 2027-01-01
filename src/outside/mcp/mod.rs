@@ -25,6 +25,10 @@ const OPEN_WITHIN: Duration = Duration::from_secs(120);
 /// A server that hands out more pages of tools than this is going round in circles.
 const MAX_PAGES: usize = 100;
 
+/// The longest pause before a server that keeps ending is started again. One that stayed up
+/// for this long counts as healthy.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
 /// A tool as an AI is told about it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool {
@@ -91,6 +95,24 @@ struct Slot {
     opening: bool,
     /// Why it did not open the last time.
     wrong: Option<String>,
+    /// When it was started, and how often in a row it did not last.
+    started: Option<Instant>,
+    falls: u32,
+}
+
+impl Slot {
+    /// How long to wait before starting it. The first start and the first restart are at once,
+    /// then the pause doubles, so a broken server does not keep the machine busy.
+    fn pause(&self) -> Duration {
+        let Some(started) = self.started else {
+            return Duration::ZERO;
+        };
+        let pause = match self.falls {
+            0 | 1 => Duration::ZERO,
+            n => LONGEST_PAUSE.min(Duration::from_secs(1 << (n - 2).min(6))),
+        };
+        pause.saturating_sub(started.elapsed())
+    }
 }
 
 #[derive(Default)]
@@ -189,6 +211,19 @@ impl Servers {
                     let why = slot.wrong.clone().unwrap_or_else(|| "it has ended".into());
                     return Err(format!("The MCP server `{server}` did not start: {why}"));
                 }
+                let pause = slot.pause();
+                if !pause.is_zero() {
+                    if pause > end.saturating_duration_since(Instant::now()) {
+                        let why = slot.wrong.as_deref().unwrap_or("it has ended");
+                        return Err(format!(
+                            "The MCP server `{server}` keeps ending, and is started again in {} seconds: {why}",
+                            pause.as_secs() + 1
+                        ));
+                    }
+                    slot = wait(&place, slot, pause);
+                    asked = slot.opening;
+                    continue;
+                }
                 start(&place, slot, program, def);
                 asked = true;
                 slot = lock(&place.slot);
@@ -198,13 +233,14 @@ impl Servers {
             if left.is_zero() {
                 return Err(format!("The MCP server `{server}` has not started yet"));
             }
-            slot = place
-                .changed
-                .wait_timeout(slot, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            slot = wait(&place, slot, left);
         }
     }
+}
+
+fn wait<'a>(place: &'a Place, slot: MutexGuard<'a, Slot>, time: Duration) -> MutexGuard<'a, Slot> {
+    let woken = place.changed.wait_timeout(slot, time);
+    woken.unwrap_or_else(PoisonError::into_inner).0
 }
 
 /// Opening has its own thread and time, so an action that gives up does not end it.
@@ -214,6 +250,13 @@ fn start(
     program: &Arc<Program>,
     def: &ServerDef,
 ) {
+    let lasted = slot.started.is_some_and(|s| s.elapsed() > LONGEST_PAUSE);
+    slot.falls = match slot.started {
+        None => 0,
+        Some(_) if lasted => 1,
+        Some(_) => slot.falls + 1,
+    };
+    slot.started = Some(Instant::now());
     slot.opening = true;
     slot.wrong = None;
     let (place, program, def) = (place.clone(), program.clone(), def.clone());
