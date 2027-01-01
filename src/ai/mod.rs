@@ -5,10 +5,12 @@ mod calls;
 mod chat;
 mod files;
 mod give;
+mod plain;
 mod question;
 mod served;
 mod shape;
 mod store;
+mod when;
 
 pub(crate) use calls::rounds;
 pub use chat::{History, heard, history, said};
@@ -17,4 +19,5 @@ pub use give::{give, number};
 pub use question::{Piece, Question};
 pub use served::{Served, inputs};
 pub use shape::{Shape, object};
+pub use when::read_time;
 pub use store::{Asker, SCHEMA, spent};

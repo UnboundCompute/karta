@@ -4,6 +4,7 @@
 
 mod cancel;
 mod flows;
+mod questions;
 mod undo;
 
 use std::sync::atomic::AtomicBool;
@@ -18,6 +19,7 @@ use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
 
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
+pub use questions::{Asked, SCHEMA as QUESTIONS};
 
 type Res<T> = Result<T, EngineError>;
 
@@ -75,7 +77,7 @@ fn action_row(r: &Row) -> rusqlite::Result<ActionRow> {
 }
 
 pub const ACTIVE: &str =
-    "('ready','moved','thinking','acting','branching','recovering','waiting','woken')";
+    "('ready','moved','thinking','acting','branching','recovering','waiting','asking','woken')";
 pub const BUSY: &str = "('ready','moved','thinking','acting','branching')";
 
 impl Desk<'_> {
@@ -250,6 +252,10 @@ impl Desk<'_> {
             .tx
             .prepare_cached("SELECT agent, action FROM karta_actions WHERE id = ?1")?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if matches!(state, "failed" | "cancelled") {
+            let why = if why.is_empty() { state } else { why };
+            self.lose_question(id, why)?;
+        }
         if state == "cancelled" {
             return self.log(
                 agent,

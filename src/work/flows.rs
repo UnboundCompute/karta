@@ -199,12 +199,12 @@ impl Desk<'_> {
     pub fn clear_answers(&self, flow: i64, step: Option<&str>) -> Res<()> {
         self.tx
             .prepare_cached(
-                "DELETE FROM karta_answers
-                 WHERE flow = ?1 AND (?2 IS NULL OR step = ?2) AND kind NOT LIKE 'ask%'
+                r#"DELETE FROM karta_answers
+                 WHERE flow = ?1 AND (?2 IS NULL OR step = ?2) AND NOT (kind = 'ask' AND value LIKE '{"Variant":["Done"%')
                    AND (action IS NULL OR action IN (
                      SELECT a.id FROM karta_actions a LEFT JOIN karta_action_code c ON c.action = a.id
                      WHERE a.state IN ('cancelled','blocked','failed') OR a.action = 'send'
-                       OR c.undo IN ('after','asked','sending','recovering','done')))",
+                       OR c.undo IN ('after','asked','sending','recovering','done')))"#,
             )?
             .execute(params![flow, step])?;
         Ok(())

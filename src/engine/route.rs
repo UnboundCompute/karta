@@ -53,9 +53,13 @@ impl Engine {
                 }
                 return end_event(desk, e.seq, "repeat");
             }
+            // It may still answer a question that an agent has put to this person.
+            let stray = e.payload.field("text").is_some()
+                && !e.sender.is_empty()
+                && !desk.open_questions(&e.sender)?.is_empty();
             desk.tx
-                .prepare_cached("UPDATE karta_events SET stage = 'held' WHERE seq = ?1")?
-                .execute([e.seq])?;
+                .prepare_cached("UPDATE karta_events SET stage = ?2 WHERE seq = ?1")?
+                .execute(params![e.seq, if stray { "stray" } else { "held" }])?;
             Ok(())
         })
     }

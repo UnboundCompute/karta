@@ -111,6 +111,10 @@ pub enum Op {
     Service {
         back: bool,
     },
+    /// Gives the words of something that a person is told or asked, as the answer of an AI call.
+    Words(Box<Asking>),
+    /// Takes those words, and gives `Done(answer)` or `Failed(why)`.
+    AskPerson(Box<Asking>),
     Wait,
     /// Begins a step, or jumps over it if its value is saved and still fits.
     Step(Box<StepOp>),

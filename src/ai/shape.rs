@@ -7,6 +7,7 @@ use serde_json::{Map, Value as Json, json};
 
 use rust_decimal::Decimal;
 
+use super::when::read_time;
 use crate::program::DataDef;
 use crate::records::private::Pairs;
 use crate::value::{RowId, Type, Value};
@@ -25,6 +26,7 @@ pub enum Shape {
     Int,
     Decimal,
     Bool,
+    Time,
     Id,
     /// By name, as the chat service knows them.
     Person,
@@ -55,6 +57,7 @@ impl Shape {
             Type::Int => Shape::Int,
             Type::Decimal => Shape::Decimal,
             Type::Bool => Shape::Bool,
+            Type::Time => Shape::Time,
             Type::Id => Shape::Id,
             Type::Union(_, all) => {
                 let one = |(n, t): &(String, Option<Type>)| {
@@ -97,6 +100,10 @@ impl Shape {
     pub fn schema(&self) -> Json {
         match self {
             Shape::Text | Shape::Person | Shape::Id => json!({ "type": "string" }),
+            Shape::Time => json!({
+                "type": "string",
+                "description": "A time as in 2026-01-31T09:30:00+01:00, always with the offset"
+            }),
             Shape::Decimal => json!({ "type": "number" }),
             Shape::Int => json!({ "type": "integer" }),
             Shape::Bool => json!({ "type": "boolean" }),
@@ -174,6 +181,10 @@ impl Shape {
                 // A stand-in for a private number is a text until it is put back.
                 .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
                 .map_or_else(|| wrong("a whole number"), |n| Ok(Value::Int(n))),
+            Shape::Time => v.as_str().and_then(read_time).map_or_else(
+                || wrong("a time as in 2026-01-31T09:30:00+01:00"),
+                |ms| Ok(Value::Time(ms)),
+            ),
             Shape::Id => match v.as_str() {
                 Some(id) if !id.is_empty() => Ok(Value::Id(id.into())),
                 _ => wrong("an ID"),

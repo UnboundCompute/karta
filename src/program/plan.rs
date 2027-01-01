@@ -64,3 +64,27 @@ pub struct StepOp {
     /// Where the code goes on after the step.
     pub to: usize,
 }
+
+/// Something that is told to a person or asked of them. The numbers are slots.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asking {
+    /// A person, or a list of them, of whom the first answer counts.
+    pub who: usize,
+    /// The same as it is written.
+    pub whom: String,
+    pub purpose: usize,
+    /// A `Context` with the facts.
+    pub facts: usize,
+    /// How the facts are written in the code.
+    pub names: Vec<String>,
+    /// The purpose is the text itself.
+    pub exact: bool,
+    pub tries: Option<usize>,
+    /// The last fact is a list, and the answer is one value for each thing in it.
+    pub items: bool,
+    /// The form of the answer. `None` if nothing is asked.
+    pub answer: Option<crate::ai::Shape>,
+    /// The inputs of `send` if it is an action of the program, with the values of those
+    /// after the text.
+    pub send: Option<(Vec<String>, Vec<crate::value::Value>)>,
+}

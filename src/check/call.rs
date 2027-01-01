@@ -129,6 +129,9 @@ impl Checker<'_> {
                         self.fill(f.span, n, &params, args);
                         return self.call_fn(f.span, func);
                     }
+                    if n == "say" {
+                        return self.say(span, args);
+                    }
                     if let Some(t) = self.make(f.span, n, args) {
                         return t;
                     }

@@ -63,6 +63,7 @@ pub(super) fn fits_shape(v: &Value, shape: &Shape) -> bool {
         | (Shape::Int, Value::Int(_))
         | (Shape::Decimal, Value::Decimal(_))
         | (Shape::Bool, Value::Bool(_))
+        | (Shape::Time, Value::Time(_))
         | (Shape::Id, Value::Id(_))
         | (Shape::Person, Value::Person(_)) => true,
         (Shape::List(of), Value::List(all)) => all.iter().all(|v| fits_shape(v, of)),

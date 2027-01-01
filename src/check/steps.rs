@@ -280,11 +280,12 @@ impl Checker<'_> {
 
     /// Keeps what can be shown of the step.
     fn draw(&mut self, s: &StepDecl, from: usize) {
-        let asks = Vec::new();
+        let mut asks = Vec::new();
         let mut acts = Vec::new();
         for op in &self.code.ops[from..] {
             match op {
                 Op::Act { action, .. } if !acts.contains(action) => acts.push(action.clone()),
+                Op::AskPerson(a) if !asks.contains(&a.whom) => asks.push(a.whom.clone()),
                 _ => {}
             }
         }

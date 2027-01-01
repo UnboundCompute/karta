@@ -135,6 +135,7 @@ impl Engine {
     ) -> Res<()> {
         let step = frame.step().to_string();
         desk.drop_thinks(w.id)?;
+        desk.close_questions(w.id, None)?;
         let taken = desk.take_back_all(w.agent, w.id)?;
         self.settle_all(desk, w.agent, taken.stopped)?;
         desk.clear_answers(flow.id, (!plan.transaction).then_some(&*step))?;
@@ -223,7 +224,17 @@ impl Engine {
                     _ => {}
                 }
                 let frame = frame.as_deref().map(Frame::read).transpose()?;
-                if frame.is_some_and(|f| f.is_at_top()) {
+                if let Some(mut frame) = frame.filter(Frame::is_at_top) {
+                    if now.is_some() {
+                        // The new case may ask in another way, or not at all.
+                        frame.look_again();
+                        desk.tx
+                            .prepare_cached(
+                                "UPDATE karta_work SET state = 'ready', frame = ?2
+                                 WHERE id = ?1 AND state = 'asking'",
+                            )?
+                            .execute(params![work, json(&frame)])?;
+                    }
                     desk.tx
                         .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
                         .execute(params![work, hash])?;
@@ -280,7 +291,8 @@ fn changed(was: Option<&Case>, now: Option<&Case>) -> Option<String> {
 fn pass_on(desk: &Desk, event: i64, next: usize) -> Res<()> {
     desk.tx
         .prepare_cached(
-            "UPDATE karta_events SET stage = 'cases', outcome = NULL, step = ?2, tries = 0
+            "UPDATE karta_events SET stage = 'cases', outcome = NULL, handled = 0, step = ?2,
+                    tries = 0
              WHERE seq = ?1",
         )?
         .execute(params![event, next])?;

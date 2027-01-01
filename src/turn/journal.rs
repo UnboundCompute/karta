@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use super::fits::{fits, fits_shape};
 use super::frame::Frame;
+use super::kept::{Kept, wording};
 use super::{End, Res, Turn, error};
 use crate::ai::Shape;
-use crate::program::{DataOp, FIRST_SLOT, KEY_SLOT, Op, RowOp, START_SLOT, StepOp};
-use crate::store::json;
+use crate::program::{Asking, FIRST_SLOT, KEY_SLOT, Op, START_SLOT, StepOp};
+use crate::store::Fault;
 use crate::value::Value;
 use crate::work::Entry;
 
@@ -55,17 +56,6 @@ impl Pending {
     fn key(&self) -> String {
         format!("{}/{}/{}", self.step, self.kind, self.n)
     }
-}
-
-/// How one instruction is remembered.
-struct Kept<'o> {
-    kind: String,
-    /// How many values it takes.
-    takes: usize,
-    gives: bool,
-    read: bool,
-    /// What a saved answer must still be.
-    shape: Option<&'o Shape>,
 }
 
 impl Frame {
@@ -123,6 +113,13 @@ impl Frame {
             Some(p) => &p.step,
             None => &log.step,
         }
+    }
+
+    /// Where the question that is being asked stands in its case.
+    pub(super) fn asks_at(&self) -> Option<(i64, String, u32)> {
+        let log = self.flow.as_ref().filter(|_| !self.is_called())?;
+        let p = log.pending.as_ref()?;
+        Some((log.flow, p.step.clone(), p.n))
     }
 
     /// Code that the engine called runs on top of it, such as a tool.
@@ -244,12 +241,33 @@ impl<'a> Turn<'a> {
                     return Ok(false);
                 }
             }
+            Op::Words(a) if self.is_asked(f, a)? => return Ok(true),
             _ => {}
         }
         match self.kept(f, op) {
             Some(kept) => self.replay(f, kept),
             None => Ok(false),
         }
+    }
+
+    /// A question that is out, or has its answer, needs no words any more.
+    fn is_asked(&mut self, f: &mut Frame, a: &Asking) -> Res<bool> {
+        let (Some(shape), Some(log)) = (&a.answer, &mut f.flow) else {
+            return Ok(false);
+        };
+        let n = log.counts.get(&format!("{}/ask", log.step));
+        let place = (log.flow, log.step.clone(), n.copied().unwrap_or(0));
+        let known = match self.desk.kept(place.0, &place.1, "ask", place.2)? {
+            Some(v) => fits_answer(&v, shape),
+            None => false,
+        };
+        let open = || Ok(self.desk.question_at(&place)?.is_some_and(|q| q.shape == *shape));
+        if !known && !open().map_err(Fault::Engine)? {
+            return Ok(false);
+        }
+        count(log, &wording(a));
+        f.push(Value::variant("Answer", Some(Value::text(""))));
+        Ok(true)
     }
 
     fn replay(&mut self, f: &mut Frame, kept: Kept) -> Res<bool> {
@@ -369,81 +387,6 @@ impl<'a> Turn<'a> {
         f.to_top();
         Ok(())
     }
-
-    fn kept<'o>(&self, f: &Frame, op: &'o Op) -> Option<Kept<'o>> {
-        let kept = |kind: &str, takes: usize| Kept {
-            kind: kind.into(),
-            takes,
-            gives: true,
-            read: false,
-            shape: None,
-        };
-        let read = |kind: String, takes: usize| Kept {
-            read: true,
-            ..kept(&kind, takes)
-        };
-        // Another form of the records must not be given to code that knows the new one.
-        let named = |what: &str, table: usize| match self.program.data.get(table) {
-            Some(def) => format!("{what} {} {}", def.name, json(&def.fields)),
-            None => what.into(),
-        };
-        Some(match op {
-            Op::Now => kept("now", 0),
-            Op::Data { table, op } => match op {
-                DataOp::Add | DataOp::Set => {
-                    let fields = self.program.data.get(*table).map_or(0, |d| d.fields.len());
-                    let name = self.program.data.get(*table).map_or("", |d| &d.name);
-                    kept(&format!("save {name}"), fields)
-                }
-                DataOp::Has | DataOp::Get => read(named(&format!("{op:?}"), *table), 1),
-                _ => read(named(&format!("{op:?}"), *table), 0),
-            },
-            Op::Rows { table, op } => match op {
-                RowOp::Add | RowOp::Set => {
-                    let name = self.program.data.get(*table).map_or("", |d| &d.name);
-                    kept(&format!("save {name}"), 1)
-                }
-                RowOp::ById => read(named("id", *table), 1),
-                RowOp::Find { args, pick, .. } => read(named(&format!("{pick:?}"), *table), *args),
-            },
-            Op::Change => kept(&format!("change {}", top_data(f, 1)), 2),
-            Op::Remove => kept(&format!("remove {}", top_data(f, 0)), 1),
-            Op::Changes => read("changes".into(), 1),
-            Op::Forget => kept("forget", 1),
-            Op::Count { inputs, window, .. } => {
-                read("count".into(), inputs.len() + usize::from(*window))
-            }
-            Op::Field(name) => match f.now.stack.last() {
-                Some(v) if is_ref(v) => read(format!("field {} {name}", top_data(f, 0)), 1),
-                _ => return None,
-            },
-            Op::Part(slot, name) => match f.now.locals.get(*slot) {
-                Some(v) if is_ref(v) => read(format!("field {} {name}", data_of(v)), 0),
-                _ => return None,
-            },
-            Op::Act { action, inputs, .. } => {
-                let takes = inputs.as_ref().map_or(2, Vec::len);
-                kept(&format!("act {action}"), takes)
-            }
-            Op::Think => kept("think", 1),
-            Op::Ask(ask) if !ask.stream => Kept {
-                shape: Some(&ask.answer),
-                ..kept("think", 1 + usize::from(ask.turns))
-            },
-            Op::Wait => kept("wait", 1),
-            Op::Report => kept("report", 1),
-            Op::Parallel { .. } => kept("parallel", 1),
-            Op::Do { inputs, .. } => Kept {
-                gives: false,
-                ..kept("do", *inputs)
-            },
-            Op::CancelAll | Op::CancelName(_) => Kept {
-                gives: false,
-                ..kept("cancel", 0)
-            },
-            _ => return None,
-        })
-    }
 }
 
 /// Counts one more of this kind in this step.
@@ -471,26 +414,4 @@ fn fits_answer(v: &Value, shape: &Shape) -> bool {
         }
         _ => true,
     }
-}
-
-fn is_ref(v: &Value) -> bool {
-    match v {
-        Value::Ref(..) => true,
-        Value::Variant(n, Some(v)) => n == "Some" && is_ref(v),
-        _ => false,
-    }
-}
-
-fn data_of(v: &Value) -> &str {
-    match v {
-        Value::Ref(data, _) => data,
-        Value::Variant(_, Some(v)) => data_of(v),
-        _ => "",
-    }
-}
-
-/// The `data` of the value that is so many below the top.
-fn top_data(f: &Frame, below: usize) -> &str {
-    let at = f.now.stack.len().checked_sub(below + 1);
-    at.map_or("", |i| data_of(&f.now.stack[i]))
 }

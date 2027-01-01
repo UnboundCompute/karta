@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS karta_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, sender TEXT NOT NULL, payload TEXT NOT NULL,
   at INTEGER NOT NULL,
-  -- new, cases, moved, deliver, held or done
+  -- new, cases, stray, moved, deliver, held or done
   stage TEXT NOT NULL, outcome TEXT,
   agent INTEGER, program TEXT, step INTEGER NOT NULL DEFAULT 0,
   tries INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0,
@@ -33,8 +33,8 @@ CREATE TABLE IF NOT EXISTS karta_work (
   -- the name that queues, and the same without its key
   name TEXT NOT NULL, base TEXT NOT NULL,
   is_on INTEGER NOT NULL, place INTEGER NOT NULL, policy TEXT NOT NULL, program TEXT NOT NULL,
-  -- queued, held, ready, moved, thinking, acting, branching, recovering, waiting, woken, or
-  -- ended: done, failed, cancelled, dropped, merged
+  -- queued, held, ready, moved, thinking, acting, branching, recovering, waiting, asking, woken,
+  -- or ended: done, failed, cancelled, dropped, merged
   state TEXT NOT NULL,
   event INTEGER, turn INTEGER NOT NULL, by_case INTEGER NOT NULL,
   inputs TEXT NOT NULL, frame TEXT,
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 8] = [
+const ADDED: [(&str, &str, &str); 10] = [
     ("karta_events", "frame", "TEXT"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
@@ -137,6 +137,9 @@ const ADDED: [(&str, &str, &str); 8] = [
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
     ("karta_work", "flow", "INTEGER"),
+    // The AI call that says what the message belongs to, and the questions it was given.
+    ("karta_events", "think", "INTEGER"),
+    ("karta_events", "choice", "TEXT"),
 ];
 
 /// Indexes that use the added columns.
@@ -185,6 +188,7 @@ pub fn prepare(tx: &Connection) -> Result<(), EngineError> {
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(crate::ai::SCHEMA)?;
     tx.execute_batch(crate::work::SCHEMA)?;
+    tx.execute_batch(crate::work::QUESTIONS)?;
     add_columns(tx)?;
     tx.execute_batch(INDEXES)?;
     crate::records::upgrade::move_records(tx)?;

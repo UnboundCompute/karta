@@ -28,6 +28,8 @@ pub(super) struct Event {
     pub(super) failed: bool,
     /// Where its case stands, if that was moved aside.
     pub(super) frame: Option<String>,
+    /// The AI call that sorts it.
+    pub(super) think: Option<i64>,
 }
 
 impl Engine {
@@ -81,8 +83,14 @@ impl Engine {
     /// An agent whose case was moved aside sees no later event before that case has ended.
     fn next_event(&self) -> Res<Option<Event>> {
         self.find_event(
-            "stage IN ('new','cases','deliver') AND seq > ?1 AND (agent IS NULL
-               OR agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved'))",
+            "stage IN ('new','cases','stray','deliver') AND seq > ?1 AND (agent IS NULL
+               OR agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved'))
+             -- Nobody overtakes a message that the AI still sorts
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_events s JOIN karta_thinks t ON t.id = s.think
+               WHERE s.stage IN ('cases','stray') AND s.seq <= karta_events.seq
+                 AND t.state IN ('asked','tools')
+                 AND (s.agent = karta_events.agent OR s.sender = karta_events.sender))",
             0,
         )
     }
@@ -105,7 +113,7 @@ impl Engine {
             .conn
             .prepare_cached(&format!(
                 "SELECT seq, id, kind, sender, payload, stage, agent, program, step, tries,
-                        handled, failed, frame
+                        handled, failed, frame, think
                  FROM karta_events WHERE {which} ORDER BY seq LIMIT 1"
             ))?
             .query_row([after], |r| {
@@ -125,6 +133,7 @@ impl Engine {
                         handled: r.get(10)?,
                         failed: r.get(11)?,
                         frame: r.get(12)?,
+                        think: r.get(13)?,
                     },
                     payload,
                 ))
@@ -144,6 +153,7 @@ impl Engine {
         match e.stage.as_str() {
             "new" => self.route(&e)?,
             "cases" => self.run_case(&e)?,
+            "stray" => self.sort(&e)?,
             _ => self.deliver(&e)?,
         }
         Ok(true)
@@ -187,12 +197,7 @@ impl Engine {
             .skip(e.step)
             .find(|(_, c)| c.event == e.kind);
         let Some((place, case)) = next else {
-            return self.write("the end of the cases", |desk| {
-                desk.tx
-                    .prepare_cached("UPDATE karta_events SET stage = 'deliver' WHERE seq = ?1")?
-                    .execute([e.seq])?;
-                Ok(())
-            });
+            return self.sort(e);
         };
         if let Some(plan) = &case.plan {
             return self.try_case(e, (&program, &kind, agent), (place, case, plan));

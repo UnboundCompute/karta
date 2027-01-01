@@ -127,6 +127,7 @@ impl Engine {
             Ok(()) => {}
             Err(Fault::Engine(e)) => return Err(e),
             Err(Fault::Error(why)) => self.write("a failed turn", |desk| {
+                desk.close_questions(id, None)?;
                 if let Some(changes) = undo {
                     let stopped = desk.take_back(agent, id, changes)?;
                     self.settle_all(desk, agent, stopped)?;
@@ -166,6 +167,7 @@ impl Engine {
             End::Branches => ("branching", None, None, None),
             End::Think(t) => ("thinking", None, Some(*t), None),
             End::Act(a) => ("acting", None, None, Some(*a)),
+            End::Ask(_) => ("asking", None, None, None),
             End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(*ms)), None, None),
         };
         desk.tx
@@ -176,6 +178,11 @@ impl Engine {
             .execute(params![id, state, frame, until, think, action])?;
         if *end == End::Cancelled {
             desk.drop_thinks(id)?;
+        }
+        match end {
+            End::Ask(question) => desk.close_questions(id, Some(*question))?,
+            End::Done | End::Cancelled => desk.close_questions(id, None)?,
+            _ => {}
         }
         Ok(())
     }

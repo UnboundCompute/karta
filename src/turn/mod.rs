@@ -14,9 +14,11 @@ mod each;
 mod fits;
 mod frame;
 mod journal;
+mod kept;
 mod methods;
 mod more;
 mod parts;
+mod person;
 mod run;
 mod sight;
 mod slice;
@@ -80,6 +82,8 @@ pub enum End {
     Think(i64),
     /// The work waits for this action.
     Act(i64),
+    /// The work waits for the answer to this question.
+    Ask(i64),
     /// The result is known at once, because the action was blocked.
     Again,
     Wait(i64),

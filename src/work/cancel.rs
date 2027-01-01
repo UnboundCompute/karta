@@ -10,6 +10,7 @@ impl Desk<'_> {
     /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
     /// its name.
     pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<()> {
+        self.close_questions(id, None)?;
         let undo = if spare.running == Some(id) {
             None
         } else {

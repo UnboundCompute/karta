@@ -283,6 +283,12 @@ impl<'a> Turn<'a> {
                         return Ok(End::Think(id));
                     }
                 }
+                Op::Words(a) => {
+                    if let Some(id) = self.words(f, a)? {
+                        return Ok(End::Think(id));
+                    }
+                }
+                Op::AskPerson(a) => return self.ask_person(f, a),
                 Op::Wait => match f.pop()? {
                     Value::Duration(ms) if ms >= 0 => return Ok(End::Wait(ms)),
                     _ => return error("The time to wait must not be negative"),
