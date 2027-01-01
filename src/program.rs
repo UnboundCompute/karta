@@ -163,6 +163,9 @@ pub struct On {
     pub key: Option<Code>,
     pub policy: Policy,
     pub code: Code,
+    /// Runs once the work has ended, in whatever way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Code>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -170,6 +173,9 @@ pub struct Work {
     pub name: String,
     pub params: Vec<(String, Type)>,
     pub code: Code,
+    /// Runs once the work has ended, in whatever way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Code>,
 }
 
 impl Program {

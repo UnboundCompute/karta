@@ -102,6 +102,13 @@ impl Checker<'_> {
                 self.op(Op::Wait);
             }
             StmtKind::WaitEvent(w) => self.wait_event(s.span, w),
+            StmtKind::Cleanup(_) => {
+                self.wrong_hint(
+                    s.span,
+                    "`cleanup` cannot stand here",
+                    "Write it once, as the last thing inside an `on` or a `work`",
+                );
+            }
             StmtKind::CancelAll => {
                 self.notes(CHANGE);
                 self.op(Op::CancelAll);

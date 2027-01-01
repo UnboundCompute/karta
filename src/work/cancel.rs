@@ -28,6 +28,15 @@ impl Desk<'_> {
             }
             self.cancel_work(child, spare)?;
         }
+        // Work that never began has nothing to clean up.
+        let begun: Option<bool> = self
+            .tx
+            .prepare_cached("SELECT frame IS NOT NULL FROM karta_work WHERE id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?;
+        if begun == Some(true) {
+            self.clean_up(id)?;
+        }
         if let Some((agent, from)) = undo {
             self.take_back(agent, id, from)?;
         }
@@ -161,7 +170,7 @@ impl Desk<'_> {
             .prepare_cached(&format!(
                 "SELECT w.id, w.agent, w.name FROM karta_work w
                  JOIN karta_events e ON e.seq = w.event
-                 WHERE e.sender = ?1 AND w.id IS NOT ?2
+                 WHERE e.sender = ?1 AND w.id IS NOT ?2 AND w.cleanup IS NOT 1
                    AND (w.state IN {ACTIVE} OR w.state = 'queued')"
             ))?
             .query_map(params![person, me], |r| {
@@ -189,7 +198,7 @@ impl Desk<'_> {
             .tx
             .prepare_cached(&format!(
                 "SELECT id, name, turn, by_case, event FROM karta_work
-                 WHERE agent = ?1 AND (?2 IS NULL OR base = ?2)
+                 WHERE agent = ?1 AND (?2 IS NULL OR base = ?2) AND cleanup IS NOT 1
                    AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))"
             ))?
             .query_map(params![agent, base], |r| {

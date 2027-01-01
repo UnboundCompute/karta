@@ -128,11 +128,13 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 7] = [
+const ADDED: [(&str, &str, &str); 8] = [
     ("karta_events", "frame", "TEXT"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
     ("karta_work", "result", "TEXT"),
+    // 1 for a row that is a `cleanup`, 2 for work whose `cleanup` has a row
+    ("karta_work", "cleanup", "INTEGER"),
     ("karta_thinks", "agent", "INTEGER"),
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),

@@ -134,6 +134,12 @@ impl Parser {
                 }
                 done(self, StmtKind::CancelSelf, 0)
             }
+            "cleanup" => {
+                self.next();
+                let body = self.block()?;
+                let d = body.depth + 1;
+                done(self, StmtKind::Cleanup(body), d)
+            }
             "handled" => {
                 self.next();
                 done(self, StmtKind::Handled, 0)

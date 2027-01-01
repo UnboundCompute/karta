@@ -60,6 +60,8 @@ pub enum StmtKind {
     },
     Wait(Expr),
     WaitEvent(WaitEvent),
+    /// Only found where it must not stand. See `Parser::work_block`.
+    Cleanup(Block),
     CancelAll,
     CancelName(Name),
     CancelSelf,

@@ -5,6 +5,17 @@ use crate::ast::*;
 use crate::diag::{Diag, Span};
 
 impl Parser {
+    /// The code of work, and its `cleanup` if it ends with one.
+    pub(super) fn work_block(&mut self) -> Res<(Block, Option<Block>)> {
+        let mut body = self.block()?;
+        let last = body.stmts.pop_if(|s| matches!(s.kind, StmtKind::Cleanup(_)));
+        let cleanup = last.and_then(|s| match s.kind {
+            StmtKind::Cleanup(b) => Some(b),
+            _ => None,
+        });
+        Ok((body, cleanup))
+    }
+
     /// What follows `wait`.
     pub(super) fn wait(&mut self, from: Span) -> Res<(Stmt, usize)> {
         self.next();

@@ -203,6 +203,7 @@ pub struct On {
     pub name: Option<(Name, Option<Expr>)>,
     pub policy: Policy,
     pub body: Block,
+    pub cleanup: Option<Block>,
     pub span: Span,
 }
 
@@ -211,6 +212,7 @@ pub struct Work {
     pub name: Name,
     pub params: Vec<(Name, TypeName)>,
     pub body: Block,
+    pub cleanup: Option<Block>,
 }
 
 /// Something the AI may call.

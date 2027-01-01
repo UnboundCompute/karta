@@ -3,6 +3,7 @@
 //! Everything here runs inside a transaction that the caller commits.
 
 mod cancel;
+mod cleanup;
 mod undo;
 pub mod wait;
 
@@ -121,7 +122,7 @@ impl Desk<'_> {
             let busy: Option<(i64, i64)> = self
                 .tx
                 .prepare_cached(&format!(
-                    "SELECT id, turns FROM karta_work WHERE agent = ?1 AND name = ?2 AND state IN {BUSY}"
+                    "SELECT id, CASE cleanup WHEN 1 THEN 0 ELSE turns END FROM karta_work WHERE agent = ?1 AND name = ?2 AND state IN {BUSY}"
                 ))?
                 .query_row(params![agent, name], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
@@ -208,6 +209,10 @@ impl Desk<'_> {
                     .execute([next.id])?;
             }
             inputs = vec![Value::List(all)];
+            // Its `cleanup` is given the same.
+            self.tx
+                .prepare_cached("UPDATE karta_work SET inputs = ?2 WHERE id = ?1")?
+                .execute(params![first.id, json(&inputs)])?;
         }
         let program = self.programs.get(self.tx, &first.program)?;
         let (kind, key, start): (String, String, String) = self

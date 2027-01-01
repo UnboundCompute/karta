@@ -21,12 +21,14 @@ impl Engine {
             String,
             Option<i64>,
             Option<i64>,
+            bool,
         );
         let find = |after: i64| -> Res<Option<Row>> {
             Ok(self
                 .conn
                 .prepare_cached(
-                    "SELECT id, agent, name, is_on, place, program, frame, event, parent
+                    "SELECT id, agent, name, is_on, place, program, frame, event, parent,
+                            cleanup IS 1
                      FROM karta_work w
                      WHERE state IN ('ready','moved') AND id > ?1
                        -- Nothing else of an agent runs in the middle of a turn, except cases
@@ -47,6 +49,7 @@ impl Engine {
                         r.get(6)?,
                         r.get(7)?,
                         r.get(8)?,
+                        r.get(9)?,
                     ))
                 })
                 .optional()?)
@@ -55,7 +58,7 @@ impl Engine {
             None => find(0)?,
             found => found,
         };
-        let Some((id, agent, name, is_on, place, hash, frame, event, parent)) = row else {
+        let Some((id, agent, name, is_on, place, hash, frame, event, parent, cleanup)) = row else {
             return Ok(false);
         };
         self.last_work.set(id);
@@ -66,6 +69,9 @@ impl Engine {
         let code = match parent {
             // A branch runs a function, which the frame knows.
             Some(_) => &none,
+            None if cleanup => WorkRef { is_on, place }
+                .cleanup(&program, &kind)
+                .unwrap_or(&none),
             None => WorkRef { is_on, place }.code(&program, &kind)?,
         };
         let bytes = frame.len();
@@ -119,6 +125,9 @@ impl Engine {
                                      turns = turns + 1 WHERE id = ?1",
                 )?
                 .execute(params![id, state, frame, until, think, action])?;
+            if matches!(end, End::Done | End::Cancelled) {
+                desk.clean_up(id)?;
+            }
             turn.touched.push(name.clone());
             let touched = turn.touched;
             if end == End::Cancelled {
@@ -147,8 +156,10 @@ impl Engine {
                         "UPDATE karta_work SET state = 'failed', frame = NULL WHERE id = ?1",
                     )?
                     .execute([id])?;
+                desk.clean_up(id)?;
                 desk.settle(agent, &name)?;
-                desk.report(agent, &format!("The work `{name}` stopped: {why}"))
+                let what = if cleanup { "cleanup of" } else { "work" };
+                desk.report(agent, &format!("The {what} `{name}` stopped: {why}"))
             })?,
         }
         Ok(true)

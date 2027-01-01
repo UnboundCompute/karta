@@ -2,7 +2,7 @@
 
 use super::code::{Flow, Outer};
 use super::fns::FnInfo;
-use super::{Checker, Place};
+use super::{Checker, Param, Place};
 use crate::ast::*;
 use crate::diag::Span;
 use crate::program::*;
@@ -51,7 +51,11 @@ impl Checker<'_> {
             tool: false,
             // No name of the program can have a space.
             name: "wait if".into(),
-            params: Vec::new(),
+            params: vec![Param {
+                name: w.pattern.event.text.clone(),
+                ty: ty.clone(),
+                default: None,
+            }],
             gives: Type::Bool,
             does: 0,
             calls: Vec::new(),

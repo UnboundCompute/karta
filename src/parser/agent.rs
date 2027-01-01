@@ -145,13 +145,14 @@ impl Parser {
                     cond = self.condition()?;
                 }
                 let span = span.to(self.last_span());
-                let body = self.block()?;
+                let (body, cleanup) = self.work_block()?;
                 agent.ons.push(On {
                     pattern,
                     cond,
                     name,
                     policy,
                     body,
+                    cleanup,
                     span,
                 });
             }
@@ -159,8 +160,13 @@ impl Parser {
                 self.next();
                 let name = self.name("a name for this work")?;
                 let params = self.params()?;
-                let body = self.block()?;
-                agent.works.push(Work { name, params, body });
+                let (body, cleanup) = self.work_block()?;
+                agent.works.push(Work {
+                    name,
+                    params,
+                    body,
+                    cleanup,
+                });
             }
             Some("fn") => {
                 let f = self.fun()?;

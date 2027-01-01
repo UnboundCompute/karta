@@ -199,9 +199,17 @@ impl<'a> Checker<'a> {
         } else {
             event
         };
-        self.bind_event(&o.pattern, given);
+        self.bind_event(&o.pattern, given.clone());
         self.block(&o.body);
         self.op(Op::Return);
+        let code = self.finish();
+        let cleanup = o.cleanup.as_ref().map(|c| {
+            self.begin(Place::Work);
+            self.bind_event(&o.pattern, given);
+            self.block(c);
+            self.op(Op::Return);
+            self.finish()
+        });
         program::On {
             event: o.pattern.event.text.clone(),
             cond,
@@ -213,7 +221,8 @@ impl<'a> Checker<'a> {
             ),
             key,
             policy: o.policy,
-            code: self.finish(),
+            code,
+            cleanup,
         }
     }
 
@@ -225,19 +234,22 @@ impl<'a> Checker<'a> {
             .find(|(n, _)| *n == w.name.text)
             .map(|(_, t)| t.clone())
             .unwrap_or_default();
-        self.begin(Place::Work);
-        let mut params = Vec::new();
-        for (i, (n, _)) in w.params.iter().enumerate() {
-            let ty = types.get(i).cloned().unwrap_or(Type::Any);
-            self.declare(n, ty.clone(), false);
-            params.push((n.text.clone(), ty));
-        }
-        self.block(&w.body);
-        self.op(Op::Return);
+        let types = types.into_iter().chain(std::iter::repeat(Type::Any));
+        let params: Vec<(&Name, Type)> = w.params.iter().map(|(n, _)| n).zip(types).collect();
+        let mut code = |body: &Block| {
+            self.begin(Place::Work);
+            for (n, ty) in &params {
+                self.declare(n, ty.clone(), false);
+            }
+            self.block(body);
+            self.op(Op::Return);
+            self.finish()
+        };
         program::Work {
             name: w.name.text.clone(),
-            params,
-            code: self.finish(),
+            code: code(&w.body),
+            cleanup: w.cleanup.as_ref().map(code),
+            params: (params.iter().map(|(n, t)| (n.text.clone(), t.clone()))).collect(),
         }
     }
 }
