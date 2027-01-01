@@ -9,6 +9,7 @@
 //! The compiled program is saved too, named by its hash. Work that started on an older
 //! version finds the same instructions at the same places when it goes on.
 
+use crate::ai::Shape;
 use crate::ast::{BinOp, Policy, RouteKind};
 use crate::value::{Type, Value};
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,16 @@ pub enum Op {
         read: bool,
     },
     Think,
+    Ask(Box<Ask>),
+    /// Reads the file at the path on the stack.
+    File {
+        image: bool,
+    },
+    /// The chat before the message that is the first value of this code.
+    Chat,
+    /// A value and the people of a group in `config.yaml`, read each time.
+    Config(String),
+    Group(String),
     Wait,
     CancelAll,
     CancelName(String),
@@ -260,6 +271,28 @@ pub struct AgentDef {
     pub cases: Vec<Case>,
     pub ons: Vec<On>,
     pub works: Vec<Work>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<Tool>,
+}
+
+/// Something the AI may call.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    pub what: String,
+    pub inputs: Vec<(String, Type)>,
+    /// The function that runs when the AI calls it.
+    pub func: usize,
+}
+
+/// A `think` with more than a text to ask for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Ask {
+    pub answer: Shape,
+    pub tools: Vec<String>,
+    /// Is the limit of turns on the stack.
+    pub turns: bool,
+    pub stream: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

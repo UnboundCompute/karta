@@ -7,6 +7,7 @@ mod errors;
 mod replies;
 mod requests;
 mod safety;
+mod shapes;
 
 use karta::adapters::{Model, ModelRequest, ModelResult, Thought};
 use karta::model::{Claude, OpenAiCompatible};
@@ -34,8 +35,10 @@ fn request(role: &str, parts: &[&str]) -> ModelRequest {
     ModelRequest {
         id: 1,
         model: "Main".into(),
+        agent: "Helper".into(),
         role: role.into(),
         parts: parts.iter().map(|p| (*p).into()).collect(),
+        ..ModelRequest::default()
     }
 }
 

@@ -26,7 +26,8 @@ impl<'a> Checker<'a> {
             self.free_name(n);
         }
         let callable = w.works.iter().map(|(_, w)| &w.name);
-        self.unique(callable.chain(w.fns.iter().map(|(_, f)| &f.name)));
+        let callable = callable.chain(w.fns.iter().map(|(_, f)| &f.name));
+        self.unique(callable.chain(w.tools.iter().map(|(_, t)| &t.fun.name)));
         let mut works = Vec::new();
         for (_, w) in &w.works {
             self.free_name(&w.name);
@@ -49,7 +50,7 @@ impl<'a> Checker<'a> {
             name: a.name.text.clone(),
             key: (a.key.0.text.clone(), key_type.clone()),
             start: self.start(w),
-            has_model: a.model.is_some(),
+            has_model: a.model.is_some() || self.settings.of(&a.name.text).model.is_some(),
             has_role: !w.roles.is_empty(),
             works,
             work_names,
@@ -78,6 +79,7 @@ impl<'a> Checker<'a> {
             cases: Vec::new(),
             ons: Vec::new(),
             works: Vec::new(),
+            tools: w.tools.iter().map(|(_, t)| self.tool_def(t)).collect(),
         };
         for (key, r) in &w.rules {
             self.key_as(key);

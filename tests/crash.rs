@@ -108,7 +108,10 @@ impl Model for FileModel {
     fn think(&self, r: &ModelRequest) -> Thought {
         add_line(&self.0, &r.id.to_string());
         Thought {
-            result: ModelResult::Answer(format!("answer {}", r.parts.last().unwrap())),
+            result: ModelResult::Answer(format!(
+                "answer {}",
+                common::fakes::said(r).last().unwrap()
+            )),
             usage: Some(Usage {
                 input: 10,
                 output: 3,
@@ -157,8 +160,8 @@ fn child() {
         clock: Arc::new(FileClock(dir.join("clock"))),
         // Only a loss of power needs this, not a kill, and it is most of the time taken.
         full_sync: std::env::var_os(FAST).is_none(),
-        limits: Default::default(),
         hook: Some(hook),
+        settings: Arc::default(),
     };
     let handle = engine::start(&dir.join("state.db"), compile(PROGRAM), options).unwrap();
     // A chat service delivers again what was not confirmed, and may repeat the rest.

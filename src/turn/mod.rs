@@ -4,6 +4,7 @@
 //! undoes the whole turn. Code that runs for long is moved aside, see `slice`.
 
 mod act;
+mod ask;
 mod branch;
 mod calls;
 mod catch;
@@ -17,8 +18,7 @@ mod slice;
 mod undo;
 mod values;
 
-pub use frame::{Frame, Question, WorkRef};
-pub use slice::{Limits, Watch};
+pub use frame::{Frame, WorkRef};
 pub use undo::{OldRow, Undo};
 
 use crate::program::{Code, KEY_SLOT, Program, START_SLOT};
@@ -79,6 +79,9 @@ pub enum End {
     Moved,
     /// It waits for its branches, which are work of their own.
     Branches,
+    /// A function that the engine called has ended, as `Done` or `Failed`. The code that
+    /// waits below it has not gone on.
+    Given(Value),
 }
 
 pub struct Turn<'a> {
@@ -115,6 +118,7 @@ fn weigh(v: &Value) -> (usize, usize) {
     };
     match v {
         Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => (1 + s.len() / 16, 1),
+        Value::Stream(q) => (4 + q.weight(), 2),
         Value::List(items) | Value::Context(items) => many(&mut items.iter()),
         Value::Record(fields) => many(&mut fields.iter().map(|(_, v)| v)),
         Value::Map(items) => many(&mut items.iter().flat_map(|(k, v)| [k, v])),
@@ -145,7 +149,10 @@ impl<'a> Turn<'a> {
             handled: false,
             touched: Vec::new(),
             notes: Vec::new(),
-            clock: slice::Clock::new(),
+            clock: slice::Clock::new(match who {
+                Some(w) => desk.settings.limits(w.kind),
+                None => &desk.settings.common.limits,
+            }),
         }
     }
 

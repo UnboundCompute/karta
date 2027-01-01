@@ -118,6 +118,25 @@ impl<'a> Turn<'a> {
             Op::TryEnd => {
                 f.now.tries.pop();
             }
+            Op::File { image } => {
+                let Value::Text(path) = f.pop()? else {
+                    return error("The path of a file must be a text");
+                };
+                let file = self.file(&path, *image)?;
+                f.push(file);
+            }
+            Op::Chat => {
+                let chat = self.chat(f)?;
+                f.push(chat);
+            }
+            Op::Config(name) => match self.desk.settings.values.get(name) {
+                Some(v) => f.push(v.clone()),
+                None => return error(format!("`config.yaml` no longer has the value `{name}`")),
+            },
+            Op::Group(name) => match self.desk.settings.group(name) {
+                Some(v) => f.push(v),
+                None => return error(format!("`config.yaml` no longer has the group `{name}`")),
+            },
             _ => return error("The program is damaged: unknown instruction"),
         }
         Ok(())

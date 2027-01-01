@@ -1,5 +1,6 @@
 //! The loop that runs one instruction after another.
 
+use super::ask::Written;
 use super::frame::Frame;
 use super::methods::{as_list, method};
 use super::undo::Undo;
@@ -14,7 +15,11 @@ impl<'a> Turn<'a> {
     pub fn run(&mut self, main: &Code, f: &mut Frame) -> Res<End> {
         loop {
             match self.go(main, f) {
-                Err(Fault::Error(why)) => self.caught(f, why)?,
+                Err(Fault::Error(why)) => {
+                    if let Some(end) = self.caught(f, why)? {
+                        return Ok(end);
+                    }
+                }
                 end => return end,
             }
         }
@@ -28,8 +33,8 @@ impl<'a> Turn<'a> {
                 return Ok(End::Moved);
             }
             let Some(op) = code.ops.get(f.now.pc) else {
-                if !self.give_back(f) {
-                    return Ok(End::Done);
+                if let Some(end) = self.give_back(f) {
+                    return Ok(end);
                 }
                 code = self.code(f, main)?;
                 continue;
@@ -213,6 +218,11 @@ impl<'a> Turn<'a> {
                 }
                 Op::Act { action, read } => {
                     let args = f.pop_many(2)?;
+                    let args = match self.written(f, action, args, *read)? {
+                        Written::Now(args) => args,
+                        Written::Ask(id) => return Ok(End::Think(id)),
+                        Written::Nothing => continue,
+                    };
                     let (id, blocked) = self.act(action, args, *read)?;
                     self.changed(f, Undo::Act(id));
                     match (read, blocked) {
@@ -229,6 +239,11 @@ impl<'a> Turn<'a> {
                         return error("`think` needs a `Context`");
                     };
                     return self.think(&parts).map(End::Think);
+                }
+                Op::Ask(ask) => {
+                    if let Some(id) = self.think_more(ask, f)? {
+                        return Ok(End::Think(id));
+                    }
                 }
                 Op::Wait => match f.pop()? {
                     Value::Duration(ms) if ms >= 0 => return Ok(End::Wait(ms)),
@@ -271,8 +286,8 @@ impl<'a> Turn<'a> {
                     self.changed(f, Undo::Work(id));
                 }
                 Op::Return => {
-                    if !self.give_back(f) {
-                        return Ok(End::Done);
+                    if let Some(end) = self.give_back(f) {
+                        return Ok(end);
                     }
                     code = self.code(f, main)?;
                 }

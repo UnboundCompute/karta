@@ -4,10 +4,12 @@ mod any_input;
 mod code;
 #[path = "../common/mod.rs"]
 mod common;
+mod config;
 mod mistakes;
 mod models;
 mod roles;
 mod texts;
+mod tools;
 mod unsupported;
 
 use std::path::Path;

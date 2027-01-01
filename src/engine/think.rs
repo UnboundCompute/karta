@@ -3,10 +3,11 @@
 use rusqlite::params;
 
 use super::{Engine, MAX_OUT, MINUTE, Msg, Res, THINK_GRACE};
-use crate::adapters::{ModelRequest, ModelResult, Thought};
-use crate::store::json;
-use crate::turn::Question;
-use crate::value::Value;
+use crate::adapters::{ModelRequest, ModelResult, Part, Thought};
+use crate::ai::{Piece, Question, attached, spent};
+use crate::program::ModelDef;
+
+const DAY: i64 = 86_400_000;
 
 impl Engine {
     /// Starts the AI calls that are saved and not out yet. Never while a group is open, so
@@ -16,41 +17,57 @@ impl Engine {
         if free == 0 {
             return Ok(());
         }
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id, model, request FROM thinks WHERE state = 'asked' ORDER BY id",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id, request FROM thinks WHERE state = 'asked' ORDER BY id")?;
         let mut rows = stmt.query([])?;
-        let mut new: Vec<(i64, String, String)> = Vec::new();
+        let mut new: Vec<(i64, String)> = Vec::new();
         while new.len() < free
             && let Some(r) = rows.next()?
         {
             let id = r.get(0)?;
             if !self.thinks.borrow().contains_key(&id) {
-                new.push((id, r.get(1)?, r.get(2)?));
+                new.push((id, r.get(1)?));
             }
         }
-        for (id, model, question) in new {
-            self.start_think(id, model, &question)?;
+        for (id, question) in new {
+            self.start_think(id, Question::read(&question)?)?;
         }
         Ok(())
     }
 
-    fn start_think(&self, id: i64, model: String, question: &str) -> Res<()> {
-        let Question { role, parts } = Question::read(question)?;
+    fn start_think(&self, id: i64, question: Question) -> Res<()> {
         // The newest program decides where a model runs, also for work that began before it.
         // One that is gone fails at once, so its time does not matter.
-        let models = &self.newest().models;
-        let limit = models.iter().find(|m| m.name == model);
-        let until = self.now() + limit.map_or(MINUTE, |m| m.timeout) + THINK_GRACE;
+        let (kind, def) = self.asks(id)?;
+        let limit = def.as_ref().map_or(MINUTE, |m| m.timeout);
+        let until = self.now() + limit + THINK_GRACE;
+        self.thinks.borrow_mut().insert(id, until);
+        if let Some(why) = self.spent_all(&kind)? {
+            let _ = self
+                .back
+                .send(Msg::Thought(id, ModelResult::Failed(why).into()));
+            return Ok(());
+        }
+        let parts = question.parts.iter().map(|p| {
+            Ok(match p {
+                Piece::Text(t) => Part::Text(t.clone()),
+                Piece::File(f) => Part::File(attached(&self.conn, f)?),
+            })
+        });
         let request = ModelRequest {
             id,
-            model,
-            role,
-            parts,
+            model: def.map(|m| m.name).unwrap_or_default(),
+            agent: kind,
+            role: question.role.clone(),
+            parts: parts.collect::<Res<_>>()?,
+            answer: question.answer.clone(),
+            tools: question.tools.clone(),
+            rounds: crate::ai::rounds(&self.conn, id)?,
         };
-        self.thinks.borrow_mut().insert(id, until);
-        let (ai, back, hook) = (
+        let (ai, chat, back, hook) = (
             self.options.model.clone(),
+            self.options.chat.clone(),
             self.back.clone(),
             self.options.hook.clone(),
         );
@@ -61,54 +78,70 @@ impl Engine {
         self.launch(Msg::Thought(id, failed.into()), move || {
             let hook = |what: &str| hook.iter().for_each(|h| h(what));
             hook("before asking the AI");
-            let thought = ai.think(&request);
+            let thought = match &question.live {
+                Some(to) => {
+                    let mut live = |text: Option<&str>| chat.live(to, id, text);
+                    let thought = ai.think_live(&request, &mut live);
+                    chat.live_end(id);
+                    thought
+                }
+                None => ai.think(&request),
+            };
             hook("after asking the AI");
             let _ = back.send(Msg::Thought(id, thought));
         });
         Ok(())
     }
 
-    /// Saves the answer and gives it to its work in one step, so an answer that was saved is
-    /// never asked for again. An answer for cancelled work is thrown away, but what it used is
-    /// still counted.
-    pub(super) fn finish_think(&self, id: i64, thought: &Thought) -> Res<()> {
-        let value = match &thought.result {
-            ModelResult::Answer(t) => Value::variant("Answer", Some(Value::Text(t.clone()))),
-            ModelResult::Refused => Value::variant("Refused", None),
-            ModelResult::Cut => Value::variant("Cut", None),
-            ModelResult::Invalid => Value::variant("Invalid", None),
-            ModelResult::Failed(why) => Value::variant("Failed", Some(Value::Text(why.clone()))),
+    /// The kind of agent that asks, and the model that answers it.
+    fn asks(&self, id: i64) -> Res<(String, Option<ModelDef>)> {
+        let sql = "SELECT a.kind FROM thinks t LEFT JOIN work w ON w.id = t.work
+                   JOIN agents a ON a.id = COALESCE(t.agent, w.agent) WHERE t.id = ?1";
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let kind: String = stmt.query_row([id], |r| r.get(0))?;
+        let def = self.options.settings.model_of(&self.newest(), &kind);
+        Ok((kind, def))
+    }
+
+    /// Says why no AI call may start, if the writer set a limit of money for a day and it is
+    /// reached. Days are those of UTC. Calls that are out already still add to the sum.
+    fn spent_all(&self, kind: &str) -> Res<Option<String>> {
+        let settings = &self.options.settings;
+        let common = settings.common.limits.ai_cost_per_day;
+        let own = settings.limits(kind).ai_cost_per_day;
+        let now = self.now();
+        let today = now - now.rem_euclid(DAY);
+        let full = |most: Option<i64>, kind| -> Res<bool> {
+            Ok(match most {
+                Some(most) => spent(&self.conn, today, kind)? >= most,
+                None => false,
+            })
         };
+        if full(common, None)? || (own != common && full(own, Some(kind))?) {
+            return Ok(Some("The limit `ai_cost_per_day` is reached".into()));
+        }
+        Ok(None)
+    }
+
+    /// Saves the answer and what follows from it in one step, so an answer that was saved is
+    /// never asked for again. What it used is counted even if nobody waits for it any more.
+    pub(super) fn finish_think(&self, id: i64, thought: &Thought) -> Res<()> {
+        let (_, def) = self.asks(id)?;
+        let newest = self.newest();
         self.write("an AI answer", |desk| {
             if let Some(used) = thought.usage {
+                let cost = def
+                    .as_ref()
+                    .and_then(|m| desk.settings.cost(m, used.input, used.output));
+                let model = def.map(|m| m.name).unwrap_or_default();
                 desk.tx
                     .prepare_cached(
-                        "INSERT INTO usage SELECT id, model, ?2, ?3, ?4 FROM thinks WHERE id = ?1",
+                        "INSERT INTO usage (think, model, at, input, output, cost)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     )?
-                    .execute(params![id, desk.now, used.input, used.output])?;
+                    .execute(params![id, model, desk.now, used.input, used.output, cost])?;
             }
-            let n = desk
-                .tx
-                .prepare_cached(
-                    "UPDATE thinks SET state = 'answered', answer = ?2
-                     WHERE id = ?1 AND state = 'asked'",
-                )?
-                .execute(params![id, json(&value)])?;
-            let (work, agent, frame): (i64, i64, Option<String>) = desk
-                .tx
-                .prepare_cached(
-                    "SELECT w.id, w.agent, w.frame FROM thinks t JOIN work w ON w.id = t.work
-                     WHERE t.id = ?1",
-                )?
-                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-            // The program may pass over a bad result in silence, so there is always a trace.
-            if n > 0 && !matches!(thought.result, ModelResult::Answer(_)) {
-                desk.log(agent, &format!("An AI call {}", value.ending()))?;
-            }
-            match frame {
-                Some(frame) if n > 0 => desk.resume(work, &frame, value, "ready"),
-                _ => desk.log(agent, "A late AI answer was thrown away"),
-            }
+            desk.take_answer(&newest, id, &thought.result)
         })
     }
 }

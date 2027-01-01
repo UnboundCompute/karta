@@ -1,7 +1,7 @@
 //! The gate: every action passes here when it is asked for, just before it is sent, and
 //! before it is sent again. The rules are always those of the newest program.
 
-use crate::program::{Program, Rule, hash};
+use crate::program::{Op, Program, Rule, hash};
 use crate::store::{EngineError, Fault, json, unjson};
 use crate::turn::{Counting, Frame, Turn, Who};
 use crate::value::Value;
@@ -92,6 +92,24 @@ impl Asked<'_> {
         }
     }
 
+    /// Is the condition true now and for as long as the program and the settings stay? Only
+    /// what cannot change or depend on the inputs counts.
+    fn always(&self, rule: &Rule, inside: bool, wanted: bool) -> Res<bool> {
+        let changes = |op: &Op| match op {
+            Op::Data { .. } | Op::Count { .. } | Op::Now => true,
+            Op::Load(slot) => rule.inputs.contains(&Some(*slot)),
+            _ => false,
+        };
+        if rule.cond.ops.iter().any(changes) {
+            return Ok(false);
+        }
+        let now = Try {
+            at: self.desk.now,
+            zero: false,
+        };
+        Ok(self.matches(rule, inside, now, None)? == Ok(wanted))
+    }
+
     /// Why a ban that matches does so: `Limit(Some(time))`, `Limit(None)` or `Rule`.
     fn reason(&self, rule: &Rule, inside: bool) -> Res<Why> {
         let now = self.desk.now;
@@ -143,23 +161,19 @@ enum Why {
     Rule,
 }
 
-/// Gives `None` if the action may go on, or the reason why it is blocked.
-///
-/// `itself` is the action if it is saved already, so that it does not count itself.
-pub fn check(
-    desk: &Desk,
-    program: &Program,
+fn asked<'a>(
+    desk: &'a Desk<'a>,
+    program: &'a Program,
     agent: i64,
-    kind: &str,
-    action: &str,
-    inputs: &[(String, Value)],
+    kind: &'a str,
+    inputs: &'a [(String, Value)],
     itself: Option<i64>,
-) -> Res<Option<Value>> {
+) -> Res<Asked<'a>> {
     let (key, start): (String, String) = desk
         .tx
         .prepare_cached("SELECT key, start FROM agents WHERE id = ?1")?
         .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let asked = Asked {
+    Ok(Asked {
         desk,
         program,
         who: Who {
@@ -173,7 +187,49 @@ pub fn check(
         start: unjson(&start)?,
         inputs,
         itself,
-    };
+    })
+}
+
+/// Can this tool never pass for this agent, whatever its inputs are? Then the AI does not
+/// see it.
+pub fn hides(desk: &Desk, program: &Program, agent: i64, kind: &str, tool: &str) -> Res<bool> {
+    let asked = asked(desk, program, agent, kind, &[], None)?;
+    let own = program.agent(kind).map_or(&[][..], |a| &a.rules);
+    let mut allows = own
+        .iter()
+        .filter(|r| r.allow && r.action == tool)
+        .peekable();
+    if allows.peek().is_some() {
+        let mut open = false;
+        for rule in allows {
+            open = open || !asked.always(rule, true, false)?;
+        }
+        if !open {
+            return Ok(true);
+        }
+    }
+    let own = own.iter().filter(|r| !r.allow).map(|r| (r, true));
+    for (rule, inside) in own.chain(program.forbids.iter().map(|r| (r, false))) {
+        if rule.action == tool && asked.always(rule, inside, true)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Gives `None` if the action may go on, or the reason why it is blocked.
+///
+/// `itself` is the action if it is saved already, so that it does not count itself.
+pub fn check(
+    desk: &Desk,
+    program: &Program,
+    agent: i64,
+    kind: &str,
+    action: &str,
+    inputs: &[(String, Value)],
+    itself: Option<i64>,
+) -> Res<Option<Value>> {
+    let asked = asked(desk, program, agent, kind, inputs, itself)?;
     let now = Try {
         at: desk.now,
         zero: false,
@@ -193,7 +249,12 @@ pub fn check(
             break;
         }
     }
-    if !allowed {
+    // Without any `allow` a tool is free to use.
+    let is_tool = program
+        .agent(kind)
+        .is_some_and(|a| a.tools.iter().any(|t| t.name == action));
+    let limited = own.iter().any(|r| r.allow && r.action == action);
+    if !allowed && (limited || !is_tool) {
         return Ok(Some(Value::variant("Rule", None)));
     }
     let bans = own
@@ -216,4 +277,15 @@ pub fn check(
         Why::Never => Value::variant("Limit", Some(Value::none())),
         Why::Rule => Value::variant("Rule", None),
     }))
+}
+
+/// Does a rule on this action look at its input of this place?
+pub fn reads(program: &Program, kind: &str, action: &str, place: usize) -> bool {
+    let own = program.agent(kind).map_or(&[][..], |a| &a.rules);
+    let mut rules = own.iter().chain(&program.forbids);
+    rules.any(|r| {
+        let slot = r.inputs.get(place).copied().flatten();
+        let loads = |op: &Op| matches!(op, Op::Load(s) if Some(*s) == slot);
+        r.action == action && slot.is_some() && r.cond.ops.iter().any(loads)
+    })
 }

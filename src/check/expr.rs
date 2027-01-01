@@ -5,7 +5,7 @@ use super::words::{a, capital};
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::parser::unit_ms;
+use crate::parser::{CHAT, ROLE, unit_ms};
 use crate::program::*;
 use crate::value::{Type, Value};
 
@@ -28,6 +28,13 @@ impl Checker<'_> {
     }
 
     pub(super) fn showable(&mut self, t: &Type, span: Span) {
+        if *t == Type::Stream {
+            self.wrong_hint(
+                span,
+                "A text that is still being written can only be sent",
+                "Use `think<Text>` to get the whole text first",
+            );
+        }
         if matches!(
             t,
             Type::Unit | Type::Context | Type::Think(_) | Type::Action(_)
@@ -198,6 +205,15 @@ impl Checker<'_> {
             return ty;
         }
         match n {
+            ROLE if self.agent.as_ref().is_none_or(|a| !a.has_role) => {
+                self.op(Op::Const(Value::Context(vec![])));
+                Type::Context
+            }
+            ROLE => self.name("role", span),
+            CHAT => {
+                self.op(Op::Chat);
+                Type::Context
+            }
             "now" => {
                 self.op(Op::Now);
                 self.notes(does::NOW);
@@ -229,6 +245,10 @@ impl Checker<'_> {
             _ => {
                 if let Some(t) = self.variant(span, None, n, None) {
                     return t;
+                }
+                if self.settings.groups.contains_key(n) {
+                    self.op(Op::Group(n.into()));
+                    return Type::list(Type::Person);
                 }
                 self.op(Op::Const(Value::Unit));
                 if self.find_fn(n).is_some() {
@@ -267,6 +287,9 @@ impl Checker<'_> {
         if let Some(t) = self.named_type(of) {
             let t = self.variant(name.span, Some(t), &name.text, None);
             return t.unwrap_or(Type::Any);
+        }
+        if matches!(&of.kind, ExprKind::Name(n) if n == "Config" && self.find_var(n).is_none()) {
+            return self.config(name);
         }
         if let Some(table) = self.as_data(of) {
             self.reads_data(of.span);

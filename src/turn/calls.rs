@@ -4,7 +4,7 @@
 //! pause anywhere, be saved with everything that waits for it, and go on after a crash.
 
 use super::frame::{Call, Frame};
-use super::{Res, Turn, error};
+use super::{End, Res, Turn, error};
 use crate::program::{Code, FIRST_SLOT, Fun, KEY_SLOT, Program, START_SLOT};
 use crate::value::Value;
 
@@ -88,17 +88,18 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
-    /// Ends the call that runs now. False if nothing waits for it, so that all is done.
-    pub(super) fn give_back(&mut self, f: &mut Frame) -> bool {
+    /// Ends the call that runs now. Gives a reason to stop if the code below must not go on:
+    /// because there is none, or because the engine made this call.
+    pub(super) fn give_back(&mut self, f: &mut Frame) -> Option<End> {
         let Some(caller) = f.callers.pop() else {
-            return false;
+            return Some(End::Done);
         };
-        let v = match (f.result(), f.now.guard) {
-            (v, Some(_)) => Value::variant("Done", Some(v)),
-            (v, None) => v,
-        };
+        let (v, guard) = (f.result(), f.now.guard);
         f.now = caller;
+        if guard.is_some() {
+            return Some(End::Given(Value::variant("Done", Some(v))));
+        }
         f.push(v);
-        true
+        None
     }
 }

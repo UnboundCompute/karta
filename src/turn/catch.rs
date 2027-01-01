@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::frame::Frame;
 use super::undo::Undo;
-use super::{Res, Turn, error};
+use super::{End, Res, Turn, error};
 use crate::value::Value;
 
 /// A `try` that is open.
@@ -43,9 +43,9 @@ impl Frame {
 }
 
 impl<'a> Turn<'a> {
-    /// Calls a function on top of the work that is paused or running, for the engine itself.
-    /// The work goes on with `Done(value)` or `Failed(why)` on its stack, and never fails by
-    /// this call. What a failed call has changed is taken back.
+    /// Calls a function on top of work that is paused, for the engine itself. The run ends
+    /// with `End::Given`, holding `Done(value)` or `Failed(why)`, and the work is then as it was
+    /// before the call. What a failed call has changed is taken back.
     pub fn call_guarded(&mut self, f: &mut Frame, func: usize, inputs: Vec<Value>) -> Res<()> {
         self.call(f, func, inputs)?;
         f.now.guard = Some(f.changes);
@@ -63,8 +63,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Finds the innermost place that handles this failure and makes the frame go on there.
-    /// Without one, the failure comes back.
-    pub(super) fn caught(&mut self, f: &mut Frame, why: String) -> Res<()> {
+    /// Without one, the failure comes back. Gives a reason to stop if the engine handles it.
+    pub(super) fn caught(&mut self, f: &mut Frame, why: String) -> Res<Option<End>> {
         loop {
             if let Some(m) = f.now.tries.pop() {
                 self.go_back(f, m.changes)?;
@@ -72,7 +72,7 @@ impl<'a> Turn<'a> {
                 f.now.locals.truncate(m.inner);
                 f.now.pc = m.to;
                 f.push(Value::Record(vec![("why".into(), Value::Text(why))]));
-                return Ok(());
+                return Ok(None);
             }
             let guard = f.now.guard;
             let Some(caller) = f.callers.pop() else {
@@ -81,8 +81,8 @@ impl<'a> Turn<'a> {
             f.now = caller;
             if let Some(changes) = guard {
                 self.go_back(f, changes)?;
-                f.push(Value::variant("Failed", Some(Value::Text(why))));
-                return Ok(());
+                let why = Value::variant("Failed", Some(Value::Text(why)));
+                return Ok(Some(End::Given(why)));
             }
         }
     }

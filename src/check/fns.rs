@@ -27,6 +27,8 @@ pub(super) struct FnInfo<'a> {
     /// `total`, `Shop.total` for one of an agent, `Cart.total` for one of a type.
     pub name: String,
     pub params: Vec<Param<'a>>,
+    /// Set for a tool, which only the AI calls.
+    pub tool: bool,
     pub gives: Type,
     pub does: u8,
     pub calls: Vec<usize>,
@@ -71,6 +73,7 @@ impl<'a> Checker<'a> {
         self.fns.push(FnInfo {
             name,
             params,
+            tool: false,
             gives,
             does: 0,
             calls: Vec::new(),
@@ -116,6 +119,9 @@ impl<'a> Checker<'a> {
             }
             for (key, d) in &w.data {
                 of.extend(self.data_fns(format!("{agent}.{}", d.name.text), key, d));
+            }
+            for (key, t) in &w.tools {
+                of.push(self.add_tool(agent, key, t));
             }
             own.push(of);
         }

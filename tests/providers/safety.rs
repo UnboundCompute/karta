@@ -1,5 +1,6 @@
 //! Where a key may go, and where it must never show.
 
+use karta::settings::Settings;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
@@ -94,7 +95,7 @@ agent Helper(person: Person) uses model Main {
     // Only for models that are used.
     let given = |value: &'static str| {
         let program = &program;
-        Providers::new(program, move |name| {
+        Providers::new(program, &Settings::default(), move |name| {
             assert_eq!(name, "SOME_KEY");
             Some(value.into())
         })
@@ -107,11 +108,16 @@ agent Helper(person: Person) uses model Main {
         odd.contains("SOME_KEY") && !odd.contains("odd key"),
         "{odd}"
     );
-    let missing = Providers::new(&program, |_| None).err().unwrap();
+    let missing = Providers::new(&program, &Settings::default(), |_| None)
+        .err()
+        .unwrap();
     assert!(missing.contains("SOME_KEY is not set"));
     // Work from an older program may ask for a model that is gone.
-    let models = Providers::new(&program, |_| Some(KEY.into())).ok().unwrap();
+    let models = Providers::new(&program, &Settings::default(), |_| Some(KEY.into()))
+        .ok()
+        .unwrap();
     let mut gone = request("", &["Hi"]);
     gone.model = "Old".into();
+    gone.agent = "Gone".into();
     assert!(why(&models.think(&gone)).contains("`Old`"));
 }

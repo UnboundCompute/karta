@@ -156,24 +156,7 @@ impl Parser {
             Some("work") => {
                 self.next();
                 let name = self.name("a name for this work")?;
-                self.need("(")?;
-                let mut params = Vec::new();
-                while !self.is(")") {
-                    let n = self.name("the name of an input")?;
-                    if !self.is(":") {
-                        let span = n.span;
-                        return self.error(
-                            Diag::new(span, format!("The input `{}` has no type", n.text))
-                                .hint(format!("Write `{}: Text`, for example", n.text)),
-                        );
-                    }
-                    self.next();
-                    params.push((n, self.type_name()?));
-                    if !self.eat(",") {
-                        break;
-                    }
-                }
-                self.need(")")?;
+                let params = self.params()?;
                 let body = self.block()?;
                 agent.works.push(Work { name, params, body });
             }
@@ -181,6 +164,11 @@ impl Parser {
                 let f = self.fun()?;
                 agent.fns.push(f);
             }
+            Some("tool") => {
+                let tool = self.tool()?;
+                agent.tools.push(tool);
+            }
+            Some("reply") => self.reply(agent)?,
             Some("parts") => {
                 self.next();
                 loop {
@@ -198,11 +186,34 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `fn` or `parts`",
+                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `fn`, `tool`, `reply` or `parts`",
                 );
             }
         }
         Ok(())
+    }
+
+    /// The inputs of work or of a tool, with their types.
+    pub(super) fn params(&mut self) -> Res<Vec<(Name, TypeName)>> {
+        self.need("(")?;
+        let mut params = Vec::new();
+        while !self.is(")") {
+            let n = self.name("the name of an input")?;
+            if !self.is(":") {
+                let span = n.span;
+                return self.error(
+                    Diag::new(span, format!("The input `{}` has no type", n.text))
+                        .hint(format!("Write `{}: Text`, for example", n.text)),
+                );
+            }
+            self.next();
+            params.push((n, self.type_name()?));
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        Ok(params)
     }
 
     fn event_pattern(&mut self) -> Res<EventPattern> {

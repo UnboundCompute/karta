@@ -14,6 +14,7 @@ aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"]
 httparse = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
+saphyr-parser = "0.5.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Names program versions, and lets counts compare action inputs without keeping their text.

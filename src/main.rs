@@ -7,6 +7,7 @@ use karta::diag::{Source, clean};
 use karta::engine::{self, Handle, Options};
 use karta::model::{self, Providers};
 use karta::program::Program;
+use karta::settings::Settings;
 use karta::value::show_time;
 use karta::web::{self, About};
 use karta::webchat::{self, No, WebChat};
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-const PORT: u16 = 8420;
+mod print;
 
 const USAGE: &str = "Usage:
   karta check FILE              find mistakes, and list the rules
@@ -33,7 +34,7 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         ["check", file] => check_file(Path::new(file)),
         ["run", rest @ ..] => run_options(rest).and_then(run),
-        ["reports", "--db", db] => reports(Path::new(db)),
+        ["reports", "--db", db] => print::reports(Path::new(db)),
         ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
             Ok(())
@@ -49,7 +50,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn load(path: &Path) -> Result<Program, String> {
+/// The program and the settings next to it.
+fn load(path: &Path) -> Result<(Program, Settings), String> {
     let shown = path.display();
     let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
     let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not plain UTF-8 text"))?;
@@ -61,15 +63,18 @@ fn load(path: &Path) -> Result<Program, String> {
         Some(p) if p != Path::new("") => p,
         _ => Path::new("."),
     };
-    check::compile(&source, folder).map_err(|errors| {
+    let settings = Settings::load(folder)?;
+    let program = check::compile_with(&source, folder, &settings).map_err(|errors| {
         let n = errors.len();
         let plural = if n == 1 { "" } else { "s" };
         format!("{}\n{n} mistake{plural} found", source.render_all(&errors))
-    })
+    })?;
+    settings.check(&program)?;
+    Ok((program, settings))
 }
 
 fn check_file(path: &Path) -> Result<(), String> {
-    let program = load(path)?;
+    let (program, _) = load(path)?;
     println!("{} is correct.", path.display());
     let first = |text: &str| {
         let line = text.lines().next().unwrap_or("").trim_end();
@@ -106,7 +111,7 @@ struct Run {
 }
 
 struct Web {
-    port: u16,
+    port: Option<u16>,
     people: Option<Vec<String>>,
 }
 
@@ -140,12 +145,10 @@ fn run_options(args: &[&str]) -> Result<Run, String> {
         return Err("--port and --people only work together with --web".into());
     }
     let web = if is_web {
-        let port = match port {
-            None => PORT,
-            Some(p) => p
-                .parse()
-                .map_err(|_| "--port must be a number from 0 to 65535")?,
-        };
+        let port = port
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| "--port must be a number from 0 to 65535")?;
         let people = people
             .map(webchat::names)
             .transpose()
@@ -163,12 +166,13 @@ fn run_options(args: &[&str]) -> Result<Run, String> {
 
 fn run(options: Run) -> Result<(), String> {
     let path = &options.file;
-    let program = load(path)?;
+    let (program, settings) = load(path)?;
+    let settings = Arc::new(settings);
     // Before anything else, so that no message is taken that could not be answered.
-    let models = Providers::new(&program, |name| std::env::var_os(name))?;
+    let models = Providers::new(&program, &settings, |name| std::env::var_os(name))?;
     let mut hosts = Vec::new();
     let mut names = Vec::new();
-    for m in model::used(&program) {
+    for m in model::used(&program, &settings) {
         let key = m
             .key
             .as_ref()
@@ -194,8 +198,8 @@ fn run(options: Run) -> Result<(), String> {
             chat,
             model: models,
             clock,
+            settings: settings.clone(),
             full_sync: true,
-            limits: karta::turn::Limits::default(),
             hook: None,
         };
         let handle =
@@ -217,17 +221,25 @@ fn run(options: Run) -> Result<(), String> {
             let idle = handle.idle();
             (handle.stop(), idle.ok().and_then(|i| i.next))
         }
-        Some(options) => {
+        Some(mut options) => {
+            options.port = options.port.or(Some(settings.port));
+            if options.people.is_none() && !settings.people.is_empty() {
+                let all: Vec<&str> = settings.people.keys().map(|n| &**n).collect();
+                let people = webchat::names(&all.join(","));
+                options.people =
+                    Some(people.map_err(|why| format!("`people` in config.yaml is wrong: {why}"))?);
+            }
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             let about = About {
                 file: file.into_owned(),
                 models: names,
+                settings: settings.clone(),
             };
             (run_web(options, &db, about, start)?, None)
         }
     };
     let conn = store::read_only(&db).map_err(|e| e.to_string())?;
-    print_usage(&conn, started).map_err(|e| e.to_string())?;
+    print::usage(&conn, started).map_err(|e| e.to_string())?;
     stopped.map_err(|e| format!("Stopped, because {e}"))?;
     if let Some(t) = next {
         println!(
@@ -276,7 +288,7 @@ fn run_web(
     about: About,
     start: impl FnOnce(Arc<dyn Chat>) -> Result<Handle, String>,
 ) -> Result<Result<(), store::EngineError>, String> {
-    let listener = web::listen(options.port)?;
+    let listener = web::listen(options.port.unwrap_or_default())?;
     let mut file = db.as_os_str().to_owned();
     // Ends like the other files that SQLite keeps next to the main one.
     file.push("-chat");
@@ -317,62 +329,4 @@ fn run_web(
         Ok(result) => result,
         Err(_) => Err(store::EngineError::Other("the chat broke".into())),
     }))
-}
-
-fn print_usage(conn: &store::Connection, since: i64) -> Result<(), store::EngineError> {
-    let mut stmt = conn.prepare(
-        "SELECT model, COUNT(*), SUM(input), SUM(output) FROM usage WHERE at >= ?1
-         GROUP BY model ORDER BY model",
-    )?;
-    let mut rows = stmt.query([since])?;
-    let mut any = false;
-    while let Some(r) = rows.next()? {
-        any = true;
-        let (model, calls): (String, i64) = (r.get(0)?, r.get(1)?);
-        let (input, output): (i64, i64) = (r.get(2)?, r.get(3)?);
-        let plural = if calls == 1 { "" } else { "s" };
-        println!(
-            "Model {} used {input} tokens in and {output} out, in {calls} call{plural}.",
-            clean(&model)
-        );
-    }
-    if !any {
-        println!("No AI tokens were counted.");
-    }
-    Ok(())
-}
-
-fn reports(db: &Path) -> Result<(), String> {
-    let fail = |e: &dyn std::fmt::Display| format!("Cannot read {}: {e}", db.display());
-    if !db.is_file() {
-        return Err(format!("There is no file {}", db.display()));
-    }
-    let conn = store::read_only(db).map_err(|e| fail(&e))?;
-    let mut stmt = conn
-        .prepare("SELECT at, agent, text FROM reports WHERE NOT log ORDER BY id")
-        .map_err(|e| fail(&e))?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(|e| fail(&e))?;
-    let mut any = false;
-    for row in rows {
-        let (at, agent, text) = row.map_err(|e| fail(&e))?;
-        any = true;
-        let agent = if agent.is_empty() {
-            String::new()
-        } else {
-            format!("{agent}: ")
-        };
-        println!("{}  {}{}", show_time(at), clean(&agent), clean(&text));
-    }
-    if !any {
-        println!("Nothing was reported.");
-    }
-    Ok(())
 }

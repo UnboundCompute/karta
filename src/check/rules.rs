@@ -97,7 +97,9 @@ impl Checker<'_> {
         self.begin(Place::Rule);
         let mut inputs = Vec::new();
         let action = &r.action.text;
-        match action_inputs(action).filter(|_| self.used.contains(action)) {
+        let known = action_inputs(action).filter(|_| self.used.contains(action));
+        let known = known.map(|all| all.into_iter().map(|(n, t)| (n.to_string(), t)).collect());
+        match known.or_else(|| self.tool_inputs(action)) {
             None => {
                 self.unknown(r.action.span, action, "action");
                 for n in r.params.iter().flatten().flatten() {
@@ -107,7 +109,8 @@ impl Checker<'_> {
             Some(expected) => {
                 if let Some(params) = &r.params {
                     if params.len() != expected.len() {
-                        self.input_count(r.action.span, action, &expected, params.len());
+                        let all: Vec<_> = expected.iter().map(|(n, t)| (&**n, t.clone())).collect();
+                        self.input_count(r.action.span, action, &all, params.len());
                     }
                     for (i, p) in params.iter().enumerate() {
                         let ty = expected.get(i).map_or(Type::Any, |(_, t)| t.clone());

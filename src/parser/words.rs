@@ -31,7 +31,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("suppress", "`suppress` is"),
     ("asker", "Rules about who asked, with `asker`, are"),
     ("forget", "`forget` is"),
-    ("stream", "Streams are"),
 ];
 
 pub fn unsupported(word: &str) -> Option<String> {
@@ -62,7 +61,8 @@ pub const TOP_WORDS: &[&str] = &[
 ];
 pub(super) const AGENT_WORDS: &[&str] = &[
     "starts", "receives", "role", "data", "allow", "forbid", "case", "on", "work", "judge", "goal",
-    "budget", "whenever", "every", "parts", "deadline", "end", "fn", "let", "trusted",
+    "budget", "whenever", "every", "parts", "deadline", "end", "fn", "let", "trusted", "tool",
+    "reply",
 ];
 
 /// Milliseconds in one of a unit of time.

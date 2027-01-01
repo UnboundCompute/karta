@@ -25,6 +25,7 @@ impl Checker<'_> {
         };
         let func = self.fns.len();
         self.fns.push(FnInfo {
+            tool: false,
             // No name of the program can have a space.
             name: "parallel for".into(),
             params: vec![Param {

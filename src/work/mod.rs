@@ -4,11 +4,14 @@
 
 mod cancel;
 
+use std::sync::atomic::AtomicBool;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::program::Program;
+use crate::settings::Settings;
 use crate::store::{EngineError, json, unjson, write_report};
-use crate::turn::{Frame, Watch, WorkRef};
+use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
 
 type Res<T> = Result<T, EngineError>;
@@ -39,7 +42,9 @@ pub struct Desk<'a> {
     pub tx: &'a Connection,
     pub programs: &'a dyn Programs,
     pub now: i64,
-    pub watch: Watch<'a>,
+    /// Set from outside when long code must end.
+    pub stop: &'a AtomicBool,
+    pub settings: &'a Settings,
 }
 
 struct ActionRow {

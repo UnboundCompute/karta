@@ -33,9 +33,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::adapters::{Chat, Clock, Incoming, Model, SendResult, Thought};
 use crate::program::{FORMAT, OLDEST_FORMAT, Program};
+use crate::settings::Settings;
 use crate::store;
 use crate::store::{EngineError, json, unjson};
-use crate::turn::Limits;
 use crate::work::Programs;
 use group::Group;
 
@@ -45,10 +45,6 @@ const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
 
-/// `send` of the built-in chat is `within 10.seconds, keyed 24.hours`.
-pub const SEND_WITHIN: i64 = 10 * SECOND;
-/// A little less than the 24 hours of the key, so that a late attempt still arrives in time.
-pub const RESEND_FOR: i64 = 24 * HOUR - 10 * MINUTE;
 /// Waited after the time limit of a model, which should have given up by itself by then.
 pub const THINK_GRACE: i64 = 5 * SECOND;
 pub const HOLD_FOR: i64 = HOUR;
@@ -66,9 +62,8 @@ pub struct Options {
     pub clock: Arc<dyn Clock>,
     /// Ask the disk itself to finish each write. Slower, and only matters if power is lost.
     pub full_sync: bool,
-    /// Limits of a turn. None by default.
-    pub limits: Limits,
     pub hook: Option<Hook>,
+    pub settings: Arc<Settings>,
 }
 
 /// What is left when nothing can be done right now.

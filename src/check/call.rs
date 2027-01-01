@@ -1,7 +1,7 @@
-//! Calls by name: actions, `think` and `count`.
+//! Calls by name: actions and `count`.
 
 use super::fns::does;
-use super::words::{a, plural};
+use super::words::plural;
 use super::{Checker, Place, action_inputs};
 use crate::ast::*;
 use crate::diag::Span;
@@ -70,6 +70,7 @@ impl Checker<'_> {
                     }
                     Type::Context
                 }
+                "Image" | "File" => self.file_value(span, n, args),
                 "Some" => {
                     let args = self.plain(args);
                     let t = match args.as_slice() {
@@ -122,6 +123,13 @@ impl Checker<'_> {
                     self.op(Op::Const(Value::Unit));
                     if self.find_data(n).is_some() || self.used.contains(n) {
                         return self.wrong(f.span, format!("`{n}` cannot be called"));
+                    }
+                    if self.find_tool(n).is_some() {
+                        return self.wrong_hint(
+                            f.span,
+                            format!("`{n}` is a tool, and only the AI calls it"),
+                            format!("Give it to the AI: `think<Text>(Context(...), tools: [{n}])`"),
+                        );
                     }
                     let works = self.agent.iter().flat_map(|a| &a.works);
                     if works.clone().any(|(w, _)| w == n) {
@@ -182,6 +190,12 @@ impl Checker<'_> {
             let (n, ty) = inputs
                 .get(i)
                 .map_or(("this", Type::Any), |(n, t)| (n, t.clone()));
+            if let ("text", ExprKind::Think(of, args)) = (n, &e.kind)
+                && of.name.text == "Stream"
+            {
+                self.think(e.span, of, args);
+                continue;
+            }
             self.want(e, &ty, &format!("The input `{n}`"));
         }
         self.op(Op::Act {
@@ -193,50 +207,6 @@ impl Checker<'_> {
         } else {
             Type::Unit
         }
-    }
-
-    pub(super) fn think(&mut self, span: Span, ty: &TypeName, args: &[Arg]) -> Type {
-        self.pauses(span, "think");
-        self.notes(does::THINK);
-        if self.agent.as_ref().is_some_and(|a| !a.has_model) {
-            self.wrong_hint(
-                span,
-                "This agent uses no model, so it cannot `think`",
-                "Add `uses model Main` after the agent's key",
-            );
-        }
-        if self.type_of(ty) != Type::Text {
-            self.wrong_hint(
-                ty.name.span,
-                "Only `think<Text>` is supported for now",
-                "Ask for a text",
-            );
-        }
-        for n in args.iter().filter_map(|a| a.name.as_ref()) {
-            let what = match n.text.as_str() {
-                "tools" => "Giving tools to the AI is not supported yet".into(),
-                "max" => "Spending limits are not supported yet".into(),
-                other => format!("`think` has no input called `{other}`"),
-            };
-            self.wrong(n.span, what);
-        }
-        match args.iter().filter(|a| a.name.is_none()).collect::<Vec<_>>()[..] {
-            [arg] => {
-                let t = self.expr(&arg.value);
-                if !t.fits(&Type::Context) {
-                    self.wrong_hint(
-                        arg.value.span,
-                        format!("`think` takes a `Context`, not {}", a(&t)),
-                        "Write `think<Text>(Context(role, ...))`",
-                    );
-                }
-            }
-            _ => {
-                self.wrong(span, "`think` takes one `Context`");
-            }
-        }
-        self.op(Op::Think);
-        Type::Think(Box::new(Type::Text))
     }
 
     fn count(&mut self, span: Span, args: &[Arg]) -> Type {

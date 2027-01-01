@@ -85,15 +85,17 @@ impl Engine {
             };
             let mut turn = Turn::new(desk, &program, &newest, Some(who));
             let end = turn.run_part(code, &mut frame, bytes)?;
-            let (state, until, think, action) = match end {
+            let (state, until, think, action) = match &end {
                 End::Cancelled => ("cancelled", None, None, None),
                 End::Done => ("done", None, None, None),
                 End::Again => ("ready", None, None, None),
                 End::Moved => ("moved", None, None, None),
+                // The AI call that it waits for goes on.
+                End::Given(_) => ("thinking", None, None, None),
                 End::Branches => ("branching", None, None, None),
-                End::Think(t) => ("thinking", None, Some(t), None),
-                End::Act(a) => ("acting", None, None, Some(a)),
-                End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(ms)), None, None),
+                End::Think(t) => ("thinking", None, Some(*t), None),
+                End::Act(a) => ("acting", None, None, Some(*a)),
+                End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(*ms)), None, None),
             };
             if parent.is_some() && matches!(end, End::Done | End::Cancelled) {
                 let result = match end {
@@ -115,8 +117,14 @@ impl Engine {
                 )?
                 .execute(params![id, state, frame, until, think, action])?;
             turn.touched.push(name.clone());
-            self.settle_all(desk, agent, turn.touched)?;
-            Ok(())
+            let touched = turn.touched;
+            if end == End::Cancelled {
+                desk.drop_thinks(id)?;
+            }
+            if let End::Given(result) = end {
+                desk.end_call(&newest, id, result)?;
+            }
+            Ok(self.settle_all(desk, agent, touched)?)
         });
         match result {
             Ok(()) => {}
@@ -130,11 +138,12 @@ impl Engine {
                     return desk.end_branch(id, agent, &failed(&why));
                 }
                 desk.forget(id)?;
+                desk.drop_thinks(id)?;
                 desk.tx
                     .prepare_cached("UPDATE work SET state = 'failed', frame = NULL WHERE id = ?1")?
                     .execute([id])?;
-                desk.report(agent, &format!("The work `{name}` stopped: {why}"))?;
-                desk.settle(agent, &name)
+                desk.settle(agent, &name)?;
+                desk.report(agent, &format!("The work `{name}` stopped: {why}"))
             })?,
         }
         Ok(true)

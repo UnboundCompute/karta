@@ -1,12 +1,14 @@
 //! The edges of the engine: a chat service, an AI model and a clock, each behind a trait, with
 //! the console chat and the clock that `karta run` uses. The AI models are in `model`.
 
+use crate::ai::Shape;
 use crate::diag::clean;
 use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
 use std::collections::HashSet;
 use std::io::Write;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// An event as an adapter hands it over. The adapter has checked who sent it, and gives the
@@ -56,29 +58,108 @@ pub trait Chat: Send + Sync {
     /// Turns raw input into an event with a checked sender, or `None` to ignore it.
     fn receive(&self, raw: &str) -> Option<Incoming>;
     fn send(&self, request: &SendRequest) -> SendResult;
+    /// Shows a person an answer while it is being written. `None` means that it starts again.
+    /// This is only a preview: the whole answer comes through `send`.
+    fn live(&self, _to: &str, _answer: i64, _text: Option<&str>) {}
+    /// The answer is complete or will not come. What was shown goes, once the message is there.
+    fn live_end(&self, _answer: i64) {}
 }
 
-#[derive(Clone, Debug)]
+/// A picture or a document that goes to the AI.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attached {
+    pub name: String,
+    /// Such as `image/png`.
+    pub media: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Text(String),
+    File(Arc<Attached>),
+}
+
+impl From<&str> for Part {
+    fn from(text: &str) -> Part {
+        Part::Text(text.into())
+    }
+}
+
+/// A tool as the AI sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolInfo {
+    pub name: String,
+    pub what: String,
+    /// The schema of an object with the inputs.
+    pub inputs: Json,
+}
+
+/// The AI asks for a tool.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Call {
+    /// From the service, which wants it back with the result.
+    pub id: String,
+    pub name: String,
+    pub input: Json,
+}
+
+/// One message of the AI that asks for tools.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Calls {
+    /// Which service wrote `raw`. Another one gets the message in its own form.
+    pub service: String,
+    /// The message as it came. Some services want every part of it back unchanged.
+    pub raw: Json,
+    pub text: String,
+    pub calls: Vec<Call>,
+}
+
+/// What happened in an AI call since the question.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Round {
+    Calls(Calls),
+    /// For each call: its ID, the text, and whether the tool failed.
+    Results(Vec<(String, String, bool)>),
+    /// An answer of the wrong form, and what is wrong with it.
+    Wrong {
+        answer: String,
+        why: String,
+    },
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct ModelRequest {
     /// The same for every try of one AI call.
     pub id: i64,
-    /// The name after `uses model`.
+    /// The name of the model in the program or in config.yaml.
     pub model: String,
+    /// The kind of the agent that asks. It decides which model answers.
+    pub agent: String,
     /// The agent's `role`, if it was given to `Context`. Kept apart from the rest, so that
     /// what a person wrote never stands where instructions stand.
     pub role: String,
     /// The other values given to `Context`, in order.
-    pub parts: Vec<String>,
+    pub parts: Vec<Part>,
+    /// What the answer must be. Anything but a text comes back as JSON of that form.
+    pub answer: Shape,
+    pub tools: Vec<ToolInfo>,
+    pub rounds: Vec<Round>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModelResult {
     Answer(String),
+    /// The AI wants tools to be run first.
+    Calls(Calls),
     Refused,
     Cut,
     Invalid,
     Failed(String),
 }
+
+/// Takes an answer while it is being written. `None` means that it starts again from nothing.
+pub type Live<'a> = &'a mut dyn FnMut(Option<&str>);
 
 /// Tokens, as the service counted them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +189,12 @@ impl From<ModelResult> for Thought {
 /// time limit of the model, and throws away what comes later.
 pub trait Model: Send + Sync {
     fn think(&self, request: &ModelRequest) -> Thought;
+
+    /// The same, and shows the text while it is being written. What is shown is only a
+    /// preview: the result is what counts.
+    fn think_live(&self, request: &ModelRequest, _live: Live) -> Thought {
+        self.think(request)
+    }
 }
 
 /// Milliseconds since 1970, UTC.

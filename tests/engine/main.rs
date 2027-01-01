@@ -13,6 +13,8 @@ mod lost;
 mod names;
 mod rules;
 mod stopping;
+mod streams;
+mod tools;
 mod versions;
 
 use karta::adapters::{Incoming, ModelResult};
@@ -47,7 +49,7 @@ fn the_example_program_answers_and_remembers() {
         "You are a kind helper talking with ann.\nAnswer in one or two short sentences. Say so when you do not know.\n"
     );
     assert_eq!(
-        asked[1].parts,
+        common::fakes::said(&asked[1]),
         ["Person: hello\nHelper: Hi Ann\nPerson: how are you"]
     );
     assert_eq!(b.reports(), [""; 0]);

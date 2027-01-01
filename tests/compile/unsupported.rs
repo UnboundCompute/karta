@@ -49,7 +49,6 @@ fn every_unsupported_feature_is_an_error() {
         on("let a = endorse(m.text)"),
         on("let a = $5"),
         on("wait for Message(x)"),
-        on("let a = think<Text>(Context(m.text), tools: [send])?"),
         on("let a = think<Text>(Context(m.text), max: 5)?"),
     ];
     for program in &not_yet {

@@ -3,29 +3,16 @@
 //! All agents share one engine. Code that runs for long is saved in the middle of its turn and
 //! moved aside, so that others get their turn in between.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::frame::Frame;
 use super::{End, MAX_PARTS, Res, TOO_DEEP, TOO_MUCH, Turn, error, weigh};
+use crate::settings::Limits;
 use crate::store::{EngineError, Fault, json};
 use crate::value::Value;
-
-/// Limits of one turn. Without one, a turn may run as long as it wants.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Limits {
-    pub turn_steps: Option<u64>,
-    pub turn_time: Option<Duration>,
-}
-
-/// Who may end or limit code that runs.
-#[derive(Clone, Copy)]
-pub struct Watch<'a> {
-    pub limits: Limits,
-    pub stop: &'a AtomicBool,
-}
 
 const SLICE: Duration = Duration::from_millis(20);
 /// Saving takes time too. So a large frame runs longer before it is saved again.
@@ -47,6 +34,9 @@ pub struct Open {
 }
 
 pub(super) struct Clock {
+    /// Limits of one turn, if the writer set any.
+    most_steps: Option<u64>,
+    most_time: Option<Duration>,
     steps: u64,
     /// Time used by earlier parts of this turn.
     before: Duration,
@@ -61,8 +51,10 @@ pub(super) struct Clock {
 }
 
 impl Clock {
-    pub(super) fn new() -> Clock {
+    pub(super) fn new(limits: &Limits) -> Clock {
         Clock {
+            most_steps: limits.turn_steps,
+            most_time: limits.turn_time,
             steps: 0,
             before: Duration::ZERO,
             since: Instant::now(),
@@ -112,8 +104,10 @@ impl<'a> Turn<'a> {
             let end = self.run(main, f)?;
             // Found out here, so that a `try` in the code can handle it.
             if matches!(end, End::Moved | End::Wait(_)) && f.is_too_large() {
-                self.caught(f, TOO_LARGE.into())?;
-                continue;
+                match self.caught(f, TOO_LARGE.into())? {
+                    Some(end) => break end,
+                    None => continue,
+                }
             }
             break end;
         };
@@ -173,26 +167,22 @@ impl<'a> Turn<'a> {
     }
 
     pub(super) fn spend(&mut self, n: usize) -> Res<()> {
-        let (c, watch) = (&mut self.clock, &self.desk.watch);
+        let c = &mut self.clock;
         let before = c.steps;
         c.steps += n as u64;
-        if watch.limits.turn_steps.is_some_and(|max| c.steps > max) {
+        if c.most_steps.is_some_and(|max| c.steps > max) {
             return error("This turn did too much. The limit is `turn_steps` in config.yaml");
         }
         if before / 256 == c.steps / 256 {
             return Ok(());
         }
         let time = c.since.elapsed();
-        if watch
-            .limits
-            .turn_time
-            .is_some_and(|max| c.before + time > max)
-        {
+        if c.most_time.is_some_and(|max| c.before + time > max) {
             return error("This turn took too long. The limit is `turn_time` in config.yaml");
         }
         if time > c.slice {
             c.late = true;
-            if watch.stop.load(Ordering::Relaxed) {
+            if self.desk.stop.load(Ordering::Relaxed) {
                 return Err(Fault::Engine(EngineError::Stopped));
             }
         }

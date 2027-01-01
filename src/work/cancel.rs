@@ -37,14 +37,20 @@ impl Desk<'_> {
         self.tx
             .prepare_cached("UPDATE work SET state = 'cancelled', frame = NULL WHERE id = ?1")?
             .execute([id])?;
-        self.tx
-            .prepare_cached(
-                "UPDATE thinks SET state = 'dropped' WHERE work = ?1 AND state = 'asked'",
-            )?
-            .execute([id])?;
+        self.drop_thinks(id)?;
         let sql = "SELECT id, turn, by_case, event, state FROM actions
                    WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, id, spare)
+    }
+
+    /// Nobody waits for the AI calls of this work any more.
+    pub fn drop_thinks(&self, work: i64) -> Res<()> {
+        self.tx
+            .prepare_cached(
+                "UPDATE thinks SET state = 'dropped' WHERE work = ?1 AND state IN ('asked','tools')",
+            )?
+            .execute([work])?;
+        Ok(())
     }
 
     /// The first change of paused work that an open `try` or an unfinished turn has made, with

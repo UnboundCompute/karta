@@ -10,9 +10,11 @@ mod expr;
 mod flow;
 mod matching;
 mod stmt;
+mod tool;
 mod types;
 mod words;
 
+pub use tool::{CHAT, ROLE};
 pub use words::{TOP_WORDS, reserved, unit_ms, unsupported};
 
 use crate::ast::*;

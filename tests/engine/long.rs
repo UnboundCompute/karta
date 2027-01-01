@@ -1,9 +1,7 @@
 //! Code that runs for long is moved aside and does not hold up others.
 
-use std::time::Duration;
 
 use karta::adapters::Incoming;
-use karta::turn::Limits;
 
 use crate::common::*;
 
@@ -50,10 +48,7 @@ fn a_turn_ends_at_a_limit_that_was_set() {
         "agent Helper(person: Person) { on Message(m) {} }",
     );
     let options = karta::engine::Options {
-        limits: Limits {
-            turn_steps: Some(10_000),
-            turn_time: Some(Duration::from_secs(60)),
-        },
+        settings: settings("limits:\n  turn_steps: 10000\n  turn_time: 1m\n"),
         ..b.options()
     };
     let db = folder("turn-limit-2").join("test.db");

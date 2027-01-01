@@ -1,5 +1,6 @@
 //! Values a running program works with, and the types the checker gives them.
 
+use crate::ai::{FileRef, Question};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -28,6 +29,10 @@ pub enum Value {
     Decimal(Decimal),
     /// In the order in which the keys were first set.
     Map(Vec<(Value, Value)>),
+    /// A picture or another file for the AI.
+    File(FileRef),
+    /// An answer that is asked for when it is sent, so that it can be seen being written.
+    Stream(Box<Question>),
 }
 
 impl Value {
@@ -91,7 +96,8 @@ impl Value {
             }
         };
         let _ = match self {
-            Value::Unit => Ok(()),
+            Value::Unit | Value::Stream(_) => Ok(()),
+            Value::File(file) => write!(out, "{}", file.name),
             Value::Int(n) => write!(out, "{n}"),
             Value::Bool(b) => write!(out, "{b}"),
             Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => write!(out, "{s}"),
@@ -185,6 +191,11 @@ pub enum Type {
     Person,
     Id,
     Sent,
+    /// For the AI. Both hold a `Value::File`.
+    Image,
+    File,
+    /// A text that is still being written.
+    Stream,
     Context,
     List(Box<Type>),
     Option(Box<Type>),
@@ -232,6 +243,7 @@ impl Type {
             Type::Action(_) => "the result of an action".into(),
             Type::Think(_) => "the result of an AI call".into(),
             Type::Why => "the reason an action was blocked".into(),
+            Type::Stream => "Stream<Text>".into(),
             other => format!("{other:?}"),
         }
     }

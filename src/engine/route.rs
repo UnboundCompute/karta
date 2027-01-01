@@ -36,6 +36,9 @@ impl Engine {
                                      WHERE seq = ?1",
                                 )?
                                 .execute(params![e.seq, agent, hash])?;
+                            if let Some(Value::Text(text)) = e.payload.field("text") {
+                                crate::ai::heard(desk, agent, &e.sender, text, e.seq)?;
+                            }
                             return Ok(());
                         }
                     }

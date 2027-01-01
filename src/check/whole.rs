@@ -20,6 +20,7 @@ pub(super) struct Whole<'a> {
     pub ons: Of<'a, ast::On>,
     pub works: Of<'a, ast::Work>,
     pub fns: Of<'a, ast::Fun>,
+    pub tools: Of<'a, ast::Tool>,
 }
 
 impl<'a> Whole<'a> {
@@ -35,6 +36,7 @@ impl<'a> Whole<'a> {
         all(key, &items.ons, &mut self.ons);
         all(key, &items.works, &mut self.works);
         all(key, &items.fns, &mut self.fns);
+        all(key, &items.tools, &mut self.tools);
     }
 
     pub fn patterns(&self) -> impl Iterator<Item = &'a EventPattern> {
@@ -87,7 +89,10 @@ impl<'a> Checker<'a> {
             ons: Vec::new(),
             works: Vec::new(),
             fns: Vec::new(),
+            tools: Vec::new(),
         };
+        let mut reply = Vec::new();
+        reply.extend(a.items.reply.as_ref().map(|r| (a.key.0.text.as_str(), r)));
         w.add(&a.key.0.text, &a.items);
         self.unique(a.parts.iter());
         for name in &a.parts {
@@ -117,8 +122,15 @@ impl<'a> Checker<'a> {
                     ),
                 );
             }
-            w.add(key.map_or("", |(n, _)| &n.text), &p.items);
+            let key = key.map_or("", |(n, _)| n.text.as_str());
+            w.add(key, &p.items);
+            reply.extend(p.items.reply.as_ref().map(|r| (key, r)));
         }
+        if let [_, (_, again), ..] = reply.as_slice() {
+            self.wrong(again.span, "This agent already has a `reply`");
+        }
+        // It is for the messages that no other handler takes.
+        w.ons.extend(reply);
         w
     }
 

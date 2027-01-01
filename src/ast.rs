@@ -113,6 +113,9 @@ pub struct Items {
     pub ons: Vec<On>,
     pub works: Vec<Work>,
     pub fns: Vec<Fun>,
+    pub tools: Vec<Tool>,
+    /// The handler that `reply` stands for. It comes after all others of the agent.
+    pub reply: Option<On>,
 }
 
 #[derive(Debug)]
@@ -203,6 +206,13 @@ pub struct Work {
     pub name: Name,
     pub params: Vec<(Name, TypeName)>,
     pub body: Block,
+}
+
+/// Something the AI may call.
+#[derive(Debug)]
+pub struct Tool {
+    pub fun: Fun,
+    pub what: String,
 }
 
 #[derive(Debug, Default)]

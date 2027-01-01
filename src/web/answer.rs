@@ -145,11 +145,16 @@ impl Site {
     /// page, and after a lost connection or a restart the next answer is right by itself.
     fn state(&self, r: &Request) -> Result<Answer, Answer> {
         let thinking = self.thinking()?;
+        let mut live = None;
         let people: Vec<Json> = self
             .chat
             .people()?
             .iter()
             .map(|p| {
+                // Before the messages are read, so that no message is missed.
+                if r.number("person") == Some(p.id) {
+                    live = self.chat.live(&p.name);
+                }
                 let mut person = json!(p);
                 person["thinking"] = thinking.contains(&p.name).into();
                 person
@@ -174,6 +179,7 @@ impl Site {
         state["rev"] = rev.into();
         if let (Some(person), Some(after)) = (r.number("person"), r.number("after")) {
             state["new"] = json!(self.chat.after(person, after)?);
+            state["live"] = json!(live);
         }
         Ok(data(&state))
     }
@@ -183,8 +189,9 @@ impl Site {
         let conn = lock(&self.engine);
         let mut stmt = conn.prepare_cached(
             "SELECT DISTINCT COALESCE(e.sender, a.starter) FROM thinks t
-             JOIN work w ON w.id = t.work JOIN agents a ON a.id = w.agent
-             LEFT JOIN events e ON e.seq = w.event WHERE t.state = 'asked'",
+             LEFT JOIN work w ON w.id = t.work
+             JOIN agents a ON a.id = COALESCE(t.agent, w.agent)
+             LEFT JOIN events e ON e.seq = w.event WHERE t.state IN ('asked','tools')",
         )?;
         let names = stmt.query_map([], |r| r.get(0))?;
         Ok(names.collect::<Result<_, _>>()?)

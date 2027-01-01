@@ -1,0 +1,105 @@
+//! One question for the AI, as it is saved before it is asked.
+
+use serde::{Deserialize, Serialize};
+
+use super::{FileRef, Shape};
+use crate::adapters::ToolInfo;
+use crate::store::{EngineError, unjson};
+use crate::value::Value;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Piece {
+    Text(String),
+    File(FileRef),
+}
+
+/// What an AI call is given. Everything but `role` and `parts` is left out when it is not
+/// used, so older files read the same.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Question {
+    pub role: String,
+    pub parts: Vec<Piece>,
+    #[serde(default, skip_serializing_if = "Shape::is_text")]
+    pub answer: Shape,
+    /// The tools that the AI is shown, in the order of the program.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolInfo>,
+    /// How many answers the AI may give before it must be done. `None` is no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<i64>,
+    /// Who sees the answer while it is being written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<String>,
+}
+
+impl Question {
+    /// A question of Karta itself. `purpose` says what to do and stands where instructions
+    /// stand. What people wrote belongs in `fact`, which the AI gets as plain content.
+    ///
+    /// ```ignore
+    /// let q = Question::about("Say which of these topics the message belongs to.")
+    ///     .fact("topics", "damaged, late, other")
+    ///     .fact("message", &text)
+    ///     .answer(Shape::of(&ty)?);
+    /// let id = desk.ask(Asker { agent, work: None }, &q)?;
+    /// ```
+    pub fn about(purpose: &str) -> Question {
+        Question {
+            role: purpose.into(),
+            ..Question::default()
+        }
+    }
+
+    pub fn fact(mut self, name: &str, text: &str) -> Question {
+        self.parts.push(Piece::Text(format!("{name}:\n{text}")));
+        self
+    }
+
+    pub fn file(mut self, file: FileRef) -> Question {
+        self.parts.push(Piece::File(file));
+        self
+    }
+
+    pub fn answer(mut self, answer: Shape) -> Question {
+        self.answer = answer;
+        self
+    }
+
+    /// Adds the values of a `Context`. It may hold another one, whose role is a role too.
+    pub fn add(&mut self, values: &[Value]) {
+        for v in values {
+            match v {
+                Value::Context(inner) => self.add(inner),
+                Value::Role(text) => {
+                    if !self.role.is_empty() {
+                        self.role.push_str("\n\n");
+                    }
+                    self.role.push_str(text);
+                }
+                Value::File(file) => self.parts.push(Piece::File(file.clone())),
+                other => self.parts.push(Piece::Text(other.show())),
+            }
+        }
+    }
+
+    /// Reads a saved call. Older files hold a plain list, with no mark on the role.
+    pub fn read(saved: &str) -> Result<Question, EngineError> {
+        if saved.starts_with('[') {
+            return Ok(Question {
+                parts: unjson(saved)?,
+                ..Question::default()
+            });
+        }
+        unjson(saved)
+    }
+
+    /// About how much there is to read, for the limit on steps.
+    pub fn weight(&self) -> usize {
+        let texts = self.parts.iter().map(|p| match p {
+            Piece::Text(t) => t.len(),
+            Piece::File(_) => 0,
+        });
+        texts.sum::<usize>() / 16
+    }
+}

@@ -1,7 +1,7 @@
 //! A chat service, an AI model and a clock that do what a test tells them to.
 
 use karta::adapters::{
-    Chat, Clock, Incoming, Letter, Model, ModelRequest, ModelResult, SendRequest, SendResult,
+    Chat, Clock, Incoming, Letter, Model, ModelRequest, ModelResult, Part, SendRequest, SendResult,
     Thought, Usage,
 };
 use std::collections::{HashMap, VecDeque};
@@ -169,12 +169,23 @@ impl FakeModel {
     }
 }
 
+/// The texts of a question, without its files.
+pub fn said(request: &ModelRequest) -> Vec<&str> {
+    let mut all = Vec::new();
+    for part in &request.parts {
+        if let Part::Text(text) = part {
+            all.push(text.as_str());
+        }
+    }
+    all
+}
+
 /// The answer a fake gives when nobody scripted one. A role that stands alone is the
 /// question.
 fn echo(request: &ModelRequest) -> ModelResult {
-    let last = request
-        .parts
+    let last = said(request)
         .last()
+        .copied()
         .unwrap_or(&request.role)
         .lines()
         .last()

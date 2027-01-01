@@ -47,7 +47,15 @@ impl Checker<'_> {
             "Person" => Type::Person,
             "Id" => Type::Id,
             "Money" => return self.wrong(t.name.span, "Money is not supported yet"),
-            "Stream" => return self.wrong(t.name.span, "Streams are not supported yet"),
+            "Image" => Type::Image,
+            "File" => Type::File,
+            "Stream" => {
+                return self.wrong_hint(
+                    t.name.span,
+                    "`Stream` can only be used in `think`",
+                    "Write `send(person, think<Stream<Text>>(...))`",
+                );
+            }
             other => {
                 if let Some(full) = self.full_type(other) {
                     if !t.of.is_empty() {
@@ -58,7 +66,7 @@ impl Checker<'_> {
                 return self.wrong_hint(
                     t.name.span,
                     format!("There is no type `{other}`"),
-                    "The types are Text, Int, Decimal, Bool, Duration, Time, Person, Id, List, Map, Option and your own with `type`",
+                    "The types are Text, Int, Decimal, Bool, Duration, Time, Person, Id, Image, File, List, Map, Option and your own with `type`",
                 );
             }
         };
