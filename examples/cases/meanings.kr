@@ -1,0 +1,28 @@
+// One AI call for each message finds out what it belongs to: an open question, an open case, one
+// of these cases, or none of them. Try: karta run meanings.kr --web --people ana,bo,cy
+model Main = claude("claude-opus-5-6")
+
+agent Studio(client: Person) uses model Main {
+  role "You answer for a small photo studio. Be short and friendly."
+  data Booking(day: Text) writer Studio
+
+  // These go first, in order, and need no AI.
+  case exact "stop", "unsubscribe" { send(client, "You will hear nothing more from us.") }
+  case "they want the numbers of the day" for Staff { send(client, "{Booking.size} bookings.") }
+
+  case "they want to book a shooting" {
+    remember 7.days
+    remind 1.day, 3.days "ask kindly if they still want it"
+    step day    = ask<Text>(client, "on which day it should be")
+    step print  = ask<Bool>(client, "if they want prints, too")
+    step save   { Booking.add(day) }
+    step answer { say(client, "the shooting is booked", day, print) }
+
+    // Only while this booking is open, in no fixed order.
+    case "they ask what it costs" { send(client, "150 euros, prints are 30 more.") }
+    case "they ask for a lower price" for client if Booking.size >= 3 {
+      say(client, "the next one is 20 euros less", day)
+    }
+  }
+  on Message(m) { send(client, "Ask for a shooting, or write `stop`.") }
+}

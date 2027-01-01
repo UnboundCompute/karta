@@ -96,7 +96,8 @@ fn check_file(path: &Path) -> Result<(), String> {
         for r in &a.rules {
             println!("  enforced  line {:<4} {}", r.line, first(&r.text));
         }
-        for c in &a.cases {
+        // A reminder stands in the text of its case.
+        for c in a.cases.iter().filter(|c| !c.text.is_empty()) {
             println!("  enforced  line {:<4} {}", c.line, first(&c.text));
         }
         if a.role.is_some() {

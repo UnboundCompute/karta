@@ -1,0 +1,26 @@
+// A text in quotes is an instruction for the AI, and a case can hold nothing but other cases.
+// Try: karta run talks.kr --web --people ana
+model Main = claude("claude-opus-5-6")
+
+agent Desk(guest: Person) uses model Main {
+  role "You sit at the desk of a small hotel."
+  data Wish(text: Text) writer Desk
+
+  tool note(text: Text) "Keeps a wish of the guest for the evening." { Wish.add(text) }
+
+  case "they want to plan their evening" {
+    remember 12.hours
+    "Find out what they like, and keep each wish." tools [note] until Wish.size >= 2
+    step bye { say(guest, "the evening is planned", Wish.all.map(w => w.text)) }
+  }
+
+  // Open until one of these is done. Each is used when a message fits.
+  case "something in their room is not right" {
+    case "it is too cold or too warm" { "Say how the heating works: the wheel at the window." }
+    case "something is broken" {
+      step what = ask<Text>(guest, "what is broken")
+      step answer { say(guest, "somebody comes to look at it", what) }
+    }
+  }
+  reply
+}
