@@ -3,3 +3,5 @@ target/
 *.db-*
 .DS_Store
 *.md
+.env
+.env.*
