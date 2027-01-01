@@ -6,6 +6,8 @@ use super::{REPLY, hang};
 use crate::common::fakes::Script;
 use crate::common::*;
 
+const NOTE: &str = "SELECT value FROM \"Helper.Note\"";
+
 #[test]
 fn a_failing_case_is_tried_twice_and_keeps_the_event_from_the_ai() {
     let b = Bench::new(
@@ -21,8 +23,8 @@ fn a_failing_case_is_tried_twice_and_keeps_the_event_from_the_ai() {
     b.tell("good");
     assert_eq!(b.texts(), ["answer to: good"]);
     assert_eq!(
-        b.rows("SELECT row FROM karta_data"),
-        [r#"[{"Text":"other bad"}]"#, r#"[{"Text":"other good"}]"#]
+        b.rows("SELECT line FROM \"Helper.Log\""),
+        ["other bad", "other good"]
     );
     let reports = b.reports();
     assert_eq!(reports.len(), 1);
@@ -52,10 +54,7 @@ fn an_error_undoes_its_turn_and_ends_only_that_work() {
     );
     b.tell("bad");
     assert_eq!(b.chat.attempts().len(), 0);
-    assert_eq!(
-        b.rows("SELECT row FROM karta_data"),
-        [r#"[{"Text":"kept"}]"#]
-    );
+    assert_eq!(b.rows("SELECT line FROM \"Helper.Log\""), ["kept"]);
     assert!(b.reports()[0].contains("The work `reply` stopped"));
     b.tell("good");
     assert_eq!(b.texts(), ["never", "answer to: good"]);
@@ -104,17 +103,15 @@ fn a_value_changed_by_others_since_it_was_read_is_a_conflict() {
         ),
     );
     b.tell("one");
-    assert!(b.rows("SELECT row FROM karta_data")[0].contains("\"Int\":1}"));
+    assert_eq!(b.rows(NOTE), ["1"]);
     b.model.plan([hang("x")]);
     b.say("two");
     until("asked", || b.model.asked().len() == 2);
     b.say("set");
-    until("set", || {
-        b.rows("SELECT row FROM karta_data")[0].contains("100")
-    });
+    until("set", || b.rows(NOTE) == ["100"]);
     b.model.release();
     b.idle();
-    assert!(b.rows("SELECT row FROM karta_data")[0].contains("100"));
+    assert!(b.rows(NOTE) == ["100"]);
     assert!(b.reports()[0].contains("Conflict"), "{:?}", b.reports());
 }
 

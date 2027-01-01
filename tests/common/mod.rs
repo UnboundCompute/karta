@@ -10,6 +10,7 @@ use karta::check;
 use karta::diag::Source;
 use karta::engine::{self, Handle, Hook, Idle, Options};
 use karta::program::Program;
+use karta::records::groups::Groups;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -95,6 +96,7 @@ impl Bench {
             clock: self.clock.clone(),
             full_sync: false,
             hook: self.hook.clone(),
+            groups: Groups::new([("Staff".to_string(), vec!["bo".to_string()])]),
         }
     }
     pub fn handle(&self) -> &Handle {

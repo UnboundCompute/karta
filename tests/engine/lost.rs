@@ -63,7 +63,7 @@ fn recovery_gives_up_after_a_day() {
         b.idle();
     }
     assert_eq!(b.rows("SELECT state FROM karta_actions"), ["unknown"]);
-    assert_eq!(b.rows("SELECT row FROM karta_data").len(), 1);
+    assert_eq!(b.rows("SELECT line FROM \"Helper.Saw\"").len(), 1);
     let n = b.chat.attempts().len();
     b.advance(24 * HOUR);
     b.idle();

@@ -1,0 +1,23 @@
+// A table that another program made, in Postgres or SQLite. SHOP_DB holds the address, such as
+// postgres://user:password@host/shop or sqlite:shop.sqlite.
+use chat { Message, send }
+keep history 30.days
+
+data Order in db("SHOP_DB", table: "orders") {
+  customer: Person
+  count:    Int
+  due:      Time?
+}
+
+agent Shop(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  allow send(to, _) if to == customer
+
+  on Message(m) if m.text.is("order") as order {
+    let o = Order.add(customer: customer, count: 1, due: now + 3.days)
+    send(customer, "Order {o.id} comes on {o.due?}")
+  }
+  on Message(m) if m.text.is("orders") as list {
+    send(customer, "You have {Order.where(o => o.customer == customer).size} orders")
+  }
+}

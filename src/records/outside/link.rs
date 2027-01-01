@@ -58,6 +58,9 @@ pub(super) trait Dialect: Send {
 /// Has one row for each Karta file that works with this database.
 const DONE: &str = "CREATE TABLE karta_done (file BIGINT PRIMARY KEY, seq BIGINT NOT NULL)";
 
+/// A connection, and the SQL that it takes.
+pub(super) type Opened = (Box<dyn Session>, Box<dyn Dialect>);
+
 pub(super) struct Link {
     session: Box<dyn Session>,
     pub dialect: Box<dyn Dialect>,

@@ -48,7 +48,10 @@ impl Checker<'_> {
             .collect();
         self.data[table].more.fields = Vec::new();
         for (i, c) in columns.iter().enumerate() {
-            if columns[..i].iter().any(|o| names::same(o, c)) && d.short {
+            let is_twice = d.fields[..i]
+                .iter()
+                .any(|f| f.name.text == d.fields[i].name.text);
+            if columns[..i].iter().any(|o| names::same(o, c)) && d.short && !is_twice {
                 let span = d.fields[i].name.span;
                 self.wrong(span, format!("The name of the column `{c}` is taken"));
             }

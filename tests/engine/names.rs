@@ -76,7 +76,7 @@ fn interrupt_cancels_busy_work_after_its_first_turn() {
     b.idle();
     assert_eq!(b.texts(), ["answer to: three"]);
     // Every event ran its first turn.
-    assert_eq!(b.rows("SELECT row FROM karta_data").len(), 3);
+    assert_eq!(b.rows("SELECT line FROM \"Helper.Log\"").len(), 3);
     assert_eq!(
         b.rows("SELECT state FROM karta_work"),
         ["cancelled", "cancelled", "done"]

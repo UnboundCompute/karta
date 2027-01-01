@@ -27,10 +27,7 @@ fn a_failing_step_in_a_group_undoes_only_itself() {
         );
         b.tell("hi");
         assert_eq!(b.texts(), ["a", "b"]);
-        assert_eq!(
-            b.rows("SELECT row FROM karta_data"),
-            [r#"[{"Text":"a"}]"#, r#"[{"Text":"b"}]"#]
-        );
+        assert_eq!(b.rows("SELECT line FROM \"Helper.Log\""), ["a", "b"]);
         let states = b.rows("SELECT state FROM karta_work ORDER BY id");
         assert_eq!(states, ["done", "failed", "done"]);
         assert_eq!(b.rows("SELECT action FROM karta_places").len(), 2);

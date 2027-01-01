@@ -16,7 +16,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use super::super::cells::Cell;
 use super::super::names::quote_path;
-use super::link::{Columns, Dialect, Out, Session, Why};
+use super::link::{Columns, Dialect, Opened, Out, Session, Why};
 use crate::value::Type;
 
 /// Statements that are kept ready.
@@ -26,7 +26,7 @@ pub(super) fn is_address(url: &str) -> bool {
     url.starts_with("postgres://") || url.starts_with("postgresql://")
 }
 
-pub(super) fn open(url: &str) -> Result<(Box<dyn Session>, Box<dyn Dialect>), String> {
+pub(super) fn open(url: &str) -> Result<Opened, String> {
     // A certificate is always checked in full, so these mean the same as `require` here.
     let url = url
         .replace("sslmode=verify-full", "sslmode=require")

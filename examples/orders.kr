@@ -1,0 +1,50 @@
+// Saved records: every `data` is a table, with a column for each field.
+use chat { Message, send }
+keep history 30.days
+
+data Product {
+  name:  Text
+  price: Int
+  unique name
+}
+
+data Order {
+  customer: Person
+  product:  Product           // another record
+  count:    Int = 1
+  note:     Text?
+
+  unique customer, product
+  seen by customer, Staff
+  keep 365.days
+}
+
+agent Shop(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  allow send(to, _) if to == customer
+
+  on Message(m) if m.text.is("stock") as stock {
+    Product.add(name: "Tea", price: 4)
+    Product.add(name: "Honey", price: 9)
+    send(customer, "{Product.sort(p => p.price).last?.name} costs the most")
+  }
+  on Message(m) if m.text.is("order") as order {
+    let tea = Product.where(p => p.name == "Tea").first?
+    let o = Order.add(customer: customer, product: tea)
+    send(customer, "Order {o.id}: {o.count} {o.product.name}")
+  }
+  on Message(m) if m.text.is("more") as more {
+    let o = Order.where(o => o.customer == customer).first?
+    o.change(count: o.count + 1, note: "soon please")
+    send(customer, "Now {o.count}, for {o.count * o.product.price}")
+  }
+  on Message(m) if m.text.is("history") as history {
+    let o = Order.where(o => o.customer == customer).first?
+    for c in o.changes() { send(customer, "{c.when}: {c.who} made it {c.new?.count}") }
+  }
+  on Message(m) if m.text.is("cancel") as undo {
+    let o = Order.where(o => o.customer == customer).first?
+    o.remove()
+    send(customer, "You have {Order.where(x => x.customer == customer).size} orders")
+  }
+}

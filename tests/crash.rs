@@ -14,6 +14,7 @@ use karta::adapters::{
     Usage,
 };
 use karta::engine::{self, Hook, Options};
+use karta::records::groups::Groups;
 use karta::store;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::OpenOptions;
@@ -158,6 +159,7 @@ fn child() {
         // Only a loss of power needs this, not a kill, and it is most of the time taken.
         full_sync: std::env::var_os(FAST).is_none(),
         hook: Some(hook),
+        groups: Groups::default(),
     };
     let handle = engine::start(&dir.join("state.db"), compile(PROGRAM), options).unwrap();
     // A chat service delivers again what was not confirmed, and may repeat the rest.
@@ -311,18 +313,18 @@ fn check_the_world(dir: &Path, about: &str) {
     same("SELECT 'x' FROM karta_places", &["x"; 12]);
 
     let mut data: BTreeMap<String, usize> = BTreeMap::new();
-    for row in rows("SELECT name || ' ' || row FROM karta_data") {
+    for row in rows(
+        "SELECT 'Log ' || line FROM \"Helper.Log\"
+         UNION ALL SELECT 'Seen ' || times || ' ' || text FROM \"Helper.Seen\"",
+    ) {
         *data.entry(row).or_default() += 1;
     }
     let mut want = BTreeMap::new();
     for (_, text) in SCRIPT {
         for what in ["answer", "sent", "end"] {
-            want.insert(format!(r#"Helper.Log [{{"Text":"{what} {text}"}}]"#), 1);
+            want.insert(format!("Log {what} {text}"), 1);
         }
-        want.insert(
-            format!(r#"Helper.Seen [{{"Text":"{text}"}},{{"Int":1}}]"#),
-            1,
-        );
+        want.insert(format!("Seen 1 {text}"), 1);
     }
     assert_eq!(data, want, "{about}");
 }

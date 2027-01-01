@@ -98,7 +98,7 @@ fn a_place_with_a_time_comes_free() {
     assert_eq!(b.texts(), ["1", "2"]);
     // The first place ends one hour after the start.
     let want = karta::value::show_time(START + HOUR);
-    assert!(b.rows("SELECT row FROM karta_data")[0].contains(&format!("free at {want}")));
+    assert!(b.rows("SELECT line FROM \"Helper.Saw\"")[0].contains(&format!("free at {want}")));
     b.advance(HOUR - 60 * SECOND - 1);
     b.tell("4");
     b.advance(1);

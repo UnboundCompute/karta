@@ -6,11 +6,11 @@ use std::time::Duration;
 use rusqlite::{Connection, ErrorCode, OpenFlags, params_from_iter};
 
 use super::super::cells::Cell;
-use super::link::{Columns, Dialect, Out, Session, Why};
+use super::link::{Columns, Dialect, Opened, Out, Session, Why};
 use crate::value::Type;
 
 /// An address is the path of the file, and may begin with `sqlite:`.
-pub(super) fn open(url: &str, own: &Path) -> Result<(Box<dyn Session>, Box<dyn Dialect>), String> {
+pub(super) fn open(url: &str, own: &Path) -> Result<Opened, String> {
     let path = match url.strip_prefix("sqlite:") {
         // `sqlite:///data/shop.db` and `sqlite://shop.db` are usual too.
         Some(rest) => rest.strip_prefix("//").unwrap_or(rest),
