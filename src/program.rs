@@ -117,6 +117,39 @@ pub struct AgentDef {
     pub works: Vec<Work>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Tool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub every: Vec<Every>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub whenever: Vec<Whenever>,
+}
+
+/// The name of the agent that holds what stands at the top of a program.
+pub const HIDDEN: &str = "";
+
+/// `works[work]` runs each time that it is due.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Every {
+    pub work: usize,
+    pub when: When,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum When {
+    /// Every so many milliseconds.
+    Each(i64),
+    /// At this minute of these days, where Monday is 0. No days means all.
+    At { days: Vec<u8>, minute: u16 },
+}
+
+/// `works[work]` runs when the condition becomes true.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Whenever {
+    pub work: usize,
+    /// The condition is about each record of this data. Without it, it stands for itself.
+    pub data: Option<String>,
+    pub cond: Code,
+    /// The data that a condition without a record depends on.
+    pub reads: Vec<String>,
 }
 
 /// Something the AI may call.
@@ -168,6 +201,9 @@ pub struct On {
     pub key: Option<Code>,
     pub policy: Policy,
     pub code: Code,
+    /// Runs once the work has ended, in whatever way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Code>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -175,6 +211,9 @@ pub struct Work {
     pub name: String,
     pub params: Vec<(String, Type)>,
     pub code: Code,
+    /// Runs once the work has ended, in whatever way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Code>,
 }
 
 impl Program {

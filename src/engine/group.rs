@@ -28,9 +28,26 @@ pub(super) enum After {
 }
 
 impl Engine {
+    /// Runs one step, and then whatever a `whenever` makes of its changes.
+    pub(super) fn write<T, E: From<EngineError>>(
+        &self,
+        what: &str,
+        f: impl FnOnce(&Desk) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let (hash, program) = self.newest.borrow().clone();
+        self.write_only(what, |desk| {
+            let mark = desk.mark(&program)?;
+            let result = f(desk)?;
+            if let Some(mark) = mark {
+                desk.watch(&program, &hash, mark)?;
+            }
+            Ok(result)
+        })
+    }
+
     /// Runs one step inside the group that is open, or opens one. An error undoes this step
     /// and no other. The step is saved with its group, by `save`.
-    pub(super) fn write<T, E: From<EngineError>>(
+    pub(super) fn write_only<T, E: From<EngineError>>(
         &self,
         what: &str,
         f: impl FnOnce(&Desk) -> Result<T, E>,

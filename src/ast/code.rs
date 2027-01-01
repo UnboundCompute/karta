@@ -99,6 +99,15 @@ pub enum StmtKind {
     Inner(Box<Case>),
     /// `fail "why" ask PERSON`
     FailAsk(Expr, Expr),
+    WaitEvent(WaitEvent),
+    /// `tell Agent(key), Event(...)`, or without an event `start Agent(key)`.
+    Tell {
+        agent: Name,
+        key: Expr,
+        event: Option<(Name, Vec<Arg>)>,
+    },
+    /// Only found where it must not stand. See `Parser::work_block`.
+    Cleanup(Block),
     CancelAll,
     CancelName(Name),
     CancelSelf,
@@ -182,6 +191,8 @@ pub enum ExprKind {
     AnyOf(Box<Expr>),
     Think(TypeName, Vec<Arg>),
     Match(Box<Expr>, Vec<Arm>),
+    /// `ask Agent(key), "..."`.
+    AskAgent(Name, Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug)]
@@ -208,4 +219,12 @@ pub enum Pattern {
     Text(String, Span),
     /// A variant such as `Done(r)`. The inner patterns may be left out.
     Variant(Name, Vec<Pattern>),
+}
+
+/// `wait Message(m) if ... for 2.days`.
+#[derive(Debug)]
+pub struct WaitEvent {
+    pub pattern: EventPattern,
+    pub cond: Option<Expr>,
+    pub time: Option<Expr>,
 }

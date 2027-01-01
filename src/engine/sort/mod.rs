@@ -20,7 +20,7 @@ use rusqlite::params;
 use self::offer::{Found, On};
 use super::events::{Event, end_event};
 use super::{Engine, Res};
-use crate::program::{Case, FIRST_SLOT, Plan, Program, When};
+use crate::program::{Case, FIRST_SLOT, Plan, Program, Takes};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
@@ -92,7 +92,11 @@ impl Engine {
             Some(Value::Text(text)) if !e.sender.is_empty() && !e.handled && !e.failed => text,
             _ => return self.belongs_nowhere(e),
         };
-        let all = self.write("the open questions", |desk| desk.open_questions(&e.sender))?;
+        // What another agent says is not the answer of the person it works for.
+        let all = match e.target {
+            Some(_) => Vec::new(),
+            None => self.write("the open questions", |desk| desk.open_questions(&e.sender))?,
+        };
         let (open, heard): (Vec<_>, Vec<_>) = all.into_iter().partition(|q| q.talk == 0);
         if let Some(think) = e.think {
             let answer = self.write("a sorted message", |desk| desk.answer(think))?;
@@ -223,8 +227,8 @@ fn id_in(v: &Value) -> Option<&str> {
 
 /// Is this a message that the case names word by word.
 fn says(plan: &Plan, message: &Value) -> bool {
-    let When::Exact(words) = &plan.when else {
-        return plan.when == When::If;
+    let Takes::Exact(words) = &plan.when else {
+        return plan.when == Takes::If;
     };
     let Some(Value::Text(text)) = message.field("text") else {
         return false;

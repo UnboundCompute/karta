@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::super::events::{Event, end_event};
 use super::super::{Engine, Res};
 use super::{holds, says};
-use crate::program::{Plan, Program, When};
+use crate::program::{Plan, Program, Takes};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Turn, Who};
 use crate::value::{Value, show_time};
@@ -47,7 +47,11 @@ impl Engine {
     /// change.
     pub(super) fn offers(&self, desk: &Desk, on: &On, heard: &[Asked]) -> Res<Vec<Found>> {
         let mut all = Vec::new();
-        let flows = desk.open_flows(on.agent, &on.e.sender)?;
+        // Another agent begins its own cases, and goes on with none of the person it works for.
+        let flows = match on.e.target {
+            Some(_) => Vec::new(),
+            None => desk.open_flows(on.agent, &on.e.sender)?,
+        };
         let mut more = heard.iter().any(|q| q.talk == TALK_TEXT);
         for flow in &flows {
             all.push((Offer::Open(flow.id), describe(desk, flow)?));
@@ -78,7 +82,7 @@ impl Engine {
         plan: &Plan,
         all: &mut Vec<Found>,
     ) -> Res<()> {
-        let When::Meaning(text) = &plan.when else {
+        let Takes::Meaning(text) = &plan.when else {
             return Ok(());
         };
         if !self.fits(desk, on, plan, flow)? {
@@ -147,7 +151,7 @@ impl Engine {
     fn inner_by_code(&self, desk: &Desk, on: &On, flows: &[(i64, String)]) -> Res<bool> {
         for (flow, name) in flows {
             for plan in on.plans(Some(name)) {
-                let by_code = matches!(plan.when, When::Exact(_) | When::If);
+                let by_code = matches!(plan.when, Takes::Exact(_) | Takes::If);
                 if by_code && says(plan, &on.e.payload) && self.fits(desk, on, plan, Some(*flow))? {
                     self.begin(desk, on, Some(*flow), std::slice::from_ref(plan))?;
                     return Ok(true);
@@ -172,7 +176,10 @@ impl Engine {
         };
         let cases = program.agent(kind).map_or(&[][..], |a| &a.cases);
         let inner = |p: &Plan| p.within.is_some();
-        if e.sender.is_empty() || !cases.iter().any(|c| c.plan.as_ref().is_some_and(inner)) {
+        if e.sender.is_empty()
+            || e.target.is_some()
+            || !cases.iter().any(|c| c.plan.as_ref().is_some_and(inner))
+        {
             return Ok(false);
         }
         self.write("the cases inside open ones", |desk| {

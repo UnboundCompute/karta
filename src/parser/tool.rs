@@ -130,6 +130,7 @@ fn answer(span: Span, tools: Vec<Arg>) -> On {
         cond: None,
         name: None,
         policy: Policy::Queue,
+        cleanup: None,
         body: Block {
             stmts: vec![Stmt {
                 kind: StmtKind::Expr(send),

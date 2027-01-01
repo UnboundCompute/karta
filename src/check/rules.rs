@@ -177,7 +177,8 @@ fn mentions(e: &Expr, name: &str) -> bool {
         | ExprKind::AnyOf(_)
         | ExprKind::Think(..)
         | ExprKind::Match(..)
-        | ExprKind::Parallel(..) => true,
+        | ExprKind::Parallel(..)
+        | ExprKind::AskAgent(..) => true,
     }
 }
 

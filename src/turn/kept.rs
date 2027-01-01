@@ -87,6 +87,17 @@ impl Turn<'_> {
             Op::Hear(_) => kept("ask", 0),
             Op::Until => kept("until", 1),
             Op::Wait => kept("wait", 1),
+            Op::WaitEvent { event, timed, .. } => {
+                kept(&format!("wait {event}"), usize::from(*timed))
+            }
+            Op::Tell { agent, event } => Kept {
+                gives: false,
+                ..kept(
+                    &format!("tell {agent} {}", event.as_deref().unwrap_or("")),
+                    1 + usize::from(event.is_some()),
+                )
+            },
+            Op::AskAgent(agent) => kept(&format!("ask agent {agent}"), 2),
             Op::Report => kept("report", 1),
             Op::Parallel { .. } => kept("parallel", 1),
             Op::Do { inputs, .. } => Kept {

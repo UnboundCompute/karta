@@ -32,12 +32,12 @@ impl Checker<'_> {
     /// `say(PERSON, "purpose", facts...)`.
     pub(super) fn say(&mut self, span: Span, args: &[Arg]) -> Type {
         let asking = self.addressed(span, "say", args, None);
-        self.tell(asking);
+        self.send_words(asking);
         Type::Unit
     }
 
     /// Finds the words and sends them.
-    pub(super) fn tell(&mut self, asking: Asking) {
+    pub(super) fn send_words(&mut self, asking: Asking) {
         self.op(Op::Load(asking.who));
         let send = asking.send.clone();
         self.op(Op::Words(Box::new(asking)));

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use rusqlite::params;
 
 use super::{Engine, Res};
-use crate::program::{Case, Plan, Program, When};
+use crate::program::{Case, Plan, Program, Takes};
 use crate::store::{Fault, json, next_turn};
 use crate::turn::{End, Frame, Turn, Who};
 use crate::work::{Desk, Flow, LIVE, Programs};
@@ -115,15 +115,17 @@ impl Engine {
                     desk.report(w.agent, &left)?;
                 }
                 desk.mark_flow(flow.id, "cancelled", &step, None)?;
+                desk.clean_up(w.id)?;
             } else if over {
                 desk.forget(w.id)?;
                 desk.let_go(flow.id, None)?;
                 let passed = frame.log().is_some_and(|l| l.passed);
                 let state = if passed { "passed" } else { "done" };
                 desk.mark_flow(flow.id, state, "", None)?;
+                desk.clean_up(w.id)?;
                 match (passed, &plan.when) {
                     (true, _) => pass_on(desk, flow.event, plan, place + 1)?,
-                    (false, When::Time) => {}
+                    (false, Takes::Time) => {}
                     (false, _) => desk.inner_done(&flow)?,
                 }
             } else {
@@ -176,6 +178,7 @@ impl Engine {
             false => "failed",
         };
         desk.mark_flow(flow.id, state, step, Some(why))?;
+        desk.clean_up(w.id)?;
         desk.settle(w.agent, &w.name)?;
         let at = match step.is_empty() {
             true => String::new(),
@@ -259,13 +262,15 @@ impl Engine {
                         desk.tx
                             .prepare_cached(
                                 "UPDATE karta_work SET state = 'ready', frame = ?2
-                                 WHERE id = ?1 AND state = 'asking'",
+                                 WHERE id = ?1 AND (state = 'asking' OR state = 'waiting'
+                                   AND id IN (SELECT work FROM karta_waits))",
                             )?
                             .execute(params![work, json(&frame)])?;
+                        desk.drop_wait(work)?;
+                        desk.tx
+                            .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
+                            .execute(params![work, hash])?;
                     }
-                    desk.tx
-                        .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
-                        .execute(params![work, hash])?;
                 }
                 if let Some(how) = changed(was.map(|w| w.1), now.map(|n| n.1)) {
                     let line = format!("`{name}` of {kind} {how}");
@@ -318,7 +323,7 @@ fn changed(was: Option<&Case>, now: Option<&Case>) -> Option<String> {
 /// The message goes on as if the case had not matched.
 fn pass_on(desk: &Desk, event: i64, plan: &Plan, next: usize) -> Res<()> {
     // All that needs no AI was looked at before those, and the AI has chosen already.
-    let stage = match plan.within.is_some() || matches!(plan.when, When::Meaning(_)) {
+    let stage = match plan.within.is_some() || matches!(plan.when, Takes::Meaning(_)) {
         true => "deliver",
         false => "cases",
     };

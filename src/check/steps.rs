@@ -3,13 +3,13 @@
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::Span;
-use crate::program::{self, Code, Op, Plan, StepOp, StepPlan, When};
+use crate::program::{self, Code, Op, Plan, StepOp, StepPlan, Takes};
 use crate::value::{Type, Value};
 
 /// The steps of a case, while its body is checked.
 #[derive(Default)]
 pub(super) struct Steps {
-    plan: Vec<StepPlan>,
+    pub(super) plan: Vec<StepPlan>,
     /// Inside the code of a step.
     inside: bool,
     transaction: bool,
@@ -74,7 +74,7 @@ impl Checker<'_> {
             within: outer.map(|o| o.0.to_string()),
             ..Steps::default()
         });
-        self.bind_event(&c.pattern, message);
+        self.bind_event(&c.pattern, message.clone());
         let slots = self.outer_values(known);
         self.block(&c.body);
         if inner && !steps {
@@ -83,15 +83,24 @@ impl Checker<'_> {
         self.op(Op::Return);
         self.used(&slots, &mut needs);
         let steps = self.flow.case.take().unwrap_or_default();
+        let code = self.finish();
+        let cleanup = c.cleanup.as_ref().map(|body| {
+            self.begin(Place::Work);
+            self.bind_event(&c.pattern, message);
+            self.block(body);
+            self.op(Op::Return);
+            self.finish()
+        });
         all.push(program::Case {
             event: "Message".into(),
-            code: self.finish(),
+            code,
             text: self.source.text[c.span.start..c.span.end].to_string(),
             line: self.line(c.span.start),
             plan: Some(Plan {
                 name: name.clone(),
                 when,
                 cond,
+                cleanup,
                 transaction: steps.transaction,
                 steps: steps.plan,
                 within: steps.within,
@@ -103,18 +112,18 @@ impl Checker<'_> {
     }
 
     /// How the case matches, and the name of its flows.
-    fn when(&mut self, c: &Case, all: &[program::Case], outer: Option<&str>) -> (When, String) {
+    fn when(&mut self, c: &Case, all: &[program::Case], outer: Option<&str>) -> (Takes, String) {
         let (when, mut name) = match &c.how {
             CaseKind::Meaning(text) => {
                 self.needs_model(c.span, "sort messages by what they mean");
-                (When::Meaning(text.clone()), text.clone())
+                (Takes::Meaning(text.clone()), text.clone())
             }
             CaseKind::Exact(words) => {
                 let words: Vec<String> = words.iter().map(|(w, _)| w.trim().to_string()).collect();
                 let name = format!("exact \"{}\"", words.join("\", \""));
-                (When::Exact(words), name)
+                (Takes::Exact(words), name)
             }
-            _ => (When::If, String::new()),
+            _ => (Takes::If, String::new()),
         };
         if let Some(outer) = outer {
             name = format!("{outer} > {name}");
@@ -122,7 +131,7 @@ impl Checker<'_> {
         // The plain words are the name as long as they are enough, so that other people or
         // another condition do not make another case of it.
         let same = |o: &program::Case| o.plan.as_ref().is_some_and(|p| p.name == name);
-        if when == When::If || all.iter().any(same) {
+        if when == Takes::If || all.iter().any(same) {
             if let Some(who) = &c.who {
                 name.push_str(&format!(" for {}", self.as_written(who.span)));
             }
@@ -130,7 +139,7 @@ impl Checker<'_> {
                 name.push_str(&format!(" if {}", self.as_written(cond.span)));
             }
         }
-        if when == When::If {
+        if when == Takes::If {
             name = name.trim().replace("  ", " ");
         }
         (when, name)
@@ -319,47 +328,6 @@ impl Checker<'_> {
             return false;
         }
         true
-    }
-
-    /// The variables from before the step that its code sets. A step that is jumped over must
-    /// still set them.
-    fn set_inside(&self, from: usize, slot: usize) -> Vec<(String, usize, Type)> {
-        let ops = &self.code.ops[from..];
-        let sets = |slot: usize| {
-            ops.iter().any(|op| match op {
-                Op::Store(s) | Op::Append(s) | Op::Put { slot: s, .. } => *s == slot,
-                _ => false,
-            })
-        };
-        let all = self.scopes.iter().flatten();
-        all.filter(|v| v.slot < slot && v.mutable && sets(v.slot))
-            .map(|v| (v.name.clone(), v.slot, v.ty.clone()))
-            .collect()
-    }
-
-    /// Keeps what can be shown of the step.
-    fn draw(&mut self, s: &StepDecl, from: usize) {
-        let mut asks = Vec::new();
-        let mut acts = Vec::new();
-        for op in &self.code.ops[from..] {
-            match op {
-                Op::Act { action, .. } if !acts.contains(action) => acts.push(action.clone()),
-                Op::AskPerson(a) if !asks.contains(&a.whom) => asks.push(a.whom.clone()),
-                _ => {}
-            }
-        }
-        let plan = StepPlan {
-            name: s.name.text.clone(),
-            text: self.as_written(s.head),
-            when: s.cond.as_ref().map(|c| self.as_written(c.span)),
-            other: s.other.is_some(),
-            except: s.except.is_some(),
-            asks,
-            acts,
-        };
-        if let Some(case) = &mut self.flow.case {
-            case.plan.push(plan);
-        }
     }
 
     pub(super) fn fail_ask(&mut self, span: Span, why: &Expr, who: &Expr) {

@@ -8,7 +8,7 @@ use karta::adapters::{Chat, Clock, ConsoleChat, SystemClock};
 use karta::diag::{Source, clean};
 use karta::engine::{self, Options};
 use karta::model::{self, Providers};
-use karta::program::Program;
+use karta::program::{HIDDEN, Program};
 use karta::records::migrate::{Done, migrate};
 use karta::records::shape::Loss;
 use karta::settings::Settings;
@@ -91,7 +91,7 @@ fn check_file(path: &Path) -> Result<(), String> {
     for r in &program.forbids {
         println!("  enforced  line {:<4} {}", r.line, first(&r.text));
     }
-    for a in &program.agents {
+    for a in program.agents.iter().filter(|a| a.name != HIDDEN) {
         println!("\nAgent {}", a.name);
         for r in &a.rules {
             println!("  enforced  line {:<4} {}", r.line, first(&r.text));

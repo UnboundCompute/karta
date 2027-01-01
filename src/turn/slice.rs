@@ -148,10 +148,10 @@ impl<'a> Turn<'a> {
     }
 
     fn hold(&self, turn: i64, held: bool) -> Res<()> {
-        let (asked, queued) = if held {
-            (("asked", "held"), ("queued", "held"))
+        let (asked, queued, told) = if held {
+            (("asked", "held"), ("queued", "held"), ("new", "told"))
         } else {
-            (("held", "asked"), ("held", "queued"))
+            (("held", "asked"), ("held", "queued"), ("told", "new"))
         };
         for (sql, (from, to)) in [
             (
@@ -161,6 +161,10 @@ impl<'a> Turn<'a> {
             (
                 "UPDATE karta_work SET state = ?3 WHERE turn = ?1 AND state = ?2 AND NOT is_on",
                 queued,
+            ),
+            (
+                "UPDATE karta_events SET stage = ?3 WHERE turn = ?1 AND stage = ?2",
+                told,
             ),
         ] {
             let mut stmt = self.desk.tx.prepare_cached(sql)?;

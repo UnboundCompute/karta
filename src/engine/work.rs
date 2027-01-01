@@ -23,15 +23,17 @@ impl Engine {
             Option<i64>,
             Option<i64>,
             Option<i64>,
+            bool,
         );
         let find = |after: i64| -> Res<Option<Row>> {
             Ok(self
                 .conn
                 .prepare_cached(
-                    "SELECT id, agent, name, is_on, place, program, frame, event, parent, flow
+                    "SELECT id, agent, name, is_on, place, program, frame, event, parent, flow,
+                            cleanup IS 1
                      FROM karta_work w
                      WHERE state IN ('ready','moved') AND id > ?1
-                       AND (flow IS NULL OR parent IS NOT NULL
+                       AND (flow IS NULL OR parent IS NOT NULL OR cleanup IS 1
                          OR flow IN (SELECT id FROM karta_flows WHERE state IN ('open','reverted','cancelled')))
                        -- Nothing else of an agent runs in the middle of a turn, except cases
                        AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
@@ -52,6 +54,7 @@ impl Engine {
                         r.get(7)?,
                         r.get(8)?,
                         r.get(9)?,
+                        r.get(10)?,
                     ))
                 })
                 .optional()?)
@@ -60,11 +63,12 @@ impl Engine {
             None => find(0)?,
             found => found,
         };
-        let Some((id, agent, name, is_on, place, hash, frame, event, parent, flow)) = row else {
+        let Some((id, agent, name, is_on, place, hash, frame, event, parent, flow, cleanup)) = row
+        else {
             return Ok(false);
         };
         self.last_work.set(id);
-        if let (Some(flow), None) = (flow, parent) {
+        if let (Some(flow), None, false) = (flow, parent, cleanup) {
             self.step_flow(FlowWork {
                 id,
                 agent,
@@ -83,6 +87,9 @@ impl Engine {
         let code = match parent {
             // A branch runs a function, which the frame knows.
             Some(_) => &none,
+            None if cleanup => WorkRef { is_on, place }
+                .cleanup(&program, &kind, flow.is_some())
+                .unwrap_or(&none),
             None => WorkRef { is_on, place }.code(&program, &kind)?,
         };
         let bytes = frame.len();
@@ -116,6 +123,9 @@ impl Engine {
                 _ => Some(turn.save(&frame)?),
             };
             self.pause_work(desk, id, &end, frame)?;
+            if matches!(end, End::Done | End::Cancelled) {
+                desk.clean_up(id)?;
+            }
             turn.touched.push(name.clone());
             let touched = turn.touched;
             if let End::Given(result) = end {
@@ -142,8 +152,10 @@ impl Engine {
                         "UPDATE karta_work SET state = 'failed', frame = NULL WHERE id = ?1",
                     )?
                     .execute([id])?;
+                desk.clean_up(id)?;
                 desk.settle(agent, &name)?;
-                desk.report(agent, &format!("The work `{name}` stopped: {why}"))
+                let what = if cleanup { "cleanup of" } else { "work" };
+                desk.report(agent, &format!("The {what} `{name}` stopped: {why}"))
             })?,
         }
         Ok(true)
@@ -168,7 +180,10 @@ impl Engine {
             End::Think(t) => ("thinking", None, Some(*t), None),
             End::Act(a) => ("acting", None, None, Some(*a)),
             End::Ask(_) => ("asking", None, None, None),
-            End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(*ms)), None, None),
+            End::Wait(ms) => {
+                let until = ms.map(|ms| desk.now.saturating_add(ms));
+                ("waiting", until, None, None)
+            }
         };
         desk.tx
             .prepare_cached(

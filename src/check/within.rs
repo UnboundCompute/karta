@@ -133,7 +133,7 @@ impl Checker<'_> {
             exact,
         })));
         let end = self.op(Op::JumpIfFalse(0));
-        self.tell(asking);
+        self.send_words(asking);
         self.op(Op::Pop);
         self.patch(end);
         self.op(Op::Return);
@@ -144,8 +144,9 @@ impl Checker<'_> {
             line: self.line(c.span.start),
             plan: Some(Plan {
                 name: format!("{name} > reminder"),
-                when: When::Time,
+                when: Takes::Time,
                 cond: None,
+                cleanup: None,
                 transaction: true,
                 steps: Vec::new(),
                 within: Some(name.into()),

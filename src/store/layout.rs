@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS karta_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, sender TEXT NOT NULL, payload TEXT NOT NULL,
   at INTEGER NOT NULL,
-  -- new, cases, stray, moved, deliver, held or done
+  -- told until the turn that tells it has ended, new, cases, stray, moved, deliver, held or done
   stage TEXT NOT NULL, outcome TEXT,
   agent INTEGER, program TEXT, step INTEGER NOT NULL DEFAULT 0,
   tries INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0,
@@ -128,11 +128,19 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 18] = [
+const ADDED: [(&str, &str, &str); 23] = [
     ("karta_events", "frame", "TEXT"),
+    // the agent that another one told this, in which turn, and how many questions led to it
+    ("karta_events", "target", "TEXT"),
+    ("karta_events", "turn", "INTEGER"),
+    ("karta_events", "depth", "INTEGER"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
     ("karta_work", "result", "TEXT"),
+    // 1 for a row that is a `cleanup`, 2 for work whose `cleanup` has a row
+    ("karta_work", "cleanup", "INTEGER"),
+    // when work that no event started was seen to be over
+    ("karta_work", "over", "INTEGER"),
     ("karta_thinks", "agent", "INTEGER"),
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
@@ -162,6 +170,8 @@ CREATE INDEX IF NOT EXISTS karta_flows_due ON karta_flows(due)
   WHERE state = 'open' AND due IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_flows_outer ON karta_flows(outer) WHERE outer IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_thinks_event ON karta_thinks(event);
+CREATE INDEX IF NOT EXISTS karta_work_over ON karta_work(over) WHERE over IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_work_alone ON karta_work(id) WHERE event IS NULL AND over IS NULL;
 CREATE INDEX IF NOT EXISTS karta_work_parent ON karta_work(parent, state)
   WHERE parent IS NOT NULL;
 ";
@@ -204,6 +214,10 @@ pub fn prepare(tx: &Connection) -> Result<(), EngineError> {
     tx.execute_batch(crate::ai::SCHEMA)?;
     tx.execute_batch(crate::work::SCHEMA)?;
     tx.execute_batch(crate::work::QUESTIONS)?;
+    tx.execute_batch(crate::work::wait::SCHEMA)?;
+    tx.execute_batch(crate::work::asks::SCHEMA)?;
+    tx.execute_batch(crate::work::every::SCHEMA)?;
+    tx.execute_batch(crate::work::whenever::SCHEMA)?;
     add_columns(tx)?;
     tx.execute_batch(INDEXES)?;
     crate::records::upgrade::move_records(tx)?;

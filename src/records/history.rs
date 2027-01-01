@@ -3,6 +3,7 @@
 
 use rusqlite::{Connection, params};
 
+use super::alone;
 use crate::program::Program;
 use crate::settings::{Keep, Settings};
 use crate::store::EngineError;
@@ -21,6 +22,7 @@ const OVER: &str = "
 /// Deletes some of what is old. Says if there is more.
 pub fn step(tx: &Connection, settings: &Settings, program: &Program, now: i64) -> Res<bool> {
     let mut more = false;
+    alone::mark(tx, now)?;
     let kinds = program.agents.iter().map(|a| Some(a.name.as_str()));
     for kind in kinds.chain([None]) {
         let Some(keep) = time(settings, program, kind) else {
@@ -45,6 +47,19 @@ pub fn step(tx: &Connection, settings: &Settings, program: &Program, now: i64) -
             ))?
             .execute(params![before, kind])?;
         more |= events.len() == SOME || chats == SOME;
+        if let Some(kind) = kind {
+            more |= alone::step(tx, kind, before, SOME)? == SOME;
+        }
+    }
+    // Of agents that the program no longer has, as their work has no other time.
+    let gone: Vec<String> = tx
+        .prepare_cached("SELECT DISTINCT kind FROM karta_agents")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for kind in gone.iter().filter(|k| program.agent(k).is_none()) {
+        if let Some(keep) = time(settings, program, None) {
+            more |= alone::step(tx, kind, now.saturating_sub(keep), SOME)? == SOME;
+        }
     }
     if let Some(keep) = time(settings, program, None) {
         tx.prepare_cached("DELETE FROM karta_reports WHERE at < ?1")?

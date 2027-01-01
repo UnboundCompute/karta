@@ -33,13 +33,13 @@ impl Engine {
         if let Some((id, agent, name)) = due {
             busy = true;
             self.write("the end of a wait", |desk| {
-                desk.tx
-                    .prepare_cached(
-                        "UPDATE karta_work SET state = 'woken', until = NULL WHERE id = ?1",
-                    )?
-                    .execute([id])?;
+                desk.end_wait(id)?;
                 desk.settle(agent, &name)
             })?;
+        }
+        if self.next_every()?.is_some_and(|next| next <= now) {
+            let (hash, program) = self.newest.borrow().clone();
+            busy |= self.write("an `every`", |desk| desk.run_every(&program, &hash))?;
         }
         let held: Option<(i64, String, String)> = self
             .conn
@@ -54,7 +54,11 @@ impl Engine {
         if let Some((seq, id, from)) = held {
             busy = true;
             self.write("an event nobody takes", |desk| {
-                let text = format!("No agent took the event {id} from {from}");
+                let from = match from.is_empty() {
+                    true => String::new(),
+                    false => format!(" from {from}"),
+                };
+                let text = format!("No agent took the event {id}{from}");
                 write_report(desk.tx, desk.now, "", false, &text)?;
                 end_event(desk, seq, "no agent")
             })?;
@@ -111,7 +115,10 @@ impl Engine {
             })?;
             if !next.is_due(self.now()) {
                 self.write("old private values", |desk| -> Res<()> {
-                    Ok(private::clear(desk.tx)?)
+                    private::clear(desk.tx)?;
+                    // Nothing tells of deleted records, so this looks at everything.
+                    let (hash, program) = self.newest.borrow().clone();
+                    desk.watch_all(&program, &hash)
                 })?;
                 self.after(After::Clean);
             }
@@ -133,11 +140,19 @@ impl Engine {
         Ok(true)
     }
 
+    fn next_every(&self) -> Res<Option<i64>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT MIN(next) FROM karta_every")?
+            .query_row([], |r| r.get(0))?)
+    }
+
     pub(super) fn next_time(&self) -> Res<Option<i64>> {
         Ok(self.conn.query_row(
             "SELECT MIN(t) FROM (
                SELECT MIN(until) AS t FROM karta_work WHERE state = 'waiting'
                UNION ALL SELECT MIN(due) FROM karta_flows WHERE state = 'open' AND due IS NOT NULL
+               UNION ALL SELECT MIN(next) FROM karta_every
                UNION ALL SELECT MIN(next) FROM karta_actions WHERE state = 'recovering'
                UNION ALL SELECT MIN(undo_next) FROM karta_action_code WHERE undo = 'recovering'
                UNION ALL SELECT MIN(at) + ?1 FROM karta_events WHERE stage = 'held')",

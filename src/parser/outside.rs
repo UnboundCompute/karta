@@ -103,12 +103,15 @@ impl Parser {
         })
     }
 
-    pub(super) fn hook_decl(&mut self) -> Res<HookDecl> {
+    pub(super) fn event_decl(&mut self, out: &mut Outside) -> Res<()> {
         let span = self.span();
         self.next();
         let name = self.name("the name of the event")?;
         let fields = self.typed_names("the name of a field")?;
-        self.need_word("from")?;
+        if !self.eat_word("from") {
+            out.told.push(ToldDecl { name, fields });
+            return Ok(());
+        }
         self.need_word("webhook")?;
         let at = self.span();
         let path = (self.plain_text("a path, such as `\"/paid\"`")?, at);
@@ -118,14 +121,15 @@ impl Parser {
             None
         };
         let span = span.to(self.last_span());
-        Ok(HookDecl {
+        out.hooks.push(HookDecl {
             name,
             fields,
             path,
             signed,
             code: self.block()?,
             span,
-        })
+        });
+        Ok(())
     }
 
     /// `hmac("Header", secret("KEY"), ...)`, after `signed`.

@@ -87,6 +87,7 @@ impl Checker<'_> {
                 Place::Outside => ("The code of an action", !(does::REACH | does::NOW)),
                 Place::Rule => ("A rule", !does::DATA),
                 Place::Plain(p) => (p, !0),
+                Place::Watch => ("The condition of a `whenever`", !does::DATA),
                 Place::Condition => ("A condition", !(does::DATA | does::NOW)),
             };
             let reason = match does & never {

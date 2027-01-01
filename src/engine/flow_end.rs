@@ -97,7 +97,13 @@ impl Engine {
                 "UPDATE karta_work SET state = ?2, think = ?3, frame = ?4 WHERE id = ?1",
             )?
             .execute(params![work, state, think, json(&frame)])?;
-        Ok(())
+        // Its `cleanup` comes after the last word.
+        let sql = "SELECT name FROM karta_work WHERE id = ?1";
+        let name: String = desk
+            .tx
+            .prepare_cached(sql)?
+            .query_row([work], |r| r.get(0))?;
+        desk.settle(agent, &name)
     }
 
     fn words_after(

@@ -6,6 +6,7 @@
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
+use super::alone;
 use super::book::{ANYONE, Book, fail};
 use super::history;
 use super::log::{self, By};
@@ -147,6 +148,10 @@ pub fn ready(conn: &Connection) -> Result<Option<String>, EngineError> {
         "SELECT f.person FROM karta_forget f WHERE NOT EXISTS (
                SELECT 1 FROM karta_events e WHERE e.sender = f.person AND e.seq <= f.event
                  AND NOT (e.stage = 'done' AND {}))
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_work w JOIN karta_agents g ON g.id = w.agent
+               WHERE g.key = json_object('Person', f.person) AND w.event IS NULL
+                 AND (w.state IN {ACTIVE} OR w.state IN ('queued','held')))
              LIMIT 1",
         history::ended("e.seq")
     ))?;
@@ -216,11 +221,6 @@ pub fn rest(tx: &Connection, person: &str) -> Result<(), EngineError> {
 /// An agent that was started for this person goes with its data. One that they only started
 /// stays, without what they wrote.
 fn agents(tx: &Connection, person: &str, empty: &str) -> Result<(), EngineError> {
-    let mut stmt = tx.prepare(
-        "SELECT id, kind FROM karta_agents a WHERE key IN (?1, ?2, ?3)
-         AND NOT EXISTS (SELECT 1 FROM karta_events WHERE agent = a.id AND stage <> 'done')
-         AND NOT EXISTS (SELECT 1 FROM karta_work WHERE agent = a.id)",
-    )?;
     let p = person.to_string();
     let keys = [
         Value::Person(p.clone()),
@@ -228,6 +228,18 @@ fn agents(tx: &Connection, person: &str, empty: &str) -> Result<(), EngineError>
         Value::Id(p),
     ]
     .map(|v| json(&v));
+    let theirs: Vec<i64> = tx
+        .prepare("SELECT id FROM karta_agents WHERE key IN (?1, ?2, ?3)")?
+        .query_map(keys.clone(), |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in theirs {
+        alone::of_agent(tx, id)?;
+    }
+    let mut stmt = tx.prepare(
+        "SELECT id, kind FROM karta_agents a WHERE key IN (?1, ?2, ?3)
+         AND NOT EXISTS (SELECT 1 FROM karta_events WHERE agent = a.id AND stage <> 'done')
+         AND NOT EXISTS (SELECT 1 FROM karta_work WHERE agent = a.id)",
+    )?;
     let found: Vec<(i64, String)> = stmt
         .query_map(keys, |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
@@ -248,6 +260,8 @@ fn agents(tx: &Connection, person: &str, empty: &str) -> Result<(), EngineError>
             )?;
         }
         tx.execute("DELETE FROM karta_agents WHERE id = ?1", [id])?;
+        tx.execute("DELETE FROM karta_every WHERE agent = ?1", [id])?;
+        tx.execute("DELETE FROM karta_whenever WHERE agent = ?1", [id])?;
     }
     // The changes that this agent made to data of all agents stay, but not its name.
     tx.execute(

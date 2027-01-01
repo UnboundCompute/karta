@@ -165,6 +165,11 @@ impl Checker<'_> {
                 match self.place {
                     Place::Rule => self.wrong(span, "`now` in a rule is not supported yet"),
                     Place::Plain(what) => self.wrong(span, format!("{what} cannot use `now`")),
+                    Place::Watch => self.wrong_hint(
+                        span,
+                        "The condition of a `whenever` cannot use `now`, because no change makes time pass",
+                        "Use `every`, and test the time in it",
+                    ),
                     _ => Type::Time,
                 }
             }
