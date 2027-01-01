@@ -822,3 +822,15 @@ fn a_key_in_the_program_is_refused_and_never_shown() {
         }
     }
 }
+
+#[test]
+fn the_shop_example_is_correct() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let source = karta::diag::Source {
+        name: "shop.kr".into(),
+        text: std::fs::read_to_string(root.join("shop.kr")).unwrap(),
+    };
+    if let Err(errors) = karta::check::compile(&source, &root) {
+        panic!("{}", source.render_all(&errors));
+    }
+}

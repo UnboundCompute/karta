@@ -124,7 +124,12 @@ fn the_example_runs_and_stops_and_keeps_its_file_here() {
     assert!(out.contains("6 new in the report queue"), "{out}");
     let (out, _, ok) = karta(&dir, &["reports", "--db", "helper.db"], "");
     assert!(ok);
-    assert_eq!(out.matches("Blocked(Limit(Some(").count(), 6, "{out}");
+    assert_eq!(
+        out.matches("was blocked: a limit is reached until 2")
+            .count(),
+        6,
+        "{out}"
+    );
 }
 
 #[test]

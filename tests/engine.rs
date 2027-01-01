@@ -91,7 +91,7 @@ fn a_limit_for_the_whole_program_lets_one_of_100_agents_through() {
     assert_eq!(b.texts(), ["hello"]);
     assert_eq!(b.rows("SELECT action FROM places").len(), 1);
     assert_eq!(b.reports().len(), 99);
-    assert!(b.reports()[0].contains("Blocked(Limit(None))"));
+    assert!(b.reports()[0].contains("waiting does not help"));
 }
 
 #[test]
@@ -176,7 +176,11 @@ fn a_rule_wins_over_a_limit() {
     b.tell("hi");
     b.tell("secret");
     assert_eq!(b.texts(), ["hi"]);
-    assert!(b.logs().iter().any(|l| l.contains("Blocked(Rule)")));
+    assert!(
+        b.logs()
+            .iter()
+            .any(|l| l.contains("was blocked by the rules"))
+    );
 }
 
 #[test]
@@ -253,7 +257,10 @@ fn a_rule_changed_while_an_action_waits_is_applied_when_it_is_sent() {
     b.chat.release();
     b.idle();
     assert_eq!(b.texts(), ["one", "three"]);
-    assert_eq!(b.reports(), ["`send` ended as Blocked(Rule)"]);
+    assert_eq!(
+        b.reports(),
+        ["`send` was blocked by the rules: one forbids it, or none allows it"]
+    );
 }
 
 #[test]
@@ -268,7 +275,7 @@ fn a_rule_changed_after_a_lost_result_stops_the_resend() {
     b.advance(HOUR);
     b.idle();
     assert_eq!(b.chat.attempts().len(), 1);
-    assert!(b.reports()[0].starts_with("`send` ended as Unknown"));
+    assert!(b.reports()[0].starts_with("`send` may or may not have happened"));
 }
 
 // Lost results
@@ -411,7 +418,7 @@ fn a_cancelled_action_with_a_lost_result_is_not_sent_again() {
     b.advance(HOUR);
     b.idle();
     assert_eq!(b.chat.attempts().len(), 1);
-    assert!(b.reports()[0].contains("Unknown"));
+    assert!(b.reports()[0].contains("may or may not have happened"));
 }
 
 #[test]
@@ -707,7 +714,7 @@ fn an_ai_failure_ends_the_work_and_is_reported() {
     b.model
         .plan([Script::Say(ModelResult::Refused), hang("too late")]);
     b.tell("hi");
-    assert!(b.reports()[0].contains("Refused"));
+    assert!(b.reports()[0].contains("was refused by the AI"));
     b.say("slow");
     until("asked", || b.model.asked().len() == 2);
     // The time limit of the model is five minutes, and it gets a little more to say so.

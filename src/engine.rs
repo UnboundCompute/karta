@@ -1224,7 +1224,7 @@ impl Engine {
                 .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             // The program may pass over a bad result in silence, so there is always a trace.
             if n > 0 && !matches!(thought.result, ModelResult::Answer(_)) {
-                desk.log(agent, &format!("An AI call ended as {}", value.show()))?;
+                desk.log(agent, &format!("An AI call {}", value.ending()))?;
             }
             match frame {
                 Some(frame) if n > 0 => desk.resume(work, &frame, value, "ready"),

@@ -432,7 +432,7 @@ impl<'a> Turn<'a> {
                     Value::Variant(n, None) if n == "None" => {
                         return error("A value was missing");
                     }
-                    other => return error(format!("It ended as {}", other.show())),
+                    other => return error(format!("It {}", other.ending())),
                 },
                 Op::Role => {
                     let v = self.role(f)?;
@@ -822,7 +822,7 @@ impl<'a> Turn<'a> {
                     "UPDATE actions SET state = 'blocked', result = ?2 WHERE id = ?1",
                 )?
                 .execute(params![id, json(&result)])?;
-                let text = format!("`{action}` ended as {}", result.show());
+                let text = format!("`{action}` {}", result.ending());
                 self.desk.log(who.agent, &text)?;
             } else {
                 self.desk

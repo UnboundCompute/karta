@@ -368,16 +368,10 @@ impl Desk<'_> {
         };
         if self.hand_over(id, &result)? {
             if state != "done" {
-                self.log(
-                    agent,
-                    &format!("`{action}` ended as {}{why}", result.show()),
-                )?;
+                self.log(agent, &format!("`{action}` {}{why}", result.ending()))?;
             }
         } else if state != "done" {
-            self.report(
-                agent,
-                &format!("`{action}` ended as {}{why}", result.show()),
-            )?;
+            self.report(agent, &format!("`{action}` {}{why}", result.ending()))?;
         }
         Ok(())
     }

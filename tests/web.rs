@@ -332,7 +332,9 @@ fn the_reports_say_why_no_answer_came() {
     assert_eq!(web.reports(false), [""; 0]);
     web.say("Ann", "one too many");
     until("the limit is reported", || {
-        web.reports(false).iter().any(|r| r.contains("Limit"))
+        web.reports(false)
+            .iter()
+            .any(|r| r.contains("a limit is reached"))
     });
     web.say("Ann", "now it fails");
     until("the error is reported", || {

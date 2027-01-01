@@ -53,6 +53,30 @@ impl Value {
         out
     }
 
+    /// How an action or an AI call ended, in plain words that follow its name, for reports.
+    pub fn ending(&self) -> String {
+        let Value::Variant(name, inner) = self else {
+            return format!("ended as {}", self.show());
+        };
+        match (name.as_str(), inner.as_deref()) {
+            ("Blocked", Some(Value::Variant(why, limit))) if why == "Limit" => {
+                match limit.as_deref() {
+                    Some(Value::Variant(_, Some(free))) => {
+                        format!("was blocked: a limit is reached until {}", free.show())
+                    }
+                    _ => "was blocked: a limit is reached, and waiting does not help".into(),
+                }
+            }
+            ("Blocked", _) => "was blocked by the rules: one forbids it, or none allows it".into(),
+            ("Failed", Some(why)) => format!("failed: {}", why.show()),
+            ("Unknown", None) => "may or may not have happened".into(),
+            ("Refused", None) => "was refused by the AI".into(),
+            ("Cut", None) => "was cut off before the answer was complete".into(),
+            ("Invalid", None) => "gave an answer that cannot be used".into(),
+            _ => format!("ended as {}", self.show()),
+        }
+    }
+
     fn write(&self, out: &mut String) {
         let list = |out: &mut String, items: &[Value], sep: &str| {
             for (i, v) in items.iter().enumerate() {
