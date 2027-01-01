@@ -144,6 +144,7 @@ impl File {
         self.agents.extend(other.agents);
         self.types.extend(other.types);
         self.fns.extend(other.fns);
+        self.tools.extend(other.tools);
         self.parts.extend(other.parts);
         let outside = other.outside;
         self.outside.actions.extend(outside.actions);

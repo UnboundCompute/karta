@@ -88,6 +88,10 @@ impl Parser {
                 let f = self.fun()?;
                 file.fns.push(f);
             }
+            Some("tool") => {
+                let t = self.tool()?;
+                file.tools.push(t);
+            }
             Some("part") => {
                 let p = self.part()?;
                 file.parts.push(p);
@@ -100,7 +104,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `action`, `event`, `mcp`, `forbid`, `part` or `agent`",
+                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `tool`, `action`, `event`, `mcp`, `forbid`, `part` or `agent`",
                 );
             }
         }

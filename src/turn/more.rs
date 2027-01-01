@@ -174,12 +174,11 @@ impl<'a> Turn<'a> {
                 None => return error(format!("`config.yaml` no longer has the group `{name}`")),
             },
             Op::Service { back } => {
-                let id = f.pop()?;
-                let service = f.pop()?.show();
-                f.push(if *back {
-                    Value::Id(self.desk.settings.id_in(&service, &id.show())?)
-                } else {
-                    Value::Person(self.desk.settings.person_in(&service, id.show().trim()))
+                let (last, first) = (f.pop()?.show(), f.pop()?.show());
+                let settings = self.desk.settings;
+                f.push(match back {
+                    true => Value::Id(settings.id_in(&last, &first)?),
+                    false => Value::Person(settings.person_in(&first, last.trim())),
                 });
             }
             _ => return error("The program is damaged: unknown instruction"),

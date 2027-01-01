@@ -32,6 +32,8 @@ pub struct File {
     pub imports: Vec<(String, Span)>,
     pub types: Vec<TypeDecl>,
     pub fns: Vec<Fun>,
+    /// Every agent that uses a model has these.
+    pub tools: Vec<Tool>,
     /// Held like agents, whose items they become. Their key may be left out.
     pub parts: Vec<Part>,
     pub outside: Outside,

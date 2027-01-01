@@ -132,6 +132,10 @@ impl<'a> Checker<'a> {
         if let [_, (_, again), ..] = reply.as_slice() {
             self.wrong(again.span, "This agent already has a `reply`");
         }
+        // Only the AI calls a tool, so an agent without one has no use for it.
+        if a.model.is_some() || self.settings.of(&a.name.text).model.is_some() {
+            w.tools.extend(file.tools.iter().map(|t| ("", t)));
+        }
         // It is for the messages that no other handler takes.
         w.ons.extend(reply);
         w
