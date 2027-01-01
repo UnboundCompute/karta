@@ -1,0 +1,64 @@
+//! Commands reach the program that owns the file, or the file itself if none does.
+
+mod common;
+
+use common::Bench;
+use karta::command::{Ask, Did, Listener, give};
+use karta::engine;
+use karta::work::{Change, all_flows};
+
+const SHOP: &str = r#"agent Shop(customer: Person) {
+  case exact "buy" {
+    step what = ask<Text>(customer, "What?", exact: true)
+    step last { send(customer, "sold {what}") }
+  }
+}"#;
+
+fn state(b: &Bench) -> String {
+    let conn = karta::store::read_only(&b.db).unwrap();
+    all_flows(&conn, true).unwrap()[0].state.clone()
+}
+
+#[test]
+fn a_running_program_takes_commands_and_a_file_takes_them_when_it_is_gone() {
+    let mut b = Bench::new("commands", SHOP);
+    b.say_as("ana", "buy");
+    b.handle().idle().unwrap();
+    b.take().stop().unwrap();
+
+    let commands = Listener::open().unwrap();
+    let place = commands.place().unwrap();
+    let program = common::compile(SHOP);
+    let handle = engine::start_at(&b.db, program, b.options(), Some(&place)).unwrap();
+    commands.serve(handle.door()).unwrap();
+    let pause = Ask::Flow(1, Change::Pause);
+    assert_eq!(give(&b.db, &pause), Ok(Did::Now));
+    assert!(give(&b.db, &pause).unwrap_err().contains("is paused"));
+    assert_eq!(state(&b), "paused");
+    handle.stop().unwrap();
+
+    // The port still answers, but its engine is gone.
+    assert_eq!(give(&b.db, &Ask::Flow(1, Change::Resume)), Ok(Did::Now));
+    let answer = Ask::Answer(1, "tea".into());
+    assert_eq!(give(&b.db, &answer), Ok(Did::Now));
+    assert!(give(&b.db, &answer).is_err());
+    b.restart_after_a_crash(SHOP);
+    b.handle().idle().unwrap();
+    assert_eq!(state(&b), "done");
+}
+
+#[test]
+fn a_cancel_without_a_program_is_the_first_thing_of_the_next_run() {
+    let mut b = Bench::new("commands", SHOP);
+    b.say_as("ana", "buy");
+    b.handle().idle().unwrap();
+    b.take().stop().unwrap();
+    assert!(give(&b.db, &Ask::Flow(9, Change::Cancel)).is_err());
+    let cancel = Ask::Flow(1, Change::Cancel);
+    assert_eq!(give(&b.db, &cancel), Ok(Did::AtStart));
+    assert_eq!(state(&b), "open");
+    b.restart_after_a_crash(SHOP);
+    assert_eq!(state(&b), "cancelled");
+    let conn = karta::store::read_only(&b.db).unwrap();
+    assert!(engine::to_cancel(&conn).unwrap().is_empty());
+}

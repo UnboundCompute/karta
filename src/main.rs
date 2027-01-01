@@ -3,9 +3,11 @@
 #![forbid(unsafe_code)]
 
 mod files;
+mod flows;
 mod listen;
 
 use karta::adapters::{Chat, Clock, ConsoleChat, SystemClock};
+use karta::command::Listener;
 use karta::diag::clean;
 use karta::engine::{self, Options};
 use karta::model::{self, Providers};
@@ -32,7 +34,13 @@ const USAGE: &str = "Usage:
   karta build FILE -o NAME      make one file to run, with the program inside
   karta migrate FILE [--db PATH]
                                 change saved records that do not fit FILE any more
-  karta reports --db PATH       show what went wrong or was reported";
+  karta reports --db PATH       show what went wrong or was reported
+  karta flows --db PATH         show the open flows, where each is and what it asks
+  karta pause|resume|retry|cancel FLOW --db PATH
+                                change one flow, or all of a person: give the name
+                                instead, or --person NAME if the name is a number
+  karta answer QUESTION TEXT --db PATH
+                                answer in the place of the person";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -69,6 +77,9 @@ fn command(args: &[&str]) -> Result<(), String> {
         ["migrate", file] => change_over(Path::new(file), None),
         ["migrate", file, "--db", db] => change_over(Path::new(file), Some(Path::new(db))),
         ["reports", "--db", db] => print::reports(Path::new(db)),
+        ["flows", "--db", db] => flows::list(Path::new(db)),
+        [what @ ("pause" | "resume" | "retry" | "cancel"), rest @ ..] => flows::change(what, rest),
+        ["answer", rest @ ..] => flows::answer(rest),
         ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
             Ok(())
@@ -250,6 +261,7 @@ fn run(options: Run, (program, settings): (Program, Settings)) -> Result<(), Str
     let program = Arc::new(program);
     let hooks = program.clone();
     let models = Arc::new(models);
+    let commands = Listener::open()?;
     let start = |chat: Arc<dyn Chat>| {
         let options = Options {
             chat,
@@ -259,8 +271,10 @@ fn run(options: Run, (program, settings): (Program, Settings)) -> Result<(), Str
             full_sync: true,
             hook: None,
         };
-        let handle = engine::start(&db, (*program).clone(), options)
+        let place = commands.place()?;
+        let handle = engine::start_at(&db, (*program).clone(), options, Some(&place))
             .map_err(|e| format!("Cannot use {shown}: {e}"))?;
+        commands.serve(handle.door())?;
         println!("Running {}, saved in {shown}.", path.display());
         for line in &hosts {
             println!("{line}");

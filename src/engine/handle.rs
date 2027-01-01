@@ -42,6 +42,20 @@ impl Door {
         self.0.send(Msg::Event(e, tx)).map_err(|_| gone())?;
         rx.recv().map_err(|_| gone())
     }
+    /// The same as `Handle::change_flow`.
+    pub fn change_flow(&self, flow: i64, change: Change) -> Res<Result<(), String>> {
+        self.ask(|tx| Msg::Flow(flow, change, tx))
+    }
+    /// The same as `Handle::answer`.
+    pub fn answer(&self, question: i64, text: &str) -> Res<Result<(), String>> {
+        self.ask(|tx| Msg::Answer(question, text.into(), tx))
+    }
+    fn ask<T>(&self, make: impl FnOnce(Sender<T>) -> Msg) -> Res<T> {
+        let (tx, rx) = mpsc::channel();
+        let gone = || EngineError::Other(GONE.into());
+        self.0.send(make(tx)).map_err(|_| gone())?;
+        rx.recv().map_err(|_| gone())
+    }
 }
 
 impl Handle {

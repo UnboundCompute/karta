@@ -10,6 +10,7 @@
 //! saved: no send, no AI call, and no word to a caller that an event was taken. A crash
 //! undoes the whole group, which is as if none of its steps had run yet.
 
+mod by_hand;
 mod deliver;
 mod events;
 mod flow;
@@ -26,6 +27,7 @@ mod timers;
 mod told;
 mod work;
 
+pub use by_hand::{Ask, Did, by_hand, to_cancel};
 pub use handle::{Door, Handle};
 
 use std::cell::{Cell, RefCell};
@@ -172,7 +174,17 @@ struct Engine {
 
 /// Opens the file, takes it over and starts the engine.
 pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
-    let (conn, owner) = store::open(path, options.full_sync)?;
+    start_at(path, program, options, None)
+}
+
+/// The same, and saves where this program takes commands. See `command.rs`.
+pub fn start_at(
+    path: &Path,
+    program: Program,
+    options: Options,
+    commands: Option<&str>,
+) -> Res<Handle> {
+    let (conn, owner) = store::open(path, options.full_sync, commands)?;
     let file = store::file_number(&conn)?;
     let (to, from) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -200,6 +212,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
+    engine.cancel_waiting()?;
     engine.step_outside()?;
     engine.save()?;
     let changed = engine.changed.take();
