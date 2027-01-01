@@ -83,6 +83,8 @@ impl<'a> Checker<'a> {
                 w.reads = names.map(|d| d.name.clone()).collect();
                 if w.reads.is_empty()
                     && let Some(e) = own.and_then(|o| o.get(n))
+                    // An unknown record has an error already.
+                    && e.record.is_some() == w.data.is_some()
                 {
                     self.wrong_hint(
                         e.cond.span,
