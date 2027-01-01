@@ -1,5 +1,6 @@
 use chat { Message, send }
 keep history 30.days
+model Main = claude("claude-opus-5-6")
 
 agent Helper(person: Person) uses model Main {
   starts and receives Message(m) if m.from == person

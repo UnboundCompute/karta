@@ -1,5 +1,6 @@
 //! Compile errors: where, what, and how to fix it.
 
+use crate::secret;
 use std::fmt::Write;
 
 /// A byte range in the source text.
@@ -62,9 +63,10 @@ impl Source {
         (line, before[start..].chars().count() + 1)
     }
 
-    pub fn render(&self, d: &Diag) -> String {
+    /// `source` is the text with everything hidden that may be a key.
+    fn render(&self, source: &str, d: &Diag) -> String {
         let (line, col) = self.line_col(d.span.start);
-        let text = self.text.split('\n').nth(line - 1).unwrap_or("");
+        let text = source.split('\n').nth(line - 1).unwrap_or("");
         let text = text.strip_suffix('\r').unwrap_or(text);
         let (end_line, end_col) = self.line_col(d.span.end);
         let line_len = text.chars().count();
@@ -85,7 +87,7 @@ impl Source {
         let num = line.to_string();
         let pad = " ".repeat(num.len());
         let mut out = String::new();
-        let _ = writeln!(out, "error: {}", clean(&d.message));
+        let _ = writeln!(out, "error: {}", clean(&secret::hide_keys(&d.message)));
         let _ = writeln!(out, "{pad}--> {}:{line}:{col}", clean(&self.name));
         let _ = writeln!(out, "{pad} |");
         let _ = writeln!(out, "{num} | {shown}");
@@ -96,13 +98,15 @@ impl Source {
             "^".repeat(width)
         );
         if let Some(h) = &d.hint {
-            let _ = writeln!(out, "{pad} = hint: {}", clean(h));
+            let _ = writeln!(out, "{pad} = hint: {}", clean(&secret::hide_keys(h)));
         }
         out
     }
 
+    /// Shows each error and its line, without anything that may be a key.
     pub fn render_all(&self, diags: &[Diag]) -> String {
-        let shown: Vec<String> = diags.iter().map(|d| self.render(d)).collect();
+        let source = secret::hide_in_source(&self.text);
+        let shown: Vec<String> = diags.iter().map(|d| self.render(&source, d)).collect();
         shown.join("\n")
     }
 }

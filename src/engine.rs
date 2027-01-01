@@ -6,13 +6,13 @@
 //! messages, so a slow service never holds up a "stop".
 
 use crate::adapters::{
-    Chat, Clock, Incoming, Model, ModelRequest, ModelResult, SendRequest, SendResult,
+    Chat, Clock, Incoming, Model, ModelRequest, ModelResult, SendRequest, SendResult, Thought,
 };
 use crate::ast::{Policy, RouteKind};
 use crate::gate;
 use crate::program::{AgentDef, FIRST_SLOT, Program};
 use crate::store::{self, EngineError, Fault, json, next_turn, unjson, write_report};
-use crate::turn::{End, Frame, Turn, Who, WorkRef};
+use crate::turn::{End, Frame, Question, Turn, Who, WorkRef};
 use crate::value::Value;
 use crate::work::{Desk, Programs};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -34,7 +34,8 @@ const HOUR: i64 = 60 * MINUTE;
 pub const SEND_WITHIN: i64 = 10 * SECOND;
 /// A little less than the 24 hours of the key, so that a late attempt still arrives in time.
 pub const RESEND_FOR: i64 = 24 * HOUR - 10 * MINUTE;
-pub const THINK_WITHIN: i64 = 2 * MINUTE;
+/// Waited after the time limit of a model, which should have given up by itself by then.
+pub const THINK_GRACE: i64 = 5 * SECOND;
 pub const HOLD_FOR: i64 = HOUR;
 /// Threads that may be out at once, for sending and for AI calls separately.
 const MAX_OUT: usize = 256;
@@ -65,7 +66,7 @@ type Look = Box<dyn FnOnce(&Connection) + Send>;
 enum Msg {
     Event(Incoming, Sender<bool>),
     Sent(i64, i64, SendResult),
-    Thought(i64, ModelResult),
+    Thought(i64, Thought),
     Replace(Box<Program>, Sender<Result<(), String>>),
     Idle(Sender<Idle>),
     Look(Look),
@@ -97,6 +98,7 @@ impl Handle {
         self.ask(Msg::Idle)
     }
     /// Puts a new version of the program in place. Its rules apply at once to every action.
+    /// The `Model` given at the start stays, so a program with other models needs a new start.
     pub fn replace(&self, program: Program) -> Res<Result<(), String>> {
         self.ask(|tx| Msg::Replace(Box::new(program), tx))
     }
@@ -111,7 +113,7 @@ impl Handle {
             }))
         })
     }
-    /// Looks at the clock again. Needed after a fake clock has moved.
+    /// Looks at the clock again. Needed when the clock has jumped.
     pub fn wake(&self) {
         let _ = self.to.send(Msg::Wake);
     }
@@ -388,9 +390,9 @@ impl Engine {
                 self.sends.borrow_mut().remove(&(id, attempt));
                 self.finish_send(id, attempt, result)?;
             }
-            Msg::Thought(id, result) => {
+            Msg::Thought(id, thought) => {
                 self.thinks.borrow_mut().remove(&id);
-                self.finish_think(id, &result)?;
+                self.finish_think(id, &thought)?;
             }
         }
         Ok(true)
@@ -913,7 +915,10 @@ impl Engine {
         for id in late {
             busy = true;
             self.thinks.borrow_mut().remove(&id);
-            self.finish_think(id, &ModelResult::Failed("The AI took too long".into()))?;
+            self.finish_think(
+                id,
+                &ModelResult::Failed("The AI took too long".into()).into(),
+            )?;
         }
         Ok(busy)
     }
@@ -1145,37 +1150,46 @@ impl Engine {
             }
             next
         };
-        let Some((id, model, parts)) = next else {
+        let Some((id, model, question)) = next else {
             return Ok(false);
         };
+        let Question { role, parts } = Question::read(&question)?;
+        // The newest program decides where a model runs, also for work that began before it.
+        // One that is gone fails at once, so its time does not matter.
+        let models = &self.newest().models;
+        let limit = models.iter().find(|m| m.name == model);
+        let until = self.now() + limit.map_or(MINUTE, |m| m.timeout) + THINK_GRACE;
         let request = ModelRequest {
             id,
             model,
-            parts: unjson(&parts)?,
+            role,
+            parts,
         };
-        self.thinks
-            .borrow_mut()
-            .insert(id, self.now() + THINK_WITHIN);
+        self.thinks.borrow_mut().insert(id, until);
         let (ai, back, hook) = (
             self.options.model.clone(),
             self.back.clone(),
             self.options.hook.clone(),
         );
         let failed = ModelResult::Failed("There was no room for another AI call".into());
-        self.launch(Msg::Thought(id, failed), move || {
+        // The service has no key for "the same call again". If this process dies before the
+        // answer is saved, the next one finds the call still asked and makes it again. Both
+        // are paid for, but the work only ever sees one answer.
+        self.launch(Msg::Thought(id, failed.into()), move || {
             let hook = |what: &str| hook.iter().for_each(|h| h(what));
             hook("before asking the AI");
-            let result = ai.think(&request);
+            let thought = ai.think(&request);
             hook("after asking the AI");
-            let _ = back.send(Msg::Thought(id, result));
+            let _ = back.send(Msg::Thought(id, thought));
         });
         Ok(true)
     }
 
     /// Saves the answer and gives it to its work in one step, so an answer that was saved is
-    /// never asked for again. An answer for cancelled work is thrown away.
-    fn finish_think(&self, id: i64, result: &ModelResult) -> Res<()> {
-        let value = match result {
+    /// never asked for again. An answer for cancelled work is thrown away, but what it used is
+    /// still counted.
+    fn finish_think(&self, id: i64, thought: &Thought) -> Res<()> {
+        let value = match &thought.result {
             ModelResult::Answer(t) => Value::variant("Answer", Some(Value::Text(t.clone()))),
             ModelResult::Refused => Value::variant("Refused", None),
             ModelResult::Cut => Value::variant("Cut", None),
@@ -1183,6 +1197,13 @@ impl Engine {
             ModelResult::Failed(why) => Value::variant("Failed", Some(Value::Text(why.clone()))),
         };
         self.write("an AI answer", |desk| {
+            if let Some(used) = thought.usage {
+                desk.tx
+                    .prepare_cached(
+                        "INSERT INTO usage SELECT id, model, ?2, ?3, ?4 FROM thinks WHERE id = ?1",
+                    )?
+                    .execute(params![id, desk.now, used.input, used.output])?;
+            }
             let n = desk
                 .tx
                 .prepare_cached(

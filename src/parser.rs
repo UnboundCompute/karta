@@ -66,10 +66,10 @@ pub fn unsupported(word: &str) -> Option<String> {
 /// Words that begin a declaration or a statement, so nothing may be named after them.
 pub fn reserved(word: &str) -> bool {
     const WORDS: &[&str] = &[
-        "use", "keep", "agent", "data", "allow", "forbid", "case", "on", "work", "do", "let",
-        "var", "if", "else", "match", "for", "return", "wait", "cancel", "handled", "report",
-        "think", "role", "starts", "receives", "count", "now", "file", "true", "false", "and",
-        "or", "not", "in", "is", "Context", "Some", "None", "all",
+        "use", "keep", "model", "agent", "data", "allow", "forbid", "case", "on", "work", "do",
+        "let", "var", "if", "else", "match", "for", "return", "wait", "cancel", "handled",
+        "report", "think", "role", "starts", "receives", "count", "now", "file", "true", "false",
+        "and", "or", "not", "in", "is", "Context", "Some", "None", "all",
     ];
     WORDS.contains(&word)
         || UNSUPPORTED
@@ -77,9 +77,9 @@ pub fn reserved(word: &str) -> bool {
             .any(|(w, _)| *w == word && word != "from")
 }
 
-const TOP_WORDS: &[&str] = &[
-    "use", "keep", "agent", "data", "forbid", "allow", "event", "action", "judge", "goal", "part",
-    "import", "adapter", "type", "fn", "whenever", "every", "budget", "trusted",
+pub const TOP_WORDS: &[&str] = &[
+    "use", "keep", "model", "agent", "data", "forbid", "allow", "event", "action", "judge", "goal",
+    "part", "import", "adapter", "type", "fn", "whenever", "every", "budget", "trusted",
 ];
 const AGENT_WORDS: &[&str] = &[
     "starts", "receives", "role", "data", "allow", "forbid", "case", "on", "work", "judge", "goal",
@@ -93,6 +93,7 @@ pub fn parse(text: &str) -> (File, Vec<Diag>) {
         at: 0,
         errors,
         depth: 0,
+        discreet: false,
         text_len: text.len(),
     };
     let file = p.file();
@@ -112,6 +113,9 @@ struct Parser {
     at: usize,
     errors: Vec<Diag>,
     depth: usize,
+    /// While reading a model. Somebody may have pasted a key there, so errors do not repeat
+    /// what they found.
+    discreet: bool,
     text_len: usize,
 }
 
@@ -177,6 +181,7 @@ impl Parser {
 
     fn shown(&self) -> String {
         match &self.token().tok {
+            Tok::Word(_) | Tok::Int(_) if self.discreet => "something else".into(),
             Tok::Word(w) => format!("`{w}`"),
             Tok::Int(n) => format!("`{n}`"),
             Tok::Text(_) => "a text".into(),
@@ -317,6 +322,13 @@ impl Parser {
                 self.time()?;
                 file.history.push(span.to(self.last_span()));
             }
+            Some("model") => {
+                self.discreet = true;
+                let model = self.model();
+                self.discreet = false;
+                file.lost_model |= model.is_err();
+                file.models.push(model?);
+            }
             Some("agent") => {
                 let agent = self.agent()?;
                 file.agents.push(agent);
@@ -336,14 +348,72 @@ impl Parser {
                 );
             }
             _ => {
-                return self.unexpected("`use`, `keep history`, `data`, `forbid` or `agent`");
+                return self
+                    .unexpected("`use`, `keep history`, `model`, `data`, `forbid` or `agent`");
             }
         }
         Ok(())
     }
 
-    /// A fixed length of time, such as `30.days`.
-    fn time(&mut self) -> Res<()> {
+    fn model(&mut self) -> Res<ModelDecl> {
+        self.next();
+        let name = self.name("the name of the model")?;
+        self.need("=")?;
+        let provider = self.name("`claude` or `openai_compatible`")?;
+        self.need("(")?;
+        let mut settings = Vec::new();
+        while !self.is(")") {
+            let name = if self.ahead_is(1, ":") {
+                let name = self.name("the name of a setting")?;
+                self.next();
+                Some(name)
+            } else {
+                None
+            };
+            let span = self.span();
+            let value = match &self.token().tok {
+                Tok::Text(pieces) => {
+                    let value = match pieces.as_slice() {
+                        [] => Literal::Text(String::new()),
+                        [Piece::Plain(text)] => Literal::Text(text.clone()),
+                        _ => Literal::Mixed,
+                    };
+                    self.next();
+                    value
+                }
+                Tok::Int(_) if self.ahead_is(1, ".") => Literal::Time(self.time()?),
+                Tok::Int(n) => {
+                    let n = *n;
+                    self.next();
+                    Literal::Number(n)
+                }
+                _ => {
+                    return self.error(
+                        Diag::new(span, "A model's settings must be written out in full").hint(
+                            "Write a text in quotes, a whole number, or a time such as `2.minutes`",
+                        ),
+                    );
+                }
+            };
+            settings.push(Setting {
+                name,
+                value,
+                span: span.to(self.last_span()),
+            });
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        Ok(ModelDecl {
+            name,
+            provider,
+            settings,
+        })
+    }
+
+    /// A fixed length of time in milliseconds, such as `30.days`.
+    fn time(&mut self) -> Res<i64> {
         let span = self.span();
         let Tok::Int(n) = self.token().tok else {
             return self.unexpected("a length of time, such as `30.days`");
@@ -353,12 +423,16 @@ impl Parser {
         let unit = self.name("a unit of time, such as `days`")?;
         let full = span.to(unit.span);
         match unit_ms(&unit.text).map(|u| n.checked_mul(u)) {
+            None if self.discreet => self.error(
+                Diag::new(unit.span, "This is not a unit of time")
+                    .hint("Use seconds, minutes or hours"),
+            ),
             None => self.error(
                 Diag::new(unit.span, format!("`{}` is not a unit of time", unit.text))
                     .hint("Use seconds, minutes, hours, days or years"),
             ),
             Some(None) => self.error(Diag::new(full, "This length of time is too large")),
-            Some(Some(_)) => Ok(()),
+            Some(Some(ms)) => Ok(ms),
         }
     }
 

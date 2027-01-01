@@ -2,9 +2,10 @@
 
 #![forbid(unsafe_code)]
 
-use karta::adapters::{CannedModel, Chat, Clock, ConsoleChat, SystemClock};
+use karta::adapters::{Chat, Clock, ConsoleChat, SystemClock};
 use karta::diag::{Source, clean};
 use karta::engine::{self, Options};
+use karta::model::{self, Providers};
 use karta::program::Program;
 use karta::value::show_time;
 use karta::{check, store};
@@ -95,6 +96,21 @@ fn check_file(path: &Path) -> Result<(), String> {
 
 fn run(path: &Path, db: Option<PathBuf>) -> Result<(), String> {
     let program = load(path)?;
+    // Before anything else, so that no message is taken that could not be answered.
+    let models = Providers::new(&program, |name| std::env::var_os(name))?;
+    let mut hosts = Vec::new();
+    for m in model::used(&program) {
+        let key = m
+            .key
+            .as_ref()
+            .map_or("no key".into(), |k| format!("the key in {k}"));
+        hosts.push(format!(
+            "Model {}: {}. Messages are sent to {}, with {key}.",
+            m.name,
+            m.model,
+            m.host()
+        ));
+    }
     let db = db.unwrap_or_else(|| {
         let stem = path.file_stem().unwrap_or_default();
         PathBuf::from(stem).with_extension("db")
@@ -109,7 +125,7 @@ fn run(path: &Path, db: Option<PathBuf>) -> Result<(), String> {
         program,
         Options {
             chat: chat.clone(),
-            model: Arc::new(CannedModel),
+            model: Arc::new(models),
             clock,
             full_sync: true,
             hook: None,
@@ -117,7 +133,9 @@ fn run(path: &Path, db: Option<PathBuf>) -> Result<(), String> {
     )
     .map_err(|e| format!("Cannot use {shown}: {e}"))?;
     println!("Running {}, saved in {shown}.", path.display());
-    println!("NO REAL AI IS CONNECTED: every AI call gets the same fixed reply.");
+    for line in hosts {
+        println!("{line}");
+    }
     println!("Type a message and press return. End with ctrl-D.");
 
     let mut input = std::io::stdin().lock();
@@ -138,14 +156,16 @@ fn run(path: &Path, db: Option<PathBuf>) -> Result<(), String> {
         }
     }
     let idle = handle.idle();
-    handle.stop().map_err(|e| format!("Stopped, because {e}"))?;
+    let stopped = handle.stop();
+    let conn = store::read_only(&db).map_err(|e| e.to_string())?;
+    print_usage(&conn, started).map_err(|e| e.to_string())?;
+    stopped.map_err(|e| format!("Stopped, because {e}"))?;
     if let Ok(engine::Idle { next: Some(t) }) = idle {
         println!(
             "Something still waits for {}. Run this again after that to go on.",
             show_time(t)
         );
     }
-    let conn = store::read_only(&db).map_err(|e| e.to_string())?;
     let n: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM reports WHERE NOT log AND at >= ?1",
@@ -155,6 +175,29 @@ fn run(path: &Path, db: Option<PathBuf>) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     if n > 0 {
         println!("{n} new in the report queue. See: karta reports --db {shown}");
+    }
+    Ok(())
+}
+
+fn print_usage(conn: &store::Connection, since: i64) -> Result<(), store::EngineError> {
+    let mut stmt = conn.prepare(
+        "SELECT model, COUNT(*), SUM(input), SUM(output) FROM usage WHERE at >= ?1
+         GROUP BY model ORDER BY model",
+    )?;
+    let mut rows = stmt.query([since])?;
+    let mut any = false;
+    while let Some(r) = rows.next()? {
+        any = true;
+        let (model, calls): (String, i64) = (r.get(0)?, r.get(1)?);
+        let (input, output): (i64, i64) = (r.get(2)?, r.get(3)?);
+        let plural = if calls == 1 { "" } else { "s" };
+        println!(
+            "Model {} used {input} tokens in and {output} out, in {calls} call{plural}.",
+            clean(&model)
+        );
+    }
+    if !any {
+        println!("No AI tokens were counted.");
     }
     Ok(())
 }

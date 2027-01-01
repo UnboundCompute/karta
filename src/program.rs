@@ -74,6 +74,8 @@ pub enum Op {
     },
     Try,
     Role,
+    /// Marks the text on the stack as the role, for a `Context`.
+    AsRole,
     Now,
     Data {
         table: usize,
@@ -135,9 +137,34 @@ pub enum Pat {
 pub struct Program {
     pub format: u32,
     pub name: String,
+    /// Programs saved by older versions have none.
+    #[serde(default)]
+    pub models: Vec<ModelDef>,
     pub data: Vec<DataDef>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<AgentDef>,
+}
+
+/// An AI model, and where it runs. Holds the name of the key's variable, never the key.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelDef {
+    /// The name the program gives it.
+    pub name: String,
+    pub provider: Provider,
+    /// The name the service gives it.
+    pub model: String,
+    /// The environment variable that holds the key.
+    pub key: Option<String>,
+    pub max_tokens: i64,
+    /// For the whole call with all its tries, in milliseconds.
+    pub timeout: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Provider {
+    Claude,
+    /// Anything that understands the chat completions of OpenAI, at this address.
+    OpenAiCompatible(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

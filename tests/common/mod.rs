@@ -1,7 +1,11 @@
 //! A bench for running programs with a fake chat, AI and clock.
 #![allow(dead_code)]
 
-use karta::adapters::{FakeChat, FakeClock, FakeModel, Incoming};
+pub mod fakes;
+pub mod server;
+
+use fakes::{FakeChat, FakeClock, FakeModel};
+use karta::adapters::Incoming;
 use karta::check;
 use karta::diag::Source;
 use karta::engine::{self, Handle, Idle, Options};
@@ -42,7 +46,7 @@ pub fn compile(text: &str) -> Program {
 /// An agent for each person, with the given lines inside.
 pub fn agent(lines: &str) -> String {
     format!(
-        "use chat {{ Message, send }}
+        "use chat {{ Message, send }}  model Main = claude(\"test-model\")
 keep history 30.days
 agent Helper(person: Person) uses model Main {{
   starts and receives Message(m) if m.from == person

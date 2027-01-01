@@ -57,6 +57,42 @@ impl Frame {
     }
 }
 
+/// What an AI call is given, as it is saved.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Question {
+    pub role: String,
+    pub parts: Vec<String>,
+}
+
+impl Question {
+    /// A `Context` may hold another one, whose role is a role too.
+    fn add(&mut self, values: &[Value]) {
+        for v in values {
+            match v {
+                Value::Context(inner) => self.add(inner),
+                Value::Role(text) => {
+                    if !self.role.is_empty() {
+                        self.role.push_str("\n\n");
+                    }
+                    self.role.push_str(text);
+                }
+                other => self.parts.push(other.show()),
+            }
+        }
+    }
+
+    /// Reads a saved call. Older files hold a plain list, with no mark on the role.
+    pub fn read(saved: &str) -> Result<Question, EngineError> {
+        if saved.starts_with('[') {
+            return Ok(Question {
+                role: String::new(),
+                parts: unjson(saved)?,
+            });
+        }
+        unjson(saved)
+    }
+}
+
 /// Points at the code of some work inside a program.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkRef {
@@ -148,7 +184,7 @@ fn weigh(v: &Value) -> (usize, usize) {
         })
     };
     match v {
-        Value::Text(s) | Value::Person(s) | Value::Id(s) => (1 + s.len() / 16, 1),
+        Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => (1 + s.len() / 16, 1),
         Value::List(items) | Value::Context(items) => many(&mut items.iter()),
         Value::Record(fields) => many(&mut fields.iter().map(|(_, v)| v)),
         Value::Variant(_, Some(v)) => many(&mut std::iter::once(&**v)),
@@ -401,6 +437,12 @@ impl<'a> Turn<'a> {
                 Op::Role => {
                     let v = self.role(f)?;
                     f.push(v);
+                }
+                Op::AsRole => {
+                    let Value::Text(text) = pop(f)? else {
+                        return error("A `role` must be a text");
+                    };
+                    f.push(Value::Role(text));
                 }
                 Op::Now => f.push(Value::Time(self.desk.now)),
                 Op::Data { table, op } => self.data(f, *table, *op)?,
@@ -798,14 +840,15 @@ impl<'a> Turn<'a> {
             return error("A case cannot use the AI");
         };
         let model = self.program.agent(who.kind).and_then(|a| a.model.clone());
-        let parts: Vec<String> = parts.iter().map(Value::show).collect();
-        self.spend(parts.iter().map(|p| p.len() / 16).sum())?;
+        let mut question = Question::default();
+        question.add(parts);
+        self.spend(question.parts.iter().map(|p| p.len() / 16).sum())?;
         self.desk
             .tx
             .prepare_cached(
                 "INSERT INTO thinks (work, model, request, state) VALUES (?1, ?2, ?3, 'asked')",
             )?
-            .execute(params![work, model.unwrap_or_default(), json(&parts)])?;
+            .execute(params![work, model.unwrap_or_default(), json(&question)])?;
         Ok(self.desk.tx.last_insert_rowid())
     }
 

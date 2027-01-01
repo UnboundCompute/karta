@@ -15,9 +15,37 @@ pub struct Name {
 pub struct File {
     pub uses: Vec<(Name, Vec<Name>)>,
     pub history: Vec<Span>,
+    pub models: Vec<ModelDecl>,
+    /// A model could not be read, so a missing one is not a mistake of its own.
+    pub lost_model: bool,
     pub data: Vec<Data>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<Agent>,
+}
+
+/// `model Main = claude("...", timeout: 2.minutes)`.
+#[derive(Debug)]
+pub struct ModelDecl {
+    pub name: Name,
+    pub provider: Name,
+    pub settings: Vec<Setting>,
+}
+
+#[derive(Debug)]
+pub struct Setting {
+    pub name: Option<Name>,
+    pub value: Literal,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum Literal {
+    Text(String),
+    /// A text with a `{value}` in it.
+    Mixed,
+    Number(i64),
+    /// Milliseconds.
+    Time(i64),
 }
 
 #[derive(Debug)]

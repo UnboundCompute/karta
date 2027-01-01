@@ -1,12 +1,12 @@
 //! The edges of the engine: a chat service, an AI model and a clock, each behind a trait, with
-//! a console chat for `karta run` and fakes for tests.
+//! the console chat and the clock that `karta run` uses. The AI models are in `model`.
 
 use crate::diag::clean;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::io::Write;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// An event as an adapter hands it over. The adapter has checked who sent it, and gives the
@@ -64,7 +64,10 @@ pub struct ModelRequest {
     pub id: i64,
     /// The name after `uses model`.
     pub model: String,
-    /// The values given to `Context`, in order.
+    /// The agent's `role`, if it was given to `Context`. Kept apart from the rest, so that
+    /// what a person wrote never stands where instructions stand.
+    pub role: String,
+    /// The other values given to `Context`, in order.
     pub parts: Vec<String>,
 }
 
@@ -77,10 +80,34 @@ pub enum ModelResult {
     Failed(String),
 }
 
-/// An AI model. It is called on its own thread and may take as long as it likes: the engine
-/// stops waiting after its time limit.
+/// Tokens, as the service counted them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    pub input: i64,
+    pub output: i64,
+}
+
+/// How one AI call ended, and what it used if the service said so. A refusal or an answer
+/// that was cut off is paid for too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thought {
+    pub result: ModelResult,
+    pub usage: Option<Usage>,
+}
+
+impl From<ModelResult> for Thought {
+    fn from(result: ModelResult) -> Thought {
+        Thought {
+            result,
+            usage: None,
+        }
+    }
+}
+
+/// An AI model. It is called on its own thread. The engine stops waiting a little after the
+/// time limit of the model, and throws away what comes later.
 pub trait Model: Send + Sync {
-    fn think(&self, request: &ModelRequest) -> ModelResult;
+    fn think(&self, request: &ModelRequest) -> Thought;
 }
 
 /// Milliseconds since 1970, UTC.
@@ -158,202 +185,7 @@ impl Chat for ConsoleChat {
     }
 }
 
-/// Always gives the same answer. Used by `karta run` until a real model is connected.
-pub struct CannedModel;
-
-pub const CANNED: &str = "I hear you. (This is a fixed reply: no real AI is connected.)";
-
-impl Model for CannedModel {
-    fn think(&self, _: &ModelRequest) -> ModelResult {
-        ModelResult::Answer(CANNED.into())
-    }
-}
-
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // A poisoned lock means another thread panicked. The data here is still whole.
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// A clock that only moves when told to.
-pub struct FakeClock(AtomicI64);
-
-impl FakeClock {
-    pub fn new(at: i64) -> Self {
-        Self(AtomicI64::new(at))
-    }
-    /// The engine must be told with `Handle::wake`.
-    pub fn advance(&self, ms: i64) {
-        self.0.fetch_add(ms, Ordering::SeqCst);
-    }
-}
-
-impl Clock for FakeClock {
-    fn now(&self) -> i64 {
-        self.0.load(Ordering::SeqCst)
-    }
-}
-
-/// What the fake chat does with the next sends.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Fate {
-    Deliver,
-    /// Delivered, but the answer never comes back.
-    LoseAfter,
-    /// Never delivered, and the answer never comes back.
-    LoseBefore,
-    Fail,
-    /// Hangs until `FakeChat::release`, then delivers.
-    Hang,
-}
-
-#[derive(Default)]
-struct ChatState {
-    fates: VecDeque<Fate>,
-    attempts: Vec<SendRequest>,
-    delivered: Vec<(String, Letter)>,
-    keys: HashMap<String, Vec<u8>>,
-    open: bool,
-}
-
-/// A chat service in memory. It records every attempt, and delivers each key once.
-#[derive(Default)]
-pub struct FakeChat {
-    state: Mutex<ChatState>,
-    released: Condvar,
-}
-
-impl FakeChat {
-    pub fn plan(&self, fates: &[Fate]) {
-        lock(&self.state).fates.extend(fates.iter().cloned());
-    }
-    pub fn release(&self) {
-        lock(&self.state).open = true;
-        self.released.notify_all();
-    }
-    pub fn attempts(&self) -> Vec<SendRequest> {
-        lock(&self.state).attempts.clone()
-    }
-    pub fn delivered(&self) -> Vec<Letter> {
-        let state = lock(&self.state);
-        state.delivered.iter().map(|(_, l)| l.clone()).collect()
-    }
-    pub fn texts(&self) -> Vec<String> {
-        self.delivered().into_iter().map(|l| l.text).collect()
-    }
-}
-
-impl Chat for FakeChat {
-    /// `id|from|text`.
-    fn receive(&self, raw: &str) -> Option<Incoming> {
-        let mut parts = raw.splitn(3, '|');
-        Some(Incoming {
-            id: parts.next()?.into(),
-            from: parts.next()?.into(),
-            text: parts.next()?.into(),
-        })
-    }
-
-    fn send(&self, request: &SendRequest) -> SendResult {
-        let mut state = lock(&self.state);
-        state.attempts.push(request.clone());
-        let fate = state.fates.pop_front().unwrap_or(Fate::Deliver);
-        if fate == Fate::Hang {
-            while !state.open {
-                state = self.released.wait(state).unwrap_or_else(|e| e.into_inner());
-            }
-        }
-        match fate {
-            Fate::LoseBefore => return SendResult::Lost,
-            Fate::Fail => {
-                return SendResult::Failed {
-                    why: "refused by the service".into(),
-                    every_attempt: false,
-                };
-            }
-            _ => {}
-        }
-        if !state.keys.contains_key(&request.key) {
-            state
-                .keys
-                .insert(request.key.clone(), request.bytes.clone());
-            if let Some(letter) = request.letter() {
-                state.delivered.push((request.key.clone(), letter));
-            }
-        }
-        if fate == Fate::LoseAfter {
-            SendResult::Lost
-        } else {
-            SendResult::Done
-        }
-    }
-}
-
-/// What the fake model says next.
-#[derive(Clone, Debug)]
-pub enum Script {
-    Say(ModelResult),
-    /// Hangs until `FakeModel::release`, then answers.
-    Hang(ModelResult),
-}
-
-#[derive(Default)]
-struct ModelState {
-    script: VecDeque<Script>,
-    asked: Vec<ModelRequest>,
-    open: bool,
-}
-
-/// A model with scripted answers. With no script left it answers `answer to:` and the last
-/// line it was given.
-#[derive(Default)]
-pub struct FakeModel {
-    state: Mutex<ModelState>,
-    released: Condvar,
-}
-
-impl FakeModel {
-    pub fn plan(&self, script: impl IntoIterator<Item = Script>) {
-        lock(&self.state).script.extend(script);
-    }
-    pub fn say(&self, answers: &[&str]) {
-        self.plan(
-            answers
-                .iter()
-                .map(|a| Script::Say(ModelResult::Answer((*a).into()))),
-        );
-    }
-    pub fn release(&self) {
-        lock(&self.state).open = true;
-        self.released.notify_all();
-    }
-    pub fn asked(&self) -> Vec<ModelRequest> {
-        lock(&self.state).asked.clone()
-    }
-}
-
-/// The answer a fake gives when nobody scripted one.
-pub fn echo(request: &ModelRequest) -> ModelResult {
-    let last = request
-        .parts
-        .last()
-        .and_then(|p| p.lines().last())
-        .unwrap_or("");
-    ModelResult::Answer(format!("answer to: {last}"))
-}
-
-impl Model for FakeModel {
-    fn think(&self, request: &ModelRequest) -> ModelResult {
-        let mut state = lock(&self.state);
-        state.asked.push(request.clone());
-        match state.script.pop_front() {
-            None => echo(request),
-            Some(Script::Say(r)) => r,
-            Some(Script::Hang(r)) => {
-                while !state.open {
-                    state = self.released.wait(state).unwrap_or_else(|e| e.into_inner());
-                }
-                r
-            }
-        }
-    }
 }

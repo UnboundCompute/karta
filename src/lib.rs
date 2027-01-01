@@ -6,10 +6,13 @@ pub mod adapters;
 pub mod ast;
 pub mod check;
 pub mod diag;
+pub mod http;
 pub mod lexer;
+pub mod model;
 pub mod parser;
 pub mod program;
 pub mod prompt;
+pub mod secret;
 pub mod value;
 
 pub mod engine;

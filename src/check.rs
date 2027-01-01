@@ -8,8 +8,8 @@ use crate::ast::{self, *};
 use crate::diag::{Diag, Source, Span};
 use crate::parser::{reserved, unit_ms, unsupported};
 use crate::program::{self, *};
-use crate::prompt;
 use crate::value::{Type, Value};
+use crate::{model, prompt, secret};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -157,6 +157,7 @@ impl Checker<'_> {
             }
         }
         let mut names: Vec<&Name> = Vec::new();
+        names.extend(file.models.iter().map(|m| &m.name));
         names.extend(file.data.iter().map(|d| &d.name));
         names.extend(file.agents.iter().map(|a| &a.name));
         names.extend(file.agents.iter().flat_map(|a| &a.data).map(|d| &d.name));
@@ -165,6 +166,7 @@ impl Checker<'_> {
             .iter()
             .map(|d| d.name.text.as_str())
             .chain(file.agents.iter().map(|a| a.name.text.as_str()))
+            .chain(file.models.iter().map(|m| m.name.text.as_str()))
             .collect();
         for n in &names {
             self.free_name(n);
@@ -173,11 +175,32 @@ impl Checker<'_> {
             }
         }
         self.unique(
-            file.data
+            file.models
                 .iter()
-                .map(|d| &d.name)
+                .map(|m| &m.name)
+                .chain(file.data.iter().map(|d| &d.name))
                 .chain(file.agents.iter().map(|a| &a.name)),
         );
+        let models = file.models.iter().filter_map(|m| self.model(m)).collect();
+        for m in file.agents.iter().filter_map(|a| a.model.as_ref()) {
+            if file.lost_model || file.models.iter().any(|d| d.name.text == m.text) {
+                continue;
+            }
+            let hint = if file.models.is_empty() {
+                format!(
+                    "Add a line at the top: `model {} = claude(\"claude-opus-5-6\")`",
+                    m.text
+                )
+            } else {
+                let names = file.models.iter().map(|d| format!("`{}`", d.name.text));
+                format!("It has {}", names.collect::<Vec<_>>().join(", "))
+            };
+            self.wrong_hint(
+                m.span,
+                format!("The program has no model called `{}`", m.text),
+                hint,
+            );
+        }
         for a in &file.agents {
             self.unique(a.data.iter().map(|d| &d.name));
             for d in &a.data {
@@ -219,10 +242,153 @@ impl Checker<'_> {
         Program {
             format: FORMAT,
             name: self.source.name.clone(),
+            models,
             data: std::mem::take(&mut self.data),
             forbids,
             agents,
         }
+    }
+
+    /// Errors here never repeat a value: it may be a key in the wrong place.
+    fn model(&mut self, m: &ModelDecl) -> Option<ModelDef> {
+        let before = self.errors.len();
+        let claude = match m.provider.text.as_str() {
+            "claude" => true,
+            "openai_compatible" => false,
+            _ => {
+                self.wrong_hint(
+                    m.provider.span,
+                    "This version does not know this provider of models",
+                    "Use `claude(\"model\")` or `openai_compatible(\"address\", \"model\")`",
+                );
+                return None;
+            }
+        };
+        let mut plain = Vec::new();
+        let mut key = claude.then(|| model::CLAUDE_KEY.to_string());
+        let mut max_tokens = if claude { 16_000 } else { 4096 };
+        let mut timeout = 5 * 60_000;
+        let mut seen = BTreeSet::new();
+        for s in &m.settings {
+            let Some(name) = &s.name else {
+                plain.push(s);
+                continue;
+            };
+            if !seen.insert(&name.text) {
+                self.wrong(name.span, "This setting is written twice");
+                continue;
+            }
+            match (name.text.as_str(), &s.value) {
+                ("max_tokens", Literal::Number(n)) => {
+                    max_tokens = *n;
+                    if !(1..=1_000_000).contains(n) {
+                        self.wrong(s.span, "`max_tokens` must be from 1 to 1000000");
+                    }
+                }
+                ("max_tokens", _) => {
+                    self.wrong_hint(
+                        s.span,
+                        "`max_tokens` must be a whole number",
+                        "Write `max_tokens: 4000`, for example",
+                    );
+                }
+                ("timeout", Literal::Time(ms)) => {
+                    timeout = *ms;
+                    if !(1000..=3_600_000).contains(ms) {
+                        self.wrong(s.span, "`timeout` must be from 1 second to 1 hour");
+                    }
+                }
+                ("timeout", _) => {
+                    self.wrong_hint(
+                        s.span,
+                        "`timeout` must be a length of time",
+                        "Write `timeout: 2.minutes`, for example",
+                    );
+                }
+                ("key", _) if claude => {
+                    self.wrong_hint(
+                        name.span,
+                        "`claude` takes no `key`",
+                        "It always uses the key in the environment variable ANTHROPIC_API_KEY",
+                    );
+                }
+                ("key", Literal::Text(v)) if secret::is_variable(v) => key = Some(v.clone()),
+                ("key", _) => {
+                    self.wrong_hint(
+                        s.span,
+                        "`key` must be the name of an environment variable, not the key itself",
+                        "Write a name in capitals, such as `key: \"MY_KEY\"`. If a real key was written here, replace it: it has been in a file",
+                    );
+                }
+                _ => {
+                    self.wrong_hint(
+                        name.span,
+                        "A model has no setting with this name",
+                        if claude {
+                            "The settings are `max_tokens` and `timeout`"
+                        } else {
+                            "The settings are `key`, `max_tokens` and `timeout`"
+                        },
+                    );
+                }
+            }
+        }
+        let (wanted, hint) = if claude {
+            (1, "Write `claude(\"claude-opus-5-6\")`, for example")
+        } else {
+            (
+                2,
+                "Write `openai_compatible(\"https://host/v1\", \"model\")`, for example",
+            )
+        };
+        if plain.len() != wanted {
+            let message = if claude {
+                "`claude` takes one text: the name of a model"
+            } else {
+                "`openai_compatible` takes two texts: an address and the name of a model"
+            };
+            self.wrong_hint(m.provider.span, message, hint);
+            return None;
+        }
+        let mut texts = Vec::new();
+        for s in &plain {
+            match &s.value {
+                Literal::Text(t) => texts.push((t.as_str(), s.span)),
+                Literal::Mixed => {
+                    self.wrong_hint(
+                        s.span,
+                        "This must be a plain text, with no value in it",
+                        "Write it out in full. Write {{ to get a brace in the text",
+                    );
+                }
+                _ => {
+                    self.wrong_hint(s.span, "This must be a text", hint);
+                }
+            }
+        }
+        let provider = match texts.first() {
+            Some((url, span)) if !claude => {
+                let url = url.trim_end_matches('/');
+                if let Err((message, hint)) = model::address(url) {
+                    self.wrong_hint(*span, message, hint);
+                }
+                Provider::OpenAiCompatible(url.into())
+            }
+            _ => Provider::Claude,
+        };
+        let (name, span) = *texts.last()?;
+        let fits = (1..=200).contains(&name.len()) && name.chars().all(|c| c.is_ascii_graphic());
+        if !fits || secret::looks_like_key(name) {
+            self.wrong_hint(span, "This cannot be the name of a model", hint);
+        }
+        (self.errors.len() == before).then(|| ModelDef {
+            name: m.name.text.clone(),
+            provider,
+            model: name.into(),
+            key,
+            max_tokens,
+            timeout,
+        })
     }
 
     fn uses(&mut self, file: &File) {
@@ -1504,6 +1670,9 @@ impl Checker<'_> {
                     let args = self.plain(args);
                     for e in &args {
                         self.value(e);
+                        if matches!(&e.kind, ExprKind::Name(n) if n == "role") {
+                            self.op(Op::AsRole);
+                        }
                     }
                     self.op(Op::Context(args.len()));
                     if args.is_empty() {

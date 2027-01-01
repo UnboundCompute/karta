@@ -2,8 +2,9 @@
 
 mod common;
 
+use common::fakes::{Fate, Script};
 use common::*;
-use karta::adapters::{Fate, Incoming, ModelResult, Script};
+use karta::adapters::{Incoming, ModelResult};
 use karta::store::EngineError;
 
 const REPLY: &str = "  allow send(to, _) if to == person
@@ -29,11 +30,12 @@ fn the_example_program_answers_and_remembers() {
     assert_eq!(b.texts(), ["Hi Ann", "Fine"]);
     let asked = b.model.asked();
     assert_eq!(
+        asked[1].role,
+        "You are a kind helper talking with ann.\nAnswer in one or two short sentences. Say so when you do not know.\n"
+    );
+    assert_eq!(
         asked[1].parts,
-        [
-            "You are a kind helper talking with ann.\nAnswer in one or two short sentences. Say so when you do not know.\n",
-            "Person: hello\nHelper: Hi Ann\nPerson: how are you",
-        ]
+        ["Person: hello\nHelper: Hi Ann\nPerson: how are you"]
     );
     assert_eq!(b.reports(), [""; 0]);
 }
@@ -708,10 +710,28 @@ fn an_ai_failure_ends_the_work_and_is_reported() {
     assert!(b.reports()[0].contains("Refused"));
     b.say("slow");
     until("asked", || b.model.asked().len() == 2);
-    b.advance(120 * SECOND);
+    // The time limit of the model is five minutes, and it gets a little more to say so.
+    b.advance(300 * SECOND);
+    b.handle().look(|_| ()).unwrap();
+    assert_eq!(b.reports().len(), 1);
+    b.advance(5 * SECOND);
     b.idle();
     assert!(b.reports()[1].contains("took too long"));
+    // Its answer comes too late to be used, but it was paid for.
+    let used = "SELECT input || ' ' || output FROM usage";
+    assert_eq!(b.rows(used), ["10 3"]);
     b.model.release();
+    until("counted", || b.rows(used).len() == 2);
+    assert_eq!(b.texts(), [""; 0]);
+}
+
+#[test]
+fn a_saved_ai_call_is_read_in_its_old_and_new_form() {
+    use karta::turn::Question;
+    let old = Question::read(r#"["Be kind.","Hi"]"#).unwrap();
+    assert_eq!((old.role.as_str(), old.parts.len()), ("", 2));
+    let new = Question::read(r#"{"role":"Be kind.","parts":["Hi"]}"#).unwrap();
+    assert_eq!((new.role.as_str(), new.parts.len()), ("Be kind.", 1));
 }
 
 // Agents and events

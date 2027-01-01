@@ -4,7 +4,8 @@
 //! engine still owns the file. An engine that opened the file later has a higher number, so
 //! an older one that wakes up again is refused before it can change anything.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+pub use rusqlite::Connection;
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::Path;
 use std::time::Duration;
 
@@ -98,6 +99,11 @@ CREATE TABLE IF NOT EXISTS thinks (
   state TEXT NOT NULL, answer TEXT);
 CREATE INDEX IF NOT EXISTS thinks_open ON thinks(id) WHERE state = 'asked';
 CREATE INDEX IF NOT EXISTS thinks_work ON thinks(work);
+-- What each AI call used, also one whose answer came too late. A call that a crash cut off
+-- may have been paid for too, but nobody was there to hear how much it used.
+CREATE TABLE IF NOT EXISTS usage (
+  think INTEGER NOT NULL, model TEXT NOT NULL, at INTEGER NOT NULL,
+  input INTEGER NOT NULL, output INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS actions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
   agent INTEGER NOT NULL, work INTEGER, turn INTEGER NOT NULL, event INTEGER,

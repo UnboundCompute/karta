@@ -21,6 +21,9 @@ pub enum Value {
     Variant(String, Option<Box<Value>>),
     /// What an AI call is given.
     Context(Vec<Value>),
+    /// The agent's `role` as it stands in a `Context`. Only the compiler can mark it, so a
+    /// message with the same words stays a message.
+    Role(String),
 }
 
 impl Value {
@@ -63,7 +66,7 @@ impl Value {
             Value::Unit => Ok(()),
             Value::Int(n) => write!(out, "{n}"),
             Value::Bool(b) => write!(out, "{b}"),
-            Value::Text(s) | Value::Person(s) | Value::Id(s) => write!(out, "{s}"),
+            Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => write!(out, "{s}"),
             Value::Duration(ms) => write!(out, "{}", show_duration(*ms)),
             Value::Time(ms) => write!(out, "{}", show_time(*ms)),
             Value::List(items) => {

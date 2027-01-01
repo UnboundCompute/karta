@@ -10,7 +10,8 @@ mod common;
 
 use common::{START, compile, folder};
 use karta::adapters::{
-    Chat, Clock, Incoming, Model, ModelRequest, ModelResult, SendRequest, SendResult,
+    Chat, Clock, Incoming, Model, ModelRequest, ModelResult, SendRequest, SendResult, Thought,
+    Usage,
 };
 use karta::engine::{self, Hook, Options};
 use karta::store;
@@ -29,6 +30,7 @@ const FAST: &str = "KARTA_CRASH_FAST";
 const PROGRAM: &str = r#"
 use chat { Message, send }
 keep history 30.days
+model Main = claude("test-model")
 
 agent Helper(person: Person) uses model Main {
   starts and receives Message(m) if m.from == person
@@ -103,9 +105,15 @@ impl Chat for FileChat {
 struct FileModel(PathBuf);
 
 impl Model for FileModel {
-    fn think(&self, r: &ModelRequest) -> ModelResult {
+    fn think(&self, r: &ModelRequest) -> Thought {
         add_line(&self.0, &r.id.to_string());
-        ModelResult::Answer(format!("answer {}", r.parts.last().unwrap()))
+        Thought {
+            result: ModelResult::Answer(format!("answer {}", r.parts.last().unwrap())),
+            usage: Some(Usage {
+                input: 10,
+                output: 3,
+            }),
+        }
     }
 }
 
@@ -250,6 +258,8 @@ fn check_the_world(dir: &Path, about: &str) {
     same("SELECT state FROM work", &["done"; 8]);
     same("SELECT state FROM actions", &["done"; 12]);
     same("SELECT state FROM thinks", &["answered"; 4]);
+    // Saved together with the answer, so there is one for each.
+    same("SELECT input || ' ' || output FROM usage", &["10 3"; 4]);
     same("SELECT text FROM reports WHERE NOT log", &[]);
     same("SELECT 'x' FROM places", &["x"; 12]);
 
