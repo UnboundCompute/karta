@@ -12,6 +12,7 @@ mod flow;
 mod matching;
 mod outside;
 mod stmt;
+mod time;
 mod tool;
 mod types;
 mod words;
@@ -37,6 +38,7 @@ pub fn parse(text: &str, from: usize) -> (File, Vec<Diag>) {
         errors,
         depth: 0,
         discreet: false,
+        waits: Vec::new(),
         text_len: text.len(),
     };
     let file = p.file();
@@ -59,6 +61,8 @@ struct Parser {
     /// While reading a model. Somebody may have pasted a key there, so errors do not repeat
     /// what they found.
     discreet: bool,
+    /// Events that the code of this agent waits for.
+    waits: Vec<EventPattern>,
     text_len: usize,
 }
 

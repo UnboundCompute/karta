@@ -101,6 +101,7 @@ impl Checker<'_> {
                 self.want(e, &Type::Duration, "The time to wait");
                 self.op(Op::Wait);
             }
+            StmtKind::WaitEvent(w) => self.wait_event(s.span, w),
             StmtKind::CancelAll => {
                 self.notes(CHANGE);
                 self.op(Op::CancelAll);

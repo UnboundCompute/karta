@@ -114,32 +114,7 @@ impl Parser {
                 done(self, StmtKind::Return(value), d)
             }
             "while" | "break" | "continue" | "fail" | "try" => self.flow(&word, span),
-            "wait" => {
-                self.next();
-                if !self.is_word("for") {
-                    let span = self.span();
-                    return self.error(
-                        Diag::new(
-                            span,
-                            "Waiting for an event or a result is not supported yet",
-                        )
-                        .hint("Only a plain pause works, such as `wait for 3.seconds`"),
-                    );
-                }
-                self.next();
-                let e = self.expr()?;
-                if matches!(&e.kind, ExprKind::Call(..)) {
-                    return self.error(
-                        Diag::new(
-                            e.span,
-                            "Waiting for an event or a result is not supported yet",
-                        )
-                        .hint("Only a plain pause works, such as `wait for 3.seconds`"),
-                    );
-                }
-                let d = e.depth;
-                done(self, StmtKind::Wait(e), d)
-            }
+            "wait" => self.wait(span),
             "cancel" => {
                 self.next();
                 if self.eat_word("all") {

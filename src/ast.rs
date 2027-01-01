@@ -128,6 +128,8 @@ pub struct Items {
     pub tools: Vec<Tool>,
     /// The handler that `reply` stands for. It comes after all others of the agent.
     pub reply: Option<On>,
+    /// Every event that a `wait` in it names.
+    pub waits: Vec<EventPattern>,
 }
 
 #[derive(Debug)]
@@ -145,7 +147,7 @@ pub enum RouteKind {
 }
 
 /// `Message(m)` or `Message(_)`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct EventPattern {
     pub event: Name,
     pub bind: Option<Name>,

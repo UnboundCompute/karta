@@ -50,6 +50,7 @@ impl Parser {
     /// What stands between the braces of an agent or a part.
     pub(super) fn items(&mut self, parts: &mut Vec<Name>) -> Items {
         let mut items = Items::default();
+        self.waits.clear();
         while !self.is("}") && !self.at_end() && self.errors.len() < MAX_ERRORS {
             let from = self.at;
             if self.item(&mut items, parts).is_err() {
@@ -58,6 +59,7 @@ impl Parser {
         }
         // The items are kept even if the brace is missing, so they are still checked.
         let _ = self.need("}");
+        items.waits = std::mem::take(&mut self.waits);
         items
     }
 
@@ -216,7 +218,7 @@ impl Parser {
         Ok(params)
     }
 
-    fn event_pattern(&mut self) -> Res<EventPattern> {
+    pub(super) fn event_pattern(&mut self) -> Res<EventPattern> {
         let event = self.name("an event, such as `Message(m)`")?;
         self.need("(")?;
         let n = self.name("a name for the event, or `_`")?;

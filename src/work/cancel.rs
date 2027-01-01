@@ -40,6 +40,7 @@ impl Desk<'_> {
             )?
             .execute([id])?;
         self.drop_thinks(id)?;
+        self.drop_wait(id)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, id, spare)

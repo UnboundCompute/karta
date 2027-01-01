@@ -95,7 +95,10 @@ impl Engine {
                 End::Branches => ("branching", None, None, None),
                 End::Think(t) => ("thinking", None, Some(*t), None),
                 End::Act(a) => ("acting", None, None, Some(*a)),
-                End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(*ms)), None, None),
+                End::Wait(ms) => {
+                    let until = ms.map(|ms| desk.now.saturating_add(ms));
+                    ("waiting", until, None, None)
+                },
             };
             if parent.is_some() && matches!(end, End::Done | End::Cancelled) {
                 let result = match end {

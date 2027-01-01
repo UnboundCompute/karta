@@ -21,6 +21,7 @@ pub(super) struct Whole<'a> {
     pub works: Of<'a, ast::Work>,
     pub fns: Of<'a, ast::Fun>,
     pub tools: Of<'a, ast::Tool>,
+    pub waits: Of<'a, EventPattern>,
 }
 
 impl<'a> Whole<'a> {
@@ -37,11 +38,15 @@ impl<'a> Whole<'a> {
         all(key, &items.works, &mut self.works);
         all(key, &items.fns, &mut self.fns);
         all(key, &items.tools, &mut self.tools);
+        all(key, &items.waits, &mut self.waits);
     }
 
     pub fn patterns(&self) -> impl Iterator<Item = &'a EventPattern> {
         let cases = self.cases.iter().map(|(_, c)| &c.pattern);
-        cases.chain(self.ons.iter().map(|(_, o)| &o.pattern))
+        let waits = self.waits.iter().map(|(_, p)| *p);
+        cases
+            .chain(self.ons.iter().map(|(_, o)| &o.pattern))
+            .chain(waits)
     }
 
     /// Without a `receives` line, an agent for a person gets that person's messages.
@@ -93,6 +98,7 @@ impl<'a> Checker<'a> {
             works: Vec::new(),
             fns: Vec::new(),
             tools: Vec::new(),
+            waits: Vec::new(),
         };
         let mut reply = Vec::new();
         reply.extend(a.items.reply.as_ref().map(|r| (a.key.0.text.as_str(), r)));

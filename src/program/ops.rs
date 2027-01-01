@@ -168,6 +168,15 @@ pub enum Op {
         func: usize,
         captured: Vec<(usize, usize)>,
     },
+    /// Waits for an event that fits `fns[cond.0]`, which gets copies of local values. The
+    /// longest time is on the stack if `timed`. Puts the event there, or `None`.
+    WaitEvent {
+        event: String,
+        cond: Option<(usize, Vec<(usize, usize)>)>,
+        timed: bool,
+    },
+    /// Takes the event out of what `WaitEvent` gave, or fails.
+    Came(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

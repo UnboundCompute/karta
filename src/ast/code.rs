@@ -59,6 +59,7 @@ pub enum StmtKind {
         except: Block,
     },
     Wait(Expr),
+    WaitEvent(WaitEvent),
     CancelAll,
     CancelName(Name),
     CancelSelf,
@@ -164,4 +165,12 @@ pub enum Pattern {
     Text(String, Span),
     /// A variant such as `Done(r)`. The inner patterns may be left out.
     Variant(Name, Vec<Pattern>),
+}
+
+/// `wait Message(m) if ... for 2.days`.
+#[derive(Debug)]
+pub struct WaitEvent {
+    pub pattern: EventPattern,
+    pub cond: Option<Expr>,
+    pub time: Option<Expr>,
 }

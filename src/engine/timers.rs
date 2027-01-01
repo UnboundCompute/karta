@@ -33,11 +33,7 @@ impl Engine {
         if let Some((id, agent, name)) = due {
             busy = true;
             self.write("the end of a wait", |desk| {
-                desk.tx
-                    .prepare_cached(
-                        "UPDATE karta_work SET state = 'woken', until = NULL WHERE id = ?1",
-                    )?
-                    .execute([id])?;
+                desk.end_wait(id)?;
                 desk.settle(agent, &name)
             })?;
         }

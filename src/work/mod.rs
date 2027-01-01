@@ -4,6 +4,7 @@
 
 mod cancel;
 mod undo;
+pub mod wait;
 
 use std::sync::atomic::AtomicBool;
 

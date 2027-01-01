@@ -18,6 +18,7 @@ mod parts;
 mod run;
 mod sight;
 mod slice;
+mod time;
 mod undo;
 mod values;
 
@@ -79,7 +80,8 @@ pub enum End {
     Act(i64),
     /// The result is known at once, because the action was blocked.
     Again,
-    Wait(i64),
+    /// Until this much time is over, or until something comes.
+    Wait(Option<i64>),
     /// The code cancelled the work it is in.
     Cancelled,
     /// It has run long enough for now, and its turn goes on later.

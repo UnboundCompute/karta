@@ -28,6 +28,7 @@ mod records;
 mod rules;
 mod signature;
 mod stmt;
+mod time;
 mod tool;
 mod types;
 mod uses;

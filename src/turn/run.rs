@@ -3,6 +3,7 @@
 use super::ask::Written;
 use super::frame::Frame;
 use super::methods::{as_list, method};
+use super::time::time;
 use super::undo::Undo;
 use super::values::{NOT_A_LIST, TOO_LARGE, binary, join, matches};
 use super::{End, Res, Turn, error, weigh};
@@ -276,10 +277,10 @@ impl<'a> Turn<'a> {
                         return Ok(End::Think(id));
                     }
                 }
-                Op::Wait => match f.pop()? {
-                    Value::Duration(ms) if ms >= 0 => return Ok(End::Wait(ms)),
-                    _ => return error("The time to wait must not be negative"),
-                },
+                Op::Wait => return Ok(End::Wait(Some(time(f.pop()?)?))),
+                Op::WaitEvent { event, cond, timed } => {
+                    return self.wait_event(f, event, cond.as_ref(), *timed);
+                }
                 Op::CancelAll => {
                     let who = self.who()?;
                     let names = self.desk.cancel_all(who.agent, who.work, self.spare()?)?;
