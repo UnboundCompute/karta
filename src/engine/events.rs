@@ -289,6 +289,7 @@ impl Engine {
     fn deliver(&self, e: &Event) -> Res<()> {
         let (program, agent) = self.bound(e)?;
         let kind = self.kind(agent)?;
+        let newest = self.newest();
         let hash = e.program.clone().unwrap_or_default();
         self.write("a delivery", |desk| {
             if e.failed {
@@ -307,7 +308,7 @@ impl Engine {
             let ons = program.agent(&kind).map_or(&[][..], |a| &a.ons);
             for (place, on) in ons.iter().enumerate().filter(|(_, o)| o.event == e.kind) {
                 let found = || -> Result<Option<String>, Fault> {
-                    let mut turn = Turn::new(desk, &program, &program, Some(who));
+                    let mut turn = Turn::new(desk, &program, &newest, Some(who));
                     let mut frame = self.frame(desk, agent, on.cond.slots, &e.payload)?;
                     if !turn.test(&on.cond, &mut frame)? {
                         return Ok(None);
