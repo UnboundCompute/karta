@@ -58,6 +58,11 @@ pub trait Chat: Send + Sync {
     /// Turns raw input into an event with a checked sender, or `None` to ignore it.
     fn receive(&self, raw: &str) -> Option<Incoming>;
     fn send(&self, request: &SendRequest) -> SendResult;
+    /// Shows a person an answer while it is being written. `None` means that it starts again.
+    /// This is only a preview: the whole answer comes through `send`.
+    fn live(&self, _to: &str, _answer: i64, _text: Option<&str>) {}
+    /// The answer is complete or will not come. What was shown goes, once the message is there.
+    fn live_end(&self, _answer: i64) {}
 }
 
 /// A picture or a document that goes to the AI.
@@ -82,7 +87,7 @@ impl From<&str> for Part {
 }
 
 /// A tool as the AI sees it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolInfo {
     pub name: String,
     pub what: String,

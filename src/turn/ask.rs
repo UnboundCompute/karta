@@ -1,0 +1,123 @@
+//! What a turn asks the AI for.
+
+use super::{Frame, Res, Turn, error};
+use crate::adapters::ToolInfo;
+use crate::ai::{self, Asker, History, Question, Shape};
+use crate::gate;
+use crate::program::{Ask, FIRST_SLOT};
+use crate::value::Value;
+
+impl Turn<'_> {
+    pub(super) fn think(&mut self, parts: &[Value]) -> Res<i64> {
+        let mut question = Question::default();
+        question.add(parts);
+        self.ask(&question)
+    }
+
+    fn ask(&mut self, question: &Question) -> Res<i64> {
+        let who = self.who()?;
+        if who.work.is_none() {
+            return error("A case cannot use the AI");
+        }
+        self.spend(question.weight())?;
+        let asker = Asker {
+            agent: who.agent,
+            work: who.work,
+        };
+        Ok(self.desk.ask(asker, question)?)
+    }
+
+    /// A `think` with a form, tools or a stream. Gives `None` for a stream, which is asked
+    /// for only when it is sent.
+    pub(super) fn think_more(&mut self, ask: &Ask, f: &mut Frame) -> Res<Option<i64>> {
+        let who = self.who()?;
+        let turns = match ask.turns.then(|| f.result()) {
+            None => None,
+            Some(Value::Int(n)) if n > 0 => Some(n),
+            Some(_) => return error("`turns` must be more than 0"),
+        };
+        let Value::Context(parts) = f.result() else {
+            return error("`think` needs a `Context`");
+        };
+        let mut question = Question {
+            answer: ask.answer.clone(),
+            turns,
+            ..Question::default()
+        };
+        question.add(&parts);
+        let all = self.program.agent(who.kind).map_or(&[][..], |a| &a.tools);
+        for name in &ask.tools {
+            let Some(tool) = all.iter().find(|t| t.name == *name) else {
+                return error(format!("The program is damaged: unknown tool `{name}`"));
+            };
+            if !gate::hides(self.desk, self.newest, who.agent, who.kind, name)? {
+                question.tools.push(ToolInfo {
+                    name: name.clone(),
+                    what: tool.what.clone(),
+                    inputs: Shape::inputs(&tool.inputs).schema(),
+                });
+            }
+        }
+        if ask.stream {
+            f.push(Value::Stream(Box::new(question)));
+            return Ok(None);
+        }
+        self.ask(&question).map(Some)
+    }
+
+    /// Asks for an answer that is on its way to a person. They see it being written only if
+    /// the rules let this agent send to them whatever the text is.
+    pub(super) fn ask_live(&mut self, action: &str, to: &Value, q: &Question) -> Res<i64> {
+        let who = self.who()?;
+        let mut question = q.clone();
+        if let Value::Person(name) = to
+            && !gate::reads(self.newest, who.kind, action, 1)
+        {
+            let inputs = [
+                ("to".into(), to.clone()),
+                ("text".into(), Value::Text(String::new())),
+            ];
+            let why = gate::check(
+                self.desk,
+                self.newest,
+                who.agent,
+                who.kind,
+                action,
+                &inputs,
+                None,
+            )?;
+            question.live = why.is_none().then(|| name.clone());
+        }
+        self.ask(&question)
+    }
+
+    /// The chat with the person whose message started this work.
+    pub(super) fn chat(&mut self, f: &Frame) -> Res<Value> {
+        let who = self.who()?;
+        let message = f.locals.get(FIRST_SLOT);
+        let Some(Value::Person(person)) = message.and_then(|m| m.field("from")) else {
+            return error("There is no message to answer here");
+        };
+        let of = History {
+            agent: who.agent,
+            person,
+            event: who.event.unwrap_or(i64::MAX),
+            last: self.desk.settings.of(who.kind).chat_context,
+        };
+        let text = ai::history(self.desk, &of)?;
+        self.spend(text.len() / 16)?;
+        Ok(Value::Context(match text.is_empty() {
+            true => vec![],
+            false => vec![Value::Text(format!(
+                "The chat before this message:\n{text}"
+            ))],
+        }))
+    }
+
+    pub(super) fn file(&mut self, path: &str, image: bool) -> Res<Value> {
+        match ai::read_file(&self.desk.settings.folder, path, image) {
+            Ok(file) => Ok(Value::File(ai::keep(self.desk.tx, file)?)),
+            Err(why) => error(why),
+        }
+    }
+}

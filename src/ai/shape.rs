@@ -52,6 +52,12 @@ impl Shape {
         })
     }
 
+    /// The form of a tool's inputs. The compiler lets only types through that have one.
+    pub fn inputs(all: &[(String, Type)]) -> Shape {
+        let one = |(n, t): &(String, Type)| (n.clone(), Shape::of(t).unwrap_or_default());
+        Shape::Record(all.iter().map(one).collect())
+    }
+
     /// The schema of this form. Only what every service accepts is used: no limits on numbers
     /// or lengths, every field required, and "or nothing" as a choice with `null`.
     pub fn schema(&self) -> Json {

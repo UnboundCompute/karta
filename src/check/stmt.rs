@@ -112,7 +112,20 @@ impl Checker<'_> {
                 self.patch(top);
                 self.scopes.pop();
             }
-            StmtKind::Return => {
+            StmtKind::Return(value) => {
+                match (value, self.gives.clone()) {
+                    (Some(e), Some(ty)) => self.want(e, &ty, "What this tool gives"),
+                    (Some(e), None) => {
+                        self.wrong(
+                            e.span,
+                            "Nothing takes a value from here, so `return` stands alone",
+                        );
+                    }
+                    (None, Some(ty)) => {
+                        self.wrong(s.span, format!("This tool must give {}", a(&ty)));
+                    }
+                    (None, None) => {}
+                }
                 self.op(Op::Return);
                 return true;
             }

@@ -1,6 +1,6 @@
 //! Role files: plain text with `{name}` places to fill in, read only when a program is built.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 const MAX_BYTES: u64 = 1_000_000;
 
@@ -10,8 +10,8 @@ pub enum Piece {
     Name(String),
 }
 
-/// Reads a prompt file. `folder` is the folder of the source file, which is also the project.
-pub fn load(folder: &Path, path: &str) -> Result<String, String> {
+/// The real path of a file in the project. `folder` is the folder of the source file.
+pub fn find(folder: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path);
     if path.is_empty() {
         return Err("The path of this file is empty".into());
@@ -38,10 +38,17 @@ pub fn load(folder: &Path, path: &str) -> Result<String, String> {
             "The path `{path}` leaves the project through a link"
         ));
     }
-    let info = std::fs::metadata(&real).map_err(missing)?;
-    if !info.is_file() {
+    if !real.is_file() {
         return Err(format!("`{path}` is not a file"));
     }
+    Ok(real)
+}
+
+/// Reads a prompt file.
+pub fn load(folder: &Path, path: &str) -> Result<String, String> {
+    let missing = |_| format!("There is no file `{path}` that can be read");
+    let real = find(folder, path)?;
+    let info = std::fs::metadata(&real).map_err(missing)?;
     if info.len() > MAX_BYTES {
         return Err(format!("The file `{path}` is larger than 1 MB"));
     }

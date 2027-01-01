@@ -62,9 +62,10 @@ impl Engine {
                 End::Act(a) => ("acting", None, None, Some(a)),
                 End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(ms)), None, None),
             };
+            let mut last = frame;
             let frame = match end {
                 End::Cancelled | End::Done => None,
-                _ => Some(turn.save(&frame)?),
+                _ => Some(turn.save(&last)?),
             };
             desk.tx
                 .prepare_cached(
@@ -74,6 +75,12 @@ impl Engine {
                 .execute(params![id, state, frame, until, think, action])?;
             turn.touched.push(name.clone());
             self.settle_all(desk, agent, turn.touched)?;
+            let result = match end {
+                End::Done => Ok(last.result()),
+                End::Cancelled => Err("The tool was stopped".into()),
+                _ => return Ok(()),
+            };
+            desk.end_call(&newest, id, result)?;
             Ok(())
         });
         match result {
@@ -83,8 +90,14 @@ impl Engine {
                 desk.tx
                     .prepare_cached("UPDATE work SET state = 'failed', frame = NULL WHERE id = ?1")?
                     .execute([id])?;
-                desk.report(agent, &format!("The work `{name}` stopped: {why}"))?;
-                desk.settle(agent, &name)
+                desk.settle(agent, &name)?;
+                // The AI is told about a tool that failed, and decides what follows.
+                let text = format!("The work `{name}` stopped: {why}");
+                if desk.end_call(&newest, id, Err(why))? {
+                    desk.log(agent, &text)
+                } else {
+                    desk.report(agent, &text)
+                }
             })?,
         }
         Ok(true)

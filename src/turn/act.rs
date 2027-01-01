@@ -2,7 +2,6 @@
 
 use rusqlite::params;
 
-use super::frame::Question;
 use super::{Res, Turn, error};
 use crate::adapters::Letter;
 use crate::gate;
@@ -122,24 +121,6 @@ impl<'a> Turn<'a> {
         }
         gate::take_place(self.desk, id, who.agent, action, &inputs)?;
         Ok((id, None))
-    }
-
-    pub(super) fn think(&mut self, parts: &[Value]) -> Res<i64> {
-        let who = self.who()?;
-        let Some(work) = who.work else {
-            return error("A case cannot use the AI");
-        };
-        let model = self.program.agent(who.kind).and_then(|a| a.model.clone());
-        let mut question = Question::default();
-        question.add(parts);
-        self.spend(question.parts.iter().map(|p| p.len() / 16).sum())?;
-        self.desk
-            .tx
-            .prepare_cached(
-                "INSERT INTO thinks (work, model, request, state) VALUES (?1, ?2, ?3, 'asked')",
-            )?
-            .execute(params![work, model.unwrap_or_default(), json(&question)])?;
-        Ok(self.desk.tx.last_insert_rowid())
     }
 
     pub(super) fn start(&mut self, place: usize, inputs: &[Value]) -> Res<()> {

@@ -4,12 +4,13 @@
 //! undoes the whole turn. The limits on steps and time are here too, for writers who set them.
 
 mod act;
+mod ask;
 mod data;
 mod frame;
 mod run;
 mod values;
 
-pub use frame::{Frame, Question, WorkRef};
+pub use frame::{Frame, WorkRef};
 
 use std::time::Instant;
 
@@ -94,6 +95,7 @@ fn weigh(v: &Value) -> (usize, usize) {
     };
     match v {
         Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => (1 + s.len() / 16, 1),
+        Value::Stream(q) => (4 + q.weight(), 2),
         Value::List(items) | Value::Context(items) => many(&mut items.iter()),
         Value::Record(fields) => many(&mut fields.iter().map(|(_, v)| v)),
         Value::Variant(_, Some(v)) => many(&mut std::iter::once(&**v)),

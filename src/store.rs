@@ -95,7 +95,7 @@ CREATE INDEX IF NOT EXISTS work_name ON work(agent, name, state);
 CREATE TABLE IF NOT EXISTS thinks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, work INTEGER NOT NULL, model TEXT NOT NULL,
   request TEXT NOT NULL,
-  -- asked, answered or dropped
+  -- asked, tools while it uses some, answered or dropped
   state TEXT NOT NULL, answer TEXT);
 CREATE INDEX IF NOT EXISTS thinks_open ON thinks(id) WHERE state = 'asked';
 CREATE INDEX IF NOT EXISTS thinks_work ON thinks(work);
@@ -149,6 +149,8 @@ pub fn open(path: &Path, full_sync: bool) -> Result<(Connection, i64), EngineErr
     }
     let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
     tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(crate::ai::SCHEMA)?;
+    crate::ai::add_columns(&tx)?;
     match meta(&tx, "layout")? {
         None => set_meta(&tx, "layout", LAYOUT)?,
         Some(LAYOUT) => {}

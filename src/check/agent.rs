@@ -42,7 +42,6 @@ impl Checker<'_> {
         for n in handler_names.clone() {
             self.free_name(n);
         }
-        self.unique(a.works.iter().map(|w| &w.name));
         let mut works = Vec::new();
         for w in &a.works {
             self.free_name(&w.name);
@@ -61,6 +60,13 @@ impl Checker<'_> {
             };
             self.wrong(span, "This agent already has a `role`");
         }
+        let tools = self.tool_types(a);
+        self.unique(
+            a.works
+                .iter()
+                .map(|w| &w.name)
+                .chain(a.tools.iter().map(|t| &t.name)),
+        );
         self.agent = Some(AgentInfo {
             name: a.name.text.clone(),
             key: (a.key.0.text.clone(), key_type.clone()),
@@ -75,6 +81,7 @@ impl Checker<'_> {
                 .collect(),
             works,
             work_names,
+            tools,
         });
         self.agent_events(a);
         let routes = a.routes.iter().map(|r| self.route(r)).collect();
@@ -88,6 +95,7 @@ impl Checker<'_> {
             .map(|(i, o)| self.on(i, o))
             .collect();
         let works = a.works.iter().map(|w| self.work(w)).collect();
+        let tools = a.tools.iter().map(|t| self.tool(t)).collect();
         self.agent = None;
         AgentDef {
             name: a.name.text.clone(),
@@ -99,6 +107,7 @@ impl Checker<'_> {
             cases,
             ons,
             works,
+            tools,
         }
     }
 

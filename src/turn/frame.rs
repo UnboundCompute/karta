@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::program::{Code, FIRST_SLOT, KEY_SLOT, Program, START_SLOT};
-use crate::store::{EngineError, unjson};
+use crate::store::EngineError;
 use crate::value::Value;
 
 /// The place where work stands. This is all there is, and it is saved at each pause.
@@ -43,42 +43,6 @@ impl Frame {
     }
 }
 
-/// What an AI call is given, as it is saved.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Question {
-    pub role: String,
-    pub parts: Vec<String>,
-}
-
-impl Question {
-    /// A `Context` may hold another one, whose role is a role too.
-    pub(super) fn add(&mut self, values: &[Value]) {
-        for v in values {
-            match v {
-                Value::Context(inner) => self.add(inner),
-                Value::Role(text) => {
-                    if !self.role.is_empty() {
-                        self.role.push_str("\n\n");
-                    }
-                    self.role.push_str(text);
-                }
-                other => self.parts.push(other.show()),
-            }
-        }
-    }
-
-    /// Reads a saved call. Older files hold a plain list, with no mark on the role.
-    pub fn read(saved: &str) -> Result<Question, EngineError> {
-        if saved.starts_with('[') {
-            return Ok(Question {
-                role: String::new(),
-                parts: unjson(saved)?,
-            });
-        }
-        unjson(saved)
-    }
-}
-
 /// Points at the code of some work inside a program.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkRef {
@@ -94,7 +58,10 @@ impl WorkRef {
                 if self.is_on {
                     a.ons.get(self.place).map(|o| &o.code)
                 } else {
-                    a.works.get(self.place).map(|w| &w.code)
+                    a.works
+                        .get(self.place)
+                        .map(|w| &w.code)
+                        .or_else(|| crate::ai::tool_code(a, self.place))
                 }
             })
             .ok_or_else(|| EngineError::Other("saved work has lost its code".into()))

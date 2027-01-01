@@ -183,8 +183,9 @@ impl Site {
         let conn = lock(&self.engine);
         let mut stmt = conn.prepare_cached(
             "SELECT DISTINCT COALESCE(e.sender, a.starter) FROM thinks t
-             JOIN work w ON w.id = t.work JOIN agents a ON a.id = w.agent
-             LEFT JOIN events e ON e.seq = w.event WHERE t.state = 'asked'",
+             LEFT JOIN work w ON w.id = t.work
+             JOIN agents a ON a.id = COALESCE(t.agent, w.agent)
+             LEFT JOIN events e ON e.seq = w.event WHERE t.state IN ('asked','tools')",
         )?;
         let names = stmt.query_map([], |r| r.get(0))?;
         Ok(names.collect::<Result<_, _>>()?)

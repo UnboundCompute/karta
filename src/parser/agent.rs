@@ -47,6 +47,8 @@ impl Parser {
             cases: vec![],
             ons: vec![],
             works: vec![],
+            tools: vec![],
+            reply: None,
         };
         while !self.is("}") && !self.at_end() && self.errors.len() < MAX_ERRORS {
             let from = self.at;
@@ -54,6 +56,7 @@ impl Parser {
                 self.recover(from, Some(AGENT_WORDS));
             }
         }
+        self.finish_reply(&mut agent);
         // The agent is kept even if the brace is missing, so its contents are still checked.
         let _ = self.need("}");
         Ok(agent)
@@ -154,27 +157,15 @@ impl Parser {
             Some("work") => {
                 self.next();
                 let name = self.name("a name for this work")?;
-                self.need("(")?;
-                let mut params = Vec::new();
-                while !self.is(")") {
-                    let n = self.name("the name of an input")?;
-                    if !self.is(":") {
-                        let span = n.span;
-                        return self.error(
-                            Diag::new(span, format!("The input `{}` has no type", n.text))
-                                .hint(format!("Write `{}: Text`, for example", n.text)),
-                        );
-                    }
-                    self.next();
-                    params.push((n, self.type_name()?));
-                    if !self.eat(",") {
-                        break;
-                    }
-                }
-                self.need(")")?;
+                let params = self.params()?;
                 let body = self.block()?;
                 agent.works.push(Work { name, params, body });
             }
+            Some("tool") => {
+                let tool = self.tool()?;
+                agent.tools.push(tool);
+            }
+            Some("reply") => self.reply(agent)?,
             Some("let") => {
                 return self.error(Diag::new(
                     span,
@@ -183,11 +174,34 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on` or `work`",
+                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `tool` or `reply`",
                 );
             }
         }
         Ok(())
+    }
+
+    /// The inputs of work or of a tool, with their types.
+    pub(super) fn params(&mut self) -> Res<Vec<(Name, TypeName)>> {
+        self.need("(")?;
+        let mut params = Vec::new();
+        while !self.is(")") {
+            let n = self.name("the name of an input")?;
+            if !self.is(":") {
+                let span = n.span;
+                return self.error(
+                    Diag::new(span, format!("The input `{}` has no type", n.text))
+                        .hint(format!("Write `{}: Text`, for example", n.text)),
+                );
+            }
+            self.next();
+            params.push((n, self.type_name()?));
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        Ok(params)
     }
 
     fn event_pattern(&mut self) -> Res<EventPattern> {

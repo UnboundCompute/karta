@@ -14,9 +14,12 @@ impl Desk<'_> {
             .execute([id])?;
         self.tx
             .prepare_cached(
-                "UPDATE thinks SET state = 'dropped' WHERE work = ?1 AND state = 'asked'",
+                "UPDATE thinks SET state = 'dropped' WHERE work = ?1 AND state IN ('asked','tools')",
             )?
             .execute([id])?;
+        for tool in self.tools_of(id)? {
+            self.cancel_work(tool, spare)?;
+        }
         let sql = "SELECT id, turn, by_case, event, state FROM actions
                    WHERE work = ?1 AND state IN ('asked','sending','recovering')";
         self.stop_actions(sql, id, spare)

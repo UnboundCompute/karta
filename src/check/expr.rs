@@ -4,7 +4,7 @@ use super::words::{a, capital};
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::parser::unit_ms;
+use crate::parser::{CHAT, unit_ms};
 use crate::program::*;
 use crate::value::{Type, Value};
 
@@ -25,6 +25,13 @@ impl Checker<'_> {
     }
 
     pub(super) fn showable(&mut self, t: &Type, span: Span) {
+        if *t == Type::Stream {
+            self.wrong_hint(
+                span,
+                "A text that is still being written can only be sent",
+                "Use `think<Text>` to get the whole text first",
+            );
+        }
         if matches!(
             t,
             Type::Unit | Type::Context | Type::Think(_) | Type::Action(_)
@@ -171,6 +178,10 @@ impl Checker<'_> {
             return ty;
         }
         match n {
+            CHAT => {
+                self.op(Op::Chat);
+                Type::Context
+            }
             "now" => {
                 self.op(Op::Now);
                 match self.place {

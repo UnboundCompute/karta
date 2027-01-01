@@ -15,6 +15,7 @@ mod model;
 mod names;
 mod rules;
 mod stmt;
+mod tool;
 mod words;
 
 use std::collections::BTreeSet;
@@ -87,6 +88,8 @@ fn compile_here(source: &Source, folder: &Path, settings: &Settings) -> Result<P
         agent: None,
         place: Place::Rule,
         lambda: 0,
+        gives: None,
+        tools: Vec::new(),
         code: Code::default(),
         scopes: Vec::new(),
     };
@@ -130,6 +133,13 @@ struct AgentInfo {
     allowed: BTreeSet<String>,
     works: Vec<(String, Vec<Type>)>,
     work_names: BTreeSet<String>,
+    tools: Vec<ToolType>,
+}
+
+#[derive(Clone)]
+struct ToolType {
+    name: String,
+    inputs: Vec<(String, Type)>,
 }
 
 struct Checker<'a> {
@@ -143,6 +153,10 @@ struct Checker<'a> {
     agent: Option<AgentInfo>,
     place: Place,
     lambda: usize,
+    /// What `return` gives, in a tool that gives something.
+    gives: Option<Type>,
+    /// The tools of all agents, for the rules of the whole program.
+    tools: Vec<ToolType>,
     code: Code,
     scopes: Vec<Vec<Var>>,
 }
@@ -233,6 +247,11 @@ impl Checker<'_> {
                 self.data_def(d, Some(&a.name.text), &agents);
             }
         }
+        self.tools = file
+            .agents
+            .iter()
+            .flat_map(|a| self.tool_types(a))
+            .collect();
         let forbids = file.forbids.iter().map(|r| self.rule(r)).collect();
         let agents: Vec<AgentDef> = file.agents.iter().map(|a| self.agent(a)).collect();
         if file.agents.is_empty() && self.errors.is_empty() {

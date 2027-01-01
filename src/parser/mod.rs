@@ -9,8 +9,10 @@ mod decl;
 mod expr;
 mod matching;
 mod stmt;
+mod tool;
 mod words;
 
+pub use tool::CHAT;
 pub use words::{TOP_WORDS, reserved, unit_ms, unsupported};
 
 use crate::ast::*;

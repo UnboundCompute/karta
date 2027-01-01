@@ -114,14 +114,12 @@ impl Parser {
             }
             "return" => {
                 self.next();
-                if !self.is("}") && !self.token().fresh {
-                    let span = self.span();
-                    return self.error(Diag::new(
-                        span,
-                        "`return` here takes no value and must end its line",
-                    ));
-                }
-                done(self, StmtKind::Return, 0)
+                let value = match self.is("}") || self.token().fresh {
+                    true => None,
+                    false => Some(self.expr()?),
+                };
+                let d = value.as_ref().map_or(0, |v| v.depth);
+                done(self, StmtKind::Return(value), d)
             }
             "wait" => {
                 self.next();

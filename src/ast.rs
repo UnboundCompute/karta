@@ -60,6 +60,9 @@ pub struct Agent {
     pub cases: Vec<Case>,
     pub ons: Vec<On>,
     pub works: Vec<Work>,
+    pub tools: Vec<Tool>,
+    /// The place of `reply`, if there is one. It is already among `ons`, as the last.
+    pub reply: Option<Span>,
 }
 
 #[derive(Debug)]
@@ -150,6 +153,17 @@ pub struct Work {
     pub body: Block,
 }
 
+/// Something the AI may call.
+#[derive(Debug)]
+pub struct Tool {
+    pub name: Name,
+    pub params: Vec<(Name, TypeName)>,
+    pub gives: Option<TypeName>,
+    pub what: String,
+    pub body: Block,
+    pub span: Span,
+}
+
 #[derive(Debug, Default)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
@@ -183,7 +197,7 @@ pub enum StmtKind {
         list: Expr,
         body: Block,
     },
-    Return,
+    Return(Option<Expr>),
     Wait(Expr),
     CancelAll,
     CancelName(Name),

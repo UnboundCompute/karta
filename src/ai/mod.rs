@@ -1,5 +1,18 @@
-//! What the engine does around a call of the AI: the form of an answer, tools, and files.
+//! What Karta keeps and checks for the AI, whichever service answers.
 
+mod calls;
+mod chat;
+mod files;
+mod give;
+mod question;
 mod shape;
+mod store;
 
+pub(crate) use calls::rounds;
+pub use calls::tool_code;
+pub use chat::{History, heard, history, said};
+pub use files::{FileRef, attached, keep, read_file};
+pub use give::give;
+pub use question::{Piece, Question};
 pub use shape::{Shape, object};
+pub use store::{Asker, SCHEMA, add_columns, spent};

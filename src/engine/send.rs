@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::group::After;
 use super::{Engine, MAX_OUT, MINUTE, Msg, Res, SECOND};
-use crate::adapters::{SendRequest, SendResult};
+use crate::adapters::{Letter, SendRequest, SendResult};
 use crate::gate;
 use crate::store::unjson;
 use crate::value::Value;
@@ -182,6 +182,9 @@ impl Engine {
                     if !open {
                         desk.log(agent, "A send whose result was unknown did happen")?;
                     }
+                    if let Some(letter) = self.letter(id)? {
+                        crate::ai::said(desk, agent, &letter.to, &letter.text)?;
+                    }
                     desk.end_action(id, "done", Some(done), "")
                 }
                 // Once a result was lost, one failure says nothing about the other attempts.
@@ -197,6 +200,18 @@ impl Engine {
                 _ => Ok(()),
             }
         })
+    }
+}
+
+impl Engine {
+    fn letter(&self, id: i64) -> Res<Option<Letter>> {
+        let sql = "SELECT bytes FROM actions WHERE id = ?1 AND action = 'send'";
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .prepare_cached(sql)?
+            .query_row([id], |r| r.get(0))
+            .optional()?;
+        Ok(bytes.and_then(|b| serde_json::from_slice(&b).ok()))
     }
 }
 

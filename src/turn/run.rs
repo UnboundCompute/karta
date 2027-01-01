@@ -198,7 +198,32 @@ impl<'a> Turn<'a> {
                     f.push(Value::Int(n));
                 }
                 Op::Act { action, read } => {
-                    let args = pop_many(f, 2)?;
+                    let mut args = pop_many(f, 2)?;
+                    match args.get(1) {
+                        // This instruction runs again once the answer is there.
+                        Some(Value::Stream(q)) => {
+                            let end = self.ask_live(action, &args[0], q).map(End::Think);
+                            f.push(args.swap_remove(0));
+                            f.pc -= 1;
+                            return end;
+                        }
+                        Some(Value::Variant(name, text)) if name == "Answer" => {
+                            args[1] = text.as_deref().cloned().unwrap_or(Value::Unit);
+                        }
+                        Some(other @ Value::Variant(..)) => {
+                            let why =
+                                format!("There is no text to send: an AI call {}", other.ending());
+                            if *read {
+                                f.push(Value::variant("Failed", Some(Value::Text(why))));
+                            } else {
+                                let who = self.who()?;
+                                self.desk.report(who.agent, &why)?;
+                                f.push(Value::Unit);
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
                     let (id, blocked) = self.act(action, args, *read)?;
                     match (read, blocked) {
                         (false, _) => f.push(Value::Unit),
@@ -214,6 +239,22 @@ impl<'a> Turn<'a> {
                         return error("`think` needs a `Context`");
                     };
                     return self.think(&parts).map(End::Think);
+                }
+                Op::Ask(ask) => {
+                    if let Some(id) = self.think_more(ask, f)? {
+                        return Ok(End::Think(id));
+                    }
+                }
+                Op::File { image } => {
+                    let Value::Text(path) = pop(f)? else {
+                        return error("The path of a file must be a text");
+                    };
+                    let file = self.file(&path, *image)?;
+                    f.push(file);
+                }
+                Op::Chat => {
+                    let chat = self.chat(f)?;
+                    f.push(chat);
                 }
                 Op::Config(name) => match self.desk.settings.values.get(name) {
                     Some(v) => f.push(v.clone()),
