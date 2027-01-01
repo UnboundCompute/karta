@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::catch::Mark;
+use super::journal::Log;
 use super::slice::Open;
 use crate::program::{Code, FIRST_SLOT, KEY_SLOT, Program, START_SLOT};
 use crate::store::{EngineError, Fault, unjson};
@@ -32,6 +33,9 @@ pub struct Frame {
     /// Set while it is moved aside in the middle of a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) turn: Option<Open>,
+    /// Set for a case that can wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) flow: Option<Box<Log>>,
 }
 
 /// One call, with its place in its own code.

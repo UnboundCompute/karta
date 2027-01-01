@@ -12,12 +12,14 @@
 
 mod deliver;
 mod events;
+mod flow;
 mod group;
 mod handle;
 mod outside;
 mod route;
 mod send;
 mod serve;
+mod sort;
 mod think;
 mod timers;
 mod work;
@@ -146,6 +148,8 @@ struct Engine {
     back: Sender<Msg>,
     /// The work that ran last, so that all work gets its turn.
     last_work: Cell<i64>,
+    /// What the newest program changes for open cases, in lines to show.
+    changed: RefCell<Vec<String>>,
     group: RefCell<Group>,
     /// Messages that wait for a group that can take them.
     later: RefCell<VecDeque<Msg>>,
@@ -179,6 +183,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         thinks: RefCell::default(),
         back: to.clone(),
         last_work: Cell::new(0),
+        changed: RefCell::default(),
         group: RefCell::default(),
         later: RefCell::default(),
         behind: Cell::new(false),
@@ -191,6 +196,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     engine.recover()?;
     engine.step_outside()?;
     engine.save()?;
+    let changed = engine.changed.take();
     let thread = std::thread::Builder::new()
         .name("karta engine".into())
         // Conditions inside conditions use the stack, up to a limit set by the parser.
@@ -202,6 +208,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         stop,
         thread: Some(thread),
         servers,
+        changed,
     })
 }
 
@@ -266,6 +273,7 @@ impl Engine {
             .insert(hash.clone(), program.clone());
         self.servers.open(&program);
         *self.newest.borrow_mut() = (hash, program);
+        *self.changed.borrow_mut() = self.refit_flows()?;
         Ok(Ok(()))
     }
 

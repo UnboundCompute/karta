@@ -46,6 +46,9 @@ impl Parser {
             let d = e.depth;
             return done(self, StmtKind::Expr(e), d);
         };
+        if let Some(found) = self.case_stmt(&word, span) {
+            return found;
+        }
         match word.as_str() {
             "let" | "var" => {
                 self.next();

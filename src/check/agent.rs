@@ -90,7 +90,11 @@ impl<'a> Checker<'a> {
         }
         for (key, c) in &w.cases {
             self.key_as(key);
-            def.cases.push(self.case(c));
+            let case = match c.how {
+                ast::CaseKind::Event => self.case(c),
+                _ => self.long_case(c, &def.cases),
+            };
+            def.cases.push(case);
         }
         for (i, (key, o)) in w.ons.iter().enumerate() {
             self.key_as(key);
@@ -177,6 +181,7 @@ impl<'a> Checker<'a> {
             code: self.finish(),
             text: self.source.text[c.span.start..c.span.end].to_string(),
             line: self.line(c.span.start),
+            plan: None,
         }
     }
 

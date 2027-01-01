@@ -252,6 +252,12 @@ fn run(options: Run) -> Result<(), String> {
         for line in &hosts {
             println!("{line}");
         }
+        if !handle.changed.is_empty() {
+            println!("This program changes cases that are open:");
+            for line in &handle.changed {
+                println!("  {line}");
+            }
+        }
         Ok::<_, String>(handle)
     };
 

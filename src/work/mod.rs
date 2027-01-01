@@ -3,6 +3,7 @@
 //! Everything here runs inside a transaction that the caller commits.
 
 mod cancel;
+mod flows;
 mod undo;
 
 use std::sync::atomic::AtomicBool;
@@ -15,6 +16,8 @@ use crate::settings::Settings;
 use crate::store::{EngineError, json, unjson, write_report};
 use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
+
+pub use flows::{Entry, Flow, LIVE, SCHEMA};
 
 type Res<T> = Result<T, EngineError>;
 

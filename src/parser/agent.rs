@@ -101,16 +101,7 @@ impl Parser {
             }
             Some("case") => {
                 self.next();
-                let pattern = self.event_pattern()?;
-                let cond = self.condition()?;
-                let span = span.to(self.last_span());
-                let body = self.block()?;
-                agent.cases.push(Case {
-                    pattern,
-                    cond,
-                    body,
-                    span,
-                });
+                agent.cases.push(self.case(span)?);
             }
             Some("on") => {
                 self.next();
@@ -216,7 +207,7 @@ impl Parser {
         Ok(params)
     }
 
-    fn event_pattern(&mut self) -> Res<EventPattern> {
+    pub(super) fn event_pattern(&mut self) -> Res<EventPattern> {
         let event = self.name("an event, such as `Message(m)`")?;
         self.need("(")?;
         let n = self.name("a name for the event, or `_`")?;

@@ -194,6 +194,9 @@ impl Engine {
                 Ok(())
             });
         };
+        if let Some(plan) = &case.plan {
+            return self.try_case(e, (&program, &kind, agent), (place, case, plan));
+        }
         let newest = self.newest();
         let saved = e.frame.as_deref().map(Frame::read).transpose()?;
         let open = saved

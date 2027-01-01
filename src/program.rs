@@ -11,9 +11,11 @@
 
 mod ops;
 mod outside;
+mod plan;
 
 pub use ops::*;
 pub use outside::*;
+pub use plan::*;
 
 use crate::ai::Shape;
 use crate::ast::{BinOp, Policy, RouteKind};
@@ -153,6 +155,9 @@ pub struct Case {
     pub code: Code,
     pub text: String,
     pub line: usize,
+    /// Set for a case that can wait and go on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

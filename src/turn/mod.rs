@@ -11,7 +11,9 @@ mod catch;
 mod change;
 mod data;
 mod each;
+mod fits;
 mod frame;
+mod journal;
 mod methods;
 mod more;
 mod parts;
@@ -22,6 +24,7 @@ mod undo;
 mod values;
 
 pub use frame::{Frame, WorkRef};
+pub use journal::Log;
 pub use undo::{Taken, Undo};
 
 use std::collections::HashMap;

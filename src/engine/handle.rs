@@ -20,6 +20,8 @@ pub struct Handle {
     pub(super) stop: Arc<AtomicBool>,
     pub(super) thread: Option<JoinHandle<Res<()>>>,
     pub(super) servers: Arc<Servers>,
+    /// What this program changes for cases that were open when it started, one line each.
+    pub changed: Vec<String>,
 }
 
 /// A way in for events from other threads. It does not keep the engine running.

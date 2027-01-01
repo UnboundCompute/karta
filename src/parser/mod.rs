@@ -5,6 +5,7 @@
 //! statement or declaration and goes on, so one run shows several errors.
 
 mod agent;
+mod case;
 mod data;
 mod decl;
 mod expr;

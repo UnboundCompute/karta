@@ -16,6 +16,7 @@ impl<'a> Turn<'a> {
         loop {
             match self.go(main, f) {
                 Err(Fault::Error(why)) => {
+                    self.keep_failure(f, &why)?;
                     if let Some(end) = self.caught(f, why)? {
                         return Ok(end);
                     }
@@ -28,6 +29,9 @@ impl<'a> Turn<'a> {
     fn go(&mut self, main: &Code, f: &mut Frame) -> Res<End> {
         let mut code = self.code(f, main)?;
         loop {
+            if f.flow.is_some() {
+                self.keep_result(f)?;
+            }
             self.spend(1)?;
             if self.clock.late && !self.clock.inside {
                 return Ok(End::Moved);
@@ -40,6 +44,9 @@ impl<'a> Turn<'a> {
                 continue;
             };
             f.now.pc += 1;
+            if f.flow.is_some() && self.replayed(f, op)? {
+                continue;
+            }
             match op {
                 Op::Const(v) => {
                     let v = self.checked(v.clone())?;
@@ -284,7 +291,7 @@ impl<'a> Turn<'a> {
                     let who = self.who()?;
                     let names = self.desk.cancel_all(who.agent, who.work, self.spare()?)?;
                     self.touched.extend(names);
-                    if who.work.is_some() {
+                    if who.work.is_some() && f.flow.is_none() {
                         return Ok(End::Cancelled);
                     }
                 }
@@ -311,6 +318,17 @@ impl<'a> Turn<'a> {
                     let text = self.open(f, v)?.show();
                     self.desk.report(self.who()?.agent, &text)?;
                     f.push(Value::Unit);
+                }
+                Op::StepEnd { slot, last, sets } => {
+                    self.end_step(f, *slot, sets)?;
+                    if *last {
+                        return Ok(End::Again);
+                    }
+                }
+                Op::Pass => {
+                    if let Some(log) = &mut f.flow {
+                        log.passed = true;
+                    }
                 }
                 Op::Do { work, inputs } => {
                     let inputs = f.pop_many(*inputs)?;

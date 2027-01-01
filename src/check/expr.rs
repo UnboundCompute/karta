@@ -105,6 +105,8 @@ impl Checker<'_> {
                 self.op(Op::Const(Value::Unit));
                 self.wrong(e.span, "`..` can only be used in `for x in a..b`")
             }
+            ExprKind::Ask(ty, args) => self.ask(e.span, ty, args),
+            ExprKind::AnyOf(_) => self.any_of(e.span),
             ExprKind::Parallel(name, list, body) => self.parallel(e.span, name, list, body),
             ExprKind::Bool(b) => {
                 self.op(Op::Const(Value::Bool(*b)));

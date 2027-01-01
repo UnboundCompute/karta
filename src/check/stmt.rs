@@ -101,6 +101,12 @@ impl Checker<'_> {
                 self.want(e, &Type::Duration, "The time to wait");
                 self.op(Op::Wait);
             }
+            StmtKind::Step(step) => self.step(step),
+            StmtKind::TransactionOff => self.transaction_off(s.span),
+            StmtKind::FailAsk(why, who) => {
+                self.fail_ask(s.span, why, who);
+                return true;
+            }
             StmtKind::CancelAll => {
                 self.notes(CHANGE);
                 self.op(Op::CancelAll);

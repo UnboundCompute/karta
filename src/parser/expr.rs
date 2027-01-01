@@ -157,6 +157,9 @@ impl Parser {
 
     fn primary(&mut self) -> Res<Expr> {
         let span = self.span();
+        if let Some(found) = self.asks(span) {
+            return found;
+        }
         match self.token().tok.clone() {
             Tok::Int(n) => {
                 self.next();

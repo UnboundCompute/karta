@@ -112,6 +112,19 @@ pub enum Op {
         back: bool,
     },
     Wait,
+    /// Begins a step, or jumps over it if its value is saved and still fits.
+    Step(Box<StepOp>),
+    /// Saves the value on the stack as that of the step.
+    StepEnd {
+        slot: usize,
+        /// What was done so far is final: messages go out, and it is never taken back.
+        last: bool,
+        /// The values from outside the step that it has set, by name.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sets: Vec<(String, usize)>,
+    },
+    /// The message goes on to others, as if the case had not matched.
+    Pass,
     CancelAll,
     CancelName(String),
     CancelSelf,

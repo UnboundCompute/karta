@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 7] = [
+const ADDED: [(&str, &str, &str); 8] = [
     ("karta_events", "frame", "TEXT"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
@@ -136,6 +136,7 @@ const ADDED: [(&str, &str, &str); 7] = [
     ("karta_thinks", "agent", "INTEGER"),
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
+    ("karta_work", "flow", "INTEGER"),
 ];
 
 /// Indexes that use the added columns.
@@ -183,6 +184,7 @@ pub fn prepare(tx: &Connection) -> Result<(), EngineError> {
     }
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(crate::ai::SCHEMA)?;
+    tx.execute_batch(crate::work::SCHEMA)?;
     add_columns(tx)?;
     tx.execute_batch(INDEXES)?;
     crate::records::upgrade::move_records(tx)?;

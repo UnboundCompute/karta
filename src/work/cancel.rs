@@ -189,9 +189,11 @@ impl Desk<'_> {
             .prepare_cached(&format!(
                 "SELECT id, name, turn, by_case, event FROM karta_work
                  WHERE agent = ?1 AND (?2 IS NULL OR base = ?2)
-                   AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))"
+                   AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))
+                   -- A case that cancels the rest goes on itself
+                   AND (flow IS NULL OR id IS NOT ?3)"
             ))?
-            .query_map(params![agent, base], |r| {
+            .query_map(params![agent, base, spare.running], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?
             .collect::<Result<_, _>>()?;

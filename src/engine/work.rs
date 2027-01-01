@@ -2,12 +2,13 @@
 
 use rusqlite::{OptionalExtension, params};
 
+use super::flow::FlowWork;
 use super::{Engine, Res};
 use crate::program::Code;
 use crate::store::{Fault, next_turn};
 use crate::turn::{End, Frame, Turn, Who, WorkRef};
 use crate::value::Value;
-use crate::work::Programs;
+use crate::work::{Desk, Programs};
 
 impl Engine {
     pub(super) fn step_work(&self) -> Res<bool> {
@@ -21,14 +22,17 @@ impl Engine {
             String,
             Option<i64>,
             Option<i64>,
+            Option<i64>,
         );
         let find = |after: i64| -> Res<Option<Row>> {
             Ok(self
                 .conn
                 .prepare_cached(
-                    "SELECT id, agent, name, is_on, place, program, frame, event, parent
+                    "SELECT id, agent, name, is_on, place, program, frame, event, parent, flow
                      FROM karta_work w
                      WHERE state IN ('ready','moved') AND id > ?1
+                       AND (flow IS NULL OR parent IS NOT NULL
+                         OR flow IN (SELECT id FROM karta_flows WHERE state = 'open'))
                        -- Nothing else of an agent runs in the middle of a turn, except cases
                        AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
                        AND (state = 'moved'
@@ -47,6 +51,7 @@ impl Engine {
                         r.get(6)?,
                         r.get(7)?,
                         r.get(8)?,
+                        r.get(9)?,
                     ))
                 })
                 .optional()?)
@@ -55,10 +60,22 @@ impl Engine {
             None => find(0)?,
             found => found,
         };
-        let Some((id, agent, name, is_on, place, hash, frame, event, parent)) = row else {
+        let Some((id, agent, name, is_on, place, hash, frame, event, parent, flow)) = row else {
             return Ok(false);
         };
         self.last_work.set(id);
+        if let (Some(flow), None) = (flow, parent) {
+            self.step_flow(FlowWork {
+                id,
+                agent,
+                name,
+                hash,
+                frame,
+                event,
+                flow,
+            })?;
+            return Ok(true);
+        }
         let program = self.library.get(&self.conn, &hash)?;
         let newest = self.newest();
         let kind = self.kind(agent)?;
@@ -85,18 +102,6 @@ impl Engine {
             };
             let mut turn = Turn::new(desk, &program, &newest, Some(who));
             let end = turn.run_part(code, &mut frame, bytes)?;
-            let (state, until, think, action) = match &end {
-                End::Cancelled => ("cancelled", None, None, None),
-                End::Done => ("done", None, None, None),
-                End::Again => ("ready", None, None, None),
-                End::Moved => ("moved", None, None, None),
-                // The AI call that it waits for goes on.
-                End::Given(_) => ("thinking", None, None, None),
-                End::Branches => ("branching", None, None, None),
-                End::Think(t) => ("thinking", None, Some(*t), None),
-                End::Act(a) => ("acting", None, None, Some(*a)),
-                End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(*ms)), None, None),
-            };
             if parent.is_some() && matches!(end, End::Done | End::Cancelled) {
                 let result = match end {
                     End::Done => Value::variant("Done", Some(frame.result())),
@@ -110,17 +115,9 @@ impl Engine {
                 End::Cancelled | End::Done => None,
                 _ => Some(turn.save(&frame)?),
             };
-            desk.tx
-                .prepare_cached(
-                    "UPDATE karta_work SET state = ?2, frame = ?3, until = ?4, think = ?5, action = ?6,
-                                     turns = turns + 1 WHERE id = ?1",
-                )?
-                .execute(params![id, state, frame, until, think, action])?;
+            self.pause_work(desk, id, &end, frame)?;
             turn.touched.push(name.clone());
             let touched = turn.touched;
-            if end == End::Cancelled {
-                desk.drop_thinks(id)?;
-            }
             if let End::Given(result) = end {
                 desk.end_call(&newest, id, result)?;
             }
@@ -149,6 +146,38 @@ impl Engine {
             })?,
         }
         Ok(true)
+    }
+
+    /// Saves what work waits for, or how it ended.
+    pub(super) fn pause_work(
+        &self,
+        desk: &Desk,
+        id: i64,
+        end: &End,
+        frame: Option<String>,
+    ) -> Res<()> {
+        let (state, until, think, action) = match end {
+            End::Cancelled => ("cancelled", None, None, None),
+            End::Done => ("done", None, None, None),
+            End::Again => ("ready", None, None, None),
+            End::Moved => ("moved", None, None, None),
+            // The AI call that it waits for goes on.
+            End::Given(_) => ("thinking", None, None, None),
+            End::Branches => ("branching", None, None, None),
+            End::Think(t) => ("thinking", None, Some(*t), None),
+            End::Act(a) => ("acting", None, None, Some(*a)),
+            End::Wait(ms) => ("waiting", Some(desk.now.saturating_add(*ms)), None, None),
+        };
+        desk.tx
+            .prepare_cached(
+                "UPDATE karta_work SET state = ?2, frame = ?3, until = ?4, think = ?5, action = ?6,
+                                 turns = turns + 1 WHERE id = ?1",
+            )?
+            .execute(params![id, state, frame, until, think, action])?;
+        if *end == End::Cancelled {
+            desk.drop_thinks(id)?;
+        }
+        Ok(())
     }
 }
 

@@ -15,6 +15,24 @@ pub struct Stmt {
 }
 
 #[derive(Debug)]
+pub struct StepDecl {
+    pub name: Name,
+    pub cond: Option<Expr>,
+    pub does: StepDoes,
+    /// Runs when the condition does not hold, and when the step fails without an `except`.
+    pub other: Option<Block>,
+    pub except: Option<(Option<Name>, Block)>,
+    /// From `step` to where its block begins, or the whole line.
+    pub head: Span,
+}
+
+#[derive(Debug)]
+pub enum StepDoes {
+    Value(Expr),
+    Block(Block),
+}
+
+#[derive(Debug)]
 pub enum StmtKind {
     Let {
         name: Name,
@@ -59,6 +77,12 @@ pub enum StmtKind {
         except: Block,
     },
     Wait(Expr),
+    /// `step NAME = ...` or `step NAME if COND { ... } else { ... }`
+    Step(Box<StepDecl>),
+    /// `transaction off`
+    TransactionOff,
+    /// `fail "why" ask PERSON`
+    FailAsk(Expr, Expr),
     CancelAll,
     CancelName(Name),
     CancelSelf,
@@ -136,6 +160,10 @@ pub enum ExprKind {
     Not(Box<Expr>),
     Neg(Box<Expr>),
     Try(Box<Expr>),
+    /// `ask<T>(PERSON, "purpose", facts...)`
+    Ask(TypeName, Vec<Arg>),
+    /// `any of GROUP`
+    AnyOf(Box<Expr>),
     Think(TypeName, Vec<Arg>),
     Match(Box<Expr>, Vec<Arm>),
 }

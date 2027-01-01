@@ -179,8 +179,22 @@ pub struct Rule {
     pub span: Span,
 }
 
+/// What a case looks at.
+#[derive(Debug)]
+pub enum CaseKind {
+    /// `case Message(m) if ...`, which ends in one go.
+    Event,
+    /// `case exact "stop", "unsubscribe"`
+    Exact(Vec<(String, Span)>),
+    /// `case if COND`
+    If,
+    /// `case "they want a refund" for customer`
+    Meaning { text: String, who: Option<Expr> },
+}
+
 #[derive(Debug)]
 pub struct Case {
+    pub how: CaseKind,
     pub pattern: EventPattern,
     pub cond: Option<Expr>,
     pub body: Block,
