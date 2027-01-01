@@ -15,6 +15,7 @@ impl<'a> Turn<'a> {
                 let v = came(event, f.pop()?)?;
                 f.push(v);
             }
+            Op::Tell { agent, event } => self.tell(f, agent, event.as_deref())?,
             Op::Map(n) => {
                 let mut all = f.pop_many(n * 2)?.into_iter();
                 let mut map: Vec<(Value, Value)> = Vec::with_capacity(*n);

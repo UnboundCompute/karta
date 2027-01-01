@@ -28,6 +28,8 @@ pub(super) struct Event {
     pub(super) failed: bool,
     /// Where its case stands, if that was moved aside.
     pub(super) frame: Option<String>,
+    /// The agent that it was told to by another one.
+    pub(super) target: Option<String>,
 }
 
 impl Engine {
@@ -105,7 +107,7 @@ impl Engine {
             .conn
             .prepare_cached(&format!(
                 "SELECT seq, id, kind, sender, payload, stage, agent, program, step, tries,
-                        handled, failed, frame
+                        handled, failed, frame, target
                  FROM karta_events WHERE {which} ORDER BY seq LIMIT 1"
             ))?
             .query_row([after], |r| {
@@ -125,6 +127,7 @@ impl Engine {
                         handled: r.get(10)?,
                         failed: r.get(11)?,
                         frame: r.get(12)?,
+                        target: r.get(13)?,
                     },
                     payload,
                 ))
@@ -142,7 +145,10 @@ impl Engine {
             return Ok(false);
         };
         match e.stage.as_str() {
-            "new" => self.route(&e)?,
+            "new" => match &e.target {
+                Some(target) => self.route_told(&e, target)?,
+                None => self.route(&e)?,
+            },
             "cases" => self.run_case(&e)?,
             _ => self.deliver(&e)?,
         }
@@ -289,5 +295,8 @@ pub(super) fn end_event(desk: &Desk, seq: i64, outcome: &str) -> Res<()> {
     desk.tx
         .prepare_cached("UPDATE karta_events SET stage = 'done', outcome = ?2 WHERE seq = ?1")?
         .execute(params![seq, outcome])?;
+    desk.tx
+        .prepare_cached("UPDATE karta_asks SET look = 1 WHERE event = ?1 AND to_agent IS NOT NULL")?
+        .execute([seq])?;
     Ok(())
 }

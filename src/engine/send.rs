@@ -124,6 +124,9 @@ impl Engine {
                     return Ok(None);
                 }
             }
+            if self.send_to_agent(desk, id, agent, &action, &inputs)? {
+                return Ok(None);
+            }
             let attempt = attempts + 1;
             let order = match self.job(desk, id, &action, &inputs, &key, again)? {
                 Some(job) => Order::Code(Box::new(job)),

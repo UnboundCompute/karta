@@ -18,6 +18,7 @@ mod parts;
 mod run;
 mod sight;
 mod slice;
+mod tell;
 mod time;
 mod undo;
 mod values;

@@ -54,7 +54,11 @@ impl Engine {
         if let Some((seq, id, from)) = held {
             busy = true;
             self.write("an event nobody takes", |desk| {
-                let text = format!("No agent took the event {id} from {from}");
+                let from = match from.is_empty() {
+                    true => String::new(),
+                    false => format!(" from {from}"),
+                };
+                let text = format!("No agent took the event {id}{from}");
                 write_report(desk.tx, desk.now, "", false, &text)?;
                 end_event(desk, seq, "no agent")
             })?;

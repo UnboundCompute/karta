@@ -177,6 +177,14 @@ pub enum Op {
     },
     /// Takes the event out of what `WaitEvent` gave, or fails.
     Came(String),
+    /// Takes the key of an agent, and the event if there is one. Without one, the agent only
+    /// starts.
+    Tell {
+        agent: String,
+        event: Option<String>,
+    },
+    /// Takes the key of an agent and the question, and waits for how it ends.
+    AskAgent(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,8 +1,9 @@
 //! Finds the agent an event is for, or makes it.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 
 use super::events::{Event, end_event};
+use super::told::{give, release};
 use super::{Engine, Res};
 use crate::ast::RouteKind;
 use crate::program::{AgentDef, FIRST_SLOT, Program};
@@ -24,22 +25,9 @@ impl Engine {
                         Found::Repeat(agent, starter) => repeat = Some((agent, starter)),
                         Found::Agent(agent, created) => {
                             if created {
-                                // An event that came too early may belong to this agent.
-                                desk.tx.execute(
-                                    "UPDATE karta_events SET stage = 'new' WHERE stage = 'held'",
-                                    [],
-                                )?;
+                                release(desk)?;
                             }
-                            desk.tx
-                                .prepare_cached(
-                                    "UPDATE karta_events SET stage = 'cases', agent = ?2, program = ?3
-                                     WHERE seq = ?1",
-                                )?
-                                .execute(params![e.seq, agent, hash])?;
-                            if let Some(Value::Text(text)) = e.payload.field("text") {
-                                crate::ai::heard(desk, agent, &e.sender, text, e.seq)?;
-                            }
-                            return Ok(());
+                            return give(desk, e, agent, &hash, &e.sender);
                         }
                     }
                 }

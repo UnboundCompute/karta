@@ -68,8 +68,7 @@ impl Parser {
                 file.outside.actions.push(a);
             }
             Some("event") => {
-                let h = self.hook_decl()?;
-                file.outside.hooks.push(h);
+                self.event_decl(&mut file.outside)?;
             }
             Some("mcp") => {
                 let s = self.server_decl()?;

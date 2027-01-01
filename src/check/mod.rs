@@ -28,11 +28,12 @@ mod records;
 mod rules;
 mod signature;
 mod stmt;
+mod tell;
 mod time;
-mod whenever;
 mod tool;
 mod types;
 mod uses;
+mod whenever;
 mod whole;
 mod words;
 
@@ -113,6 +114,7 @@ fn compile_here(source: &Source, folder: &Path, settings: &Settings) -> Result<P
         flow: Flow::default(),
         outer: Vec::new(),
         known: outside::Known::default(),
+        peers: Vec::new(),
     };
     let mut program = c.file(&loaded.file);
     program.name.clone_from(&source.name);
@@ -195,6 +197,7 @@ struct Checker<'a> {
     /// Code around the body of a `parallel for` that is being built.
     outer: Vec<Outer>,
     known: outside::Known,
+    peers: Vec<tell::Peer>,
 }
 
 impl<'a> Checker<'a> {
@@ -281,6 +284,7 @@ impl<'a> Checker<'a> {
             );
         }
         let agents: Vec<Whole> = file.agents.iter().map(|a| self.whole(file, a)).collect();
+        self.peers = tell::peers(file, &agents);
         for w in &agents {
             self.unique(w.data.iter().map(|(_, d)| &d.name));
             for (_, d) in &w.data {

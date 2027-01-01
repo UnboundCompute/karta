@@ -3,12 +3,15 @@
 //! Everything here runs inside a transaction that the caller commits.
 
 mod agents;
+pub mod asks;
 mod cancel;
 mod cleanup;
 pub mod every;
 mod undo;
 pub mod wait;
 pub mod whenever;
+
+pub use asks::Answer;
 
 use std::sync::atomic::AtomicBool;
 
@@ -123,6 +126,7 @@ impl Desk<'_> {
     /// not when the event arrives. So a burst of events ends the same way as slow ones, and
     /// a crash in between changes nothing.
     pub fn settle(&self, agent: i64, name: &str) -> Res<()> {
+        self.look_at_asks(agent)?;
         loop {
             let busy: Option<(i64, i64)> = self
                 .tx
@@ -208,7 +212,10 @@ impl Desk<'_> {
                     break;
                 }
                 all.extend(unjson::<Vec<Value>>(&next.inputs)?);
-                event = event.max(next.event);
+                let last = event.max(next.event);
+                self.ask_merged(event, last)?;
+                self.ask_merged(next.event, last)?;
+                event = last;
                 self.tx
                     .prepare_cached("UPDATE karta_work SET state = 'merged' WHERE id = ?1")?
                     .execute([next.id])?;
@@ -258,6 +265,7 @@ impl Desk<'_> {
             .tx
             .prepare_cached("SELECT agent, action FROM karta_actions WHERE id = ?1")?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        self.look_at_asks(agent)?;
         if state == "cancelled" {
             return self.log(
                 agent,

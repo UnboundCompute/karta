@@ -20,6 +20,7 @@ mod send;
 mod serve;
 mod think;
 mod timers;
+mod told;
 mod work;
 
 pub use handle::{Door, Handle};
@@ -283,6 +284,10 @@ impl Engine {
             for id in ids {
                 self.lose(desk, id, desk.now, "karta stopped while it was running")?;
             }
+            desk.tx.execute(
+                "UPDATE karta_asks SET look = 1 WHERE to_agent IS NOT NULL",
+                [],
+            )?;
             desk.tx.execute(
                 "UPDATE karta_action_code SET undo = 'recovering', undo_next = ?1
                  WHERE undo IN ('sending','recovering')",

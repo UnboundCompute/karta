@@ -45,7 +45,9 @@ impl<'a> Checker<'a> {
     fn becomes(&mut self, e: &ast::Whenever, row: Type) -> Code {
         match &e.record {
             Some((_, name)) => {
-                self.begin(Place::Plain("The condition of a `whenever` about one record"));
+                self.begin(Place::Plain(
+                    "The condition of a `whenever` about one record",
+                ));
                 self.declare(name, row, false);
             }
             None => self.begin(Place::Watch),
@@ -68,7 +70,10 @@ impl<'a> Checker<'a> {
                 let mut next: Vec<usize> = seen.tables.iter().copied().collect();
                 while let Some(d) = next.pop().and_then(|t| program.data.get(t)) {
                     for (t, other) in program.data.iter().enumerate() {
-                        let points = d.fields.iter().any(|(_, ty)| crate::records::table::holds(ty, &other.name));
+                        let points = d
+                            .fields
+                            .iter()
+                            .any(|(_, ty)| crate::records::table::holds(ty, &other.name));
                         if points && seen.tables.insert(t) {
                             next.push(t);
                         }

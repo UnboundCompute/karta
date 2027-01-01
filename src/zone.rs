@@ -33,7 +33,10 @@ pub fn next(when: &When, last: i64, after: i64, zone: &TimeZone) -> Option<i64> 
                     return None;
                 }
                 // Takes the later side of a gap and the earlier one of a fold.
-                let at = date.to_datetime(time).to_zoned_datetime(zone.clone()).ok()?;
+                let at = date
+                    .to_datetime(time)
+                    .to_zoned_datetime(zone.clone())
+                    .ok()?;
                 let at = at.timestamp().as_millisecond();
                 (at > after).then_some(at)
             })

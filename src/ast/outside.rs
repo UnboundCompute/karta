@@ -7,6 +7,8 @@ use crate::diag::Span;
 pub struct Outside {
     pub actions: Vec<ActionDecl>,
     pub hooks: Vec<HookDecl>,
+    /// Events that only agents tell each other.
+    pub told: Vec<ToldDecl>,
     pub servers: Vec<ServerDecl>,
 }
 
@@ -31,6 +33,13 @@ pub enum RetryDecl {
     Repeatable,
     Keyed,
     Check(Block, Span),
+}
+
+/// `event NAME(fields)`.
+#[derive(Debug)]
+pub struct ToldDecl {
+    pub name: Name,
+    pub fields: Vec<(Name, TypeName)>,
 }
 
 /// `event NAME(fields) from webhook "/path" signed hmac("Header", secret("KEY")) { ... }`.
@@ -71,6 +80,7 @@ impl Outside {
         let actions = self.actions.iter().map(|a| &a.name);
         let hooks = self.hooks.iter().map(|h| &h.name);
         let servers = self.servers.iter().map(|s| &s.name);
-        actions.chain(hooks).chain(servers)
+        let told = self.told.iter().map(|t| &t.name);
+        actions.chain(hooks).chain(told).chain(servers)
     }
 }

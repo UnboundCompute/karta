@@ -91,6 +91,7 @@ impl Engine {
         busy |= repeat(STEPS, PART, || self.step_timers())?;
         busy |= self.step_moved_case()?;
         busy |= repeat(STEPS, PART, || self.step_work())?;
+        busy |= repeat(STEPS, PART, || self.step_asks())?;
         let Some(more) = self.take_in(from, waiting)? else {
             return Ok(None);
         };

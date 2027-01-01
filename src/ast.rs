@@ -39,6 +39,8 @@ pub struct File {
     pub tools: Vec<Tool>,
     /// Held like agents, whose items they become. Their key may be left out.
     pub parts: Vec<Part>,
+    /// Names of agents, each with an event that some code tells it.
+    pub told: Vec<(String, String)>,
     pub outside: Outside,
 }
 

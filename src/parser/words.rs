@@ -13,8 +13,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("decide", "`decide` is"),
     ("release", "Releasing labels with `release` is"),
     ("endorse", "Raising trust with `endorse` is"),
-    ("start", "Starting other agents is"),
-    ("tell", "Sending events to other agents is"),
     ("end", "Ending an agent with `end` is"),
     ("close", "Closing goals is"),
     ("later", "`later` is"),
@@ -42,8 +40,7 @@ pub fn reserved(word: &str) -> bool {
         "report", "think", "role", "starts", "receives", "count", "now", "file", "true", "false",
         "and", "or", "not", "in", "is", "Context", "Some", "None", "all", "part", "parts",
         "import", "type", "fn", "parallel", "while", "break", "continue", "fail", "try", "except",
-        "action", "event", "mcp", "cleanup",
-        "every", "whenever",
+        "action", "event", "mcp", "cleanup", "every", "whenever", "start", "tell",
     ];
     WORDS.contains(&word)
         || UNSUPPORTED

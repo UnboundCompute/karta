@@ -100,8 +100,10 @@ impl Desk<'_> {
             !def.is_some_and(|d| d.whenever.iter().any(|w| d.works[w.work].name == *item))
         });
         for (agent, item, _) in known {
-            self.tx
-                .execute("DELETE FROM karta_whenever WHERE agent = ?1 AND item = ?2", params![agent, item])?;
+            self.tx.execute(
+                "DELETE FROM karta_whenever WHERE agent = ?1 AND item = ?2",
+                params![agent, item],
+            )?;
         }
         for def in &program.agents {
             if def.whenever.iter().all(|w| w.data.is_some()) {
@@ -151,7 +153,12 @@ impl Desk<'_> {
         rows.into_iter()
             .map(|(id, key, start)| {
                 let (key, start) = (unjson(&key)?, unjson(&start)?);
-                Ok(Of { id, def, key, start })
+                Ok(Of {
+                    id,
+                    def,
+                    key,
+                    start,
+                })
             })
             .collect()
     }

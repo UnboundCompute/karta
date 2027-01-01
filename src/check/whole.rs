@@ -3,7 +3,7 @@
 use super::Checker;
 use crate::ast::{self, *};
 use crate::diag::Span;
-use crate::program::{self, Code, FIRST_SLOT, KEY_SLOT, Op};
+use crate::program::{self, Code, FIRST_SLOT, HIDDEN, KEY_SLOT, Op};
 use crate::value::Type;
 
 /// Items with the name that the agent's key has where they were written.
@@ -176,7 +176,20 @@ impl<'a> Checker<'a> {
         for p in w.patterns() {
             let e = &p.event;
             let taken = |(_, r): &(_, &ast::Route)| r.pattern.event.text == e.text;
-            if self.event(e) && !w.routes.iter().any(taken) && !(message && e.text == "Message") {
+            if !self.event(e)
+                || w.routes.iter().any(taken)
+                || (message && e.text == "Message")
+                || self.is_told(&w.decl.name.text, &e.text)
+            {
+                continue;
+            }
+            if w.decl.name.text == HIDDEN {
+                self.wrong_hint(
+                    e.span,
+                    "No event comes to what stands at the top of a program",
+                    "Move this into the agent that receives the event",
+                );
+            } else {
                 self.wrong_hint(
                     e.span,
                     format!("`{}` does not receive `{}`", w.decl.name.text, e.text),

@@ -50,6 +50,7 @@ impl Desk<'_> {
             .execute([id])?;
         self.drop_thinks(id)?;
         self.drop_wait(id)?;
+        self.drop_ask(id)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, id, spare)
@@ -156,6 +157,7 @@ impl Desk<'_> {
                 self.report(agent, &text)?;
             }
         }
+        self.look_at_asks(agent)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE agent = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, agent, spare)?;

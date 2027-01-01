@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS karta_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, sender TEXT NOT NULL, payload TEXT NOT NULL,
   at INTEGER NOT NULL,
-  -- new, cases, moved, deliver, held or done
+  -- told until the turn that tells it has ended, new, cases, moved, deliver, held or done
   stage TEXT NOT NULL, outcome TEXT,
   agent INTEGER, program TEXT, step INTEGER NOT NULL DEFAULT 0,
   tries INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0,
@@ -128,8 +128,12 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 8] = [
+const ADDED: [(&str, &str, &str); 11] = [
     ("karta_events", "frame", "TEXT"),
+    // the agent that another one told this, in which turn, and how many questions led to it
+    ("karta_events", "target", "TEXT"),
+    ("karta_events", "turn", "INTEGER"),
+    ("karta_events", "depth", "INTEGER"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
     ("karta_work", "result", "TEXT"),
@@ -186,6 +190,7 @@ pub fn prepare(tx: &Connection) -> Result<(), EngineError> {
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(crate::ai::SCHEMA)?;
     tx.execute_batch(crate::work::wait::SCHEMA)?;
+    tx.execute_batch(crate::work::asks::SCHEMA)?;
     tx.execute_batch(crate::work::every::SCHEMA)?;
     tx.execute_batch(crate::work::whenever::SCHEMA)?;
     add_columns(tx)?;

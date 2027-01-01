@@ -60,6 +60,12 @@ pub enum StmtKind {
     },
     Wait(Expr),
     WaitEvent(WaitEvent),
+    /// `tell Agent(key), Event(...)`, or without an event `start Agent(key)`.
+    Tell {
+        agent: Name,
+        key: Expr,
+        event: Option<(Name, Vec<Arg>)>,
+    },
     /// Only found where it must not stand. See `Parser::work_block`.
     Cleanup(Block),
     CancelAll,
@@ -141,6 +147,8 @@ pub enum ExprKind {
     Try(Box<Expr>),
     Think(TypeName, Vec<Arg>),
     Match(Box<Expr>, Vec<Arm>),
+    /// `ask Agent(key), "..."`.
+    AskAgent(Name, Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug)]

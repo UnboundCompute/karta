@@ -134,6 +134,8 @@ impl Parser {
                 }
                 done(self, StmtKind::CancelSelf, 0)
             }
+            "start" => self.tell(span, false),
+            "tell" => self.tell(span, true),
             "cleanup" => {
                 self.next();
                 let body = self.block()?;

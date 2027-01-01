@@ -173,7 +173,10 @@ fn mentions(e: &Expr, name: &str) -> bool {
             mentions(f, name) || args.iter().any(|a| mentions(&a.value, name))
         }
         // Not worth following: a key found inside these would be an error anyway.
-        ExprKind::Think(..) | ExprKind::Match(..) | ExprKind::Parallel(..) => true,
+        ExprKind::Think(..)
+        | ExprKind::Match(..)
+        | ExprKind::Parallel(..)
+        | ExprKind::AskAgent(..) => true,
     }
 }
 

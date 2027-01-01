@@ -25,8 +25,8 @@ impl Desk<'_> {
         Ok(())
     }
 
-    /// Gives an event to the work that has waited for it the longest. Says if any took it.
-    pub fn wake_for(&self, agent: i64, kind: &str, event: &str, value: &Value) -> Res<bool> {
+    /// Gives an event to the work that has waited for it the longest. Gives the one that took it.
+    pub fn wake_for(&self, agent: i64, kind: &str, event: &str, value: &Value) -> Res<Option<i64>> {
         type Row = (i64, String, String, Option<i64>, String, Option<String>);
         let waits: Vec<Row> = self
             .tx
@@ -75,9 +75,9 @@ impl Desk<'_> {
             self.drop_wait(work)?;
             self.resume(work, &frame, Value::some(value.clone()), "woken")?;
             self.settle(agent, &name)?;
-            return Ok(true);
+            return Ok(Some(work));
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// The time of a wait is over.
@@ -107,4 +107,3 @@ impl Desk<'_> {
         Ok(())
     }
 }
-

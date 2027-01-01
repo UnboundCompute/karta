@@ -177,6 +177,12 @@ impl Engine {
                     )?
                     .execute(params![id, model, desk.now, used.input, used.output, cost])?;
             }
+            let agent = "SELECT agent FROM karta_thinks WHERE id = ?1";
+            let agent: Option<i64> = desk
+                .tx
+                .prepare_cached(agent)?
+                .query_row([id], |r| r.get(0))?;
+            desk.look_at_asks(agent.unwrap_or(0))?;
             desk.take_answer(&newest, id, &thought.result)
         })
     }

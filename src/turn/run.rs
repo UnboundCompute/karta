@@ -281,6 +281,11 @@ impl<'a> Turn<'a> {
                 Op::WaitEvent { event, cond, timed } => {
                     return self.wait_event(f, event, cond.as_ref(), *timed);
                 }
+                Op::AskAgent(agent) => {
+                    if let Some(end) = self.ask_agent(f, agent)? {
+                        return Ok(end);
+                    }
+                }
                 Op::CancelAll => {
                     let who = self.who()?;
                     let names = self.desk.cancel_all(who.agent, who.work, self.spare()?)?;
