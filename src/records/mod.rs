@@ -7,6 +7,7 @@ pub mod forget;
 pub mod groups;
 pub mod keep;
 pub mod log;
+pub mod migrate;
 pub mod names;
 pub mod private;
 pub mod shape;

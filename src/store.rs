@@ -6,7 +6,7 @@
 
 mod layout;
 
-pub use layout::has_table;
+pub use layout::{has_table, prepare};
 pub use rusqlite::Connection;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::Path;
@@ -65,6 +65,16 @@ impl From<EngineError> for Fault {
 /// `full_sync` asks the disk itself to finish each write, which protects against loss of
 /// power. Without it a commit still survives the death of the process.
 pub fn open(path: &Path, full_sync: bool) -> Result<(Connection, i64), EngineError> {
+    let conn = connect(path, full_sync)?;
+    let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+    prepare(&tx)?;
+    let owner = take_over(&tx)?;
+    tx.commit()?;
+    Ok((conn, owner))
+}
+
+/// Opens the file to write, and changes nothing in it yet.
+pub fn connect(path: &Path, full_sync: bool) -> Result<Connection, EngineError> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -76,12 +86,14 @@ pub fn open(path: &Path, full_sync: bool) -> Result<(Connection, i64), EngineErr
         conn.pragma_update(None, "fullfsync", true)?;
         conn.pragma_update(None, "checkpoint_fullfsync", true)?;
     }
-    let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
-    layout::prepare(&tx)?;
-    let owner = meta(&tx, "owner")?.unwrap_or(0) + 1;
-    set_meta(&tx, "owner", owner)?;
-    tx.commit()?;
-    Ok((conn, owner))
+    Ok(conn)
+}
+
+/// From here on no older engine can write. Gives the number of the new owner.
+pub fn take_over(tx: &Connection) -> Result<i64, EngineError> {
+    let owner = meta(tx, "owner")?.unwrap_or(0) + 1;
+    set_meta(tx, "owner", owner)?;
+    Ok(owner)
 }
 
 /// Opens the file without taking it over.

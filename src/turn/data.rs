@@ -122,10 +122,7 @@ impl<'a> Turn<'a> {
         }
         match row.always(name) {
             Some(v) => Ok(v),
-            None => error(format!(
-                "A `{}` no longer has a field `{name}`",
-                def.short()
-            )),
+            None => error(format!("`{}` no longer has a field `{name}`", def.short())),
         }
     }
 
@@ -330,10 +327,7 @@ impl<'a> Turn<'a> {
         for (name, v) in given {
             self.spend(weigh(&v).0)?;
             let Some(i) = def.field_or_old(&name) else {
-                return error(format!(
-                    "A `{}` no longer has a field `{name}`",
-                    def.short()
-                ));
+                return error(format!("`{}` no longer has a field `{name}`", def.short()));
             };
             values[i] = Some(v);
         }

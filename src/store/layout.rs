@@ -110,7 +110,7 @@ const FIRST: [&str; 12] = [
 
 /// Makes the tables, or changes an older file over. Runs inside the caller's transaction, so
 /// a file is never left halfway.
-pub(super) fn prepare(tx: &Connection) -> Result<(), EngineError> {
+pub fn prepare(tx: &Connection) -> Result<(), EngineError> {
     let old = has_table(tx, "meta")? && !has_table(tx, "karta_meta")?;
     if old {
         let layout: Option<i64> = tx
