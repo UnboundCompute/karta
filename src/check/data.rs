@@ -1,5 +1,6 @@
 //! Saved data: its declaration, and reading and writing it.
 
+use super::fns::does;
 use super::{Checker, Place};
 use crate::ast;
 use crate::ast::*;
@@ -11,7 +12,7 @@ impl Checker<'_> {
     pub(super) fn type_of(&mut self, t: &TypeName) -> Type {
         let simple = match t.name.text.as_str() {
             "List" | "Option" => {
-                let Some(of) = &t.of else {
+                let [of] = t.of.as_slice() else {
                     return self.wrong_hint(
                         t.name.span,
                         format!("`{}` must say of what", t.name.text),
@@ -26,7 +27,19 @@ impl Checker<'_> {
                 };
                 return self.sized(ty, t.name.span);
             }
+            "Map" => {
+                let [key, value] = t.of.as_slice() else {
+                    return self.wrong_hint(
+                        t.name.span,
+                        "`Map` must say what its keys and its values are",
+                        "Write `Map<Text, Int>`, for example",
+                    );
+                };
+                let ty = Type::map(self.type_of(key), self.type_of(value));
+                return self.sized(ty, t.name.span);
+            }
             "Text" => Type::Text,
+            "Decimal" => Type::Decimal,
             "Int" => Type::Int,
             "Bool" => Type::Bool,
             "Duration" => Type::Duration,
@@ -36,14 +49,20 @@ impl Checker<'_> {
             "Money" => return self.wrong(t.name.span, "Money is not supported yet"),
             "Stream" => return self.wrong(t.name.span, "Streams are not supported yet"),
             other => {
+                if let Some(full) = self.full_type(other) {
+                    if !t.of.is_empty() {
+                        self.wrong(t.name.span, format!("`{other}` takes no `<...>`"));
+                    }
+                    return self.user_type(&full, t.name.span);
+                }
                 return self.wrong_hint(
                     t.name.span,
                     format!("There is no type `{other}`"),
-                    "The types are Text, Int, Bool, Duration, Time, Person, Id, List and Option",
+                    "The types are Text, Int, Decimal, Bool, Duration, Time, Person, Id, List, Map, Option and your own with `type`",
                 );
             }
         };
-        if t.of.is_some() {
+        if !t.of.is_empty() {
             return self.wrong(t.name.span, format!("`{}` takes no `<...>`", t.name.text));
         }
         simple
@@ -70,20 +89,6 @@ impl Checker<'_> {
         if fields.is_empty() {
             self.wrong(d.name.span, "Data needs at least one field");
         }
-        if !d.has_keep {
-            self.wrong_hint(
-                d.name.span,
-                format!("`{}` does not say how long it is kept", d.name.text),
-                "End it with `keep 7.days`, for example, or `keep forever`",
-            );
-        }
-        if d.writers.is_empty() {
-            self.wrong_hint(
-                d.name.span,
-                format!("`{}` does not say who may write it", d.name.text),
-                "Add `writer` and the name of an agent, before `keep`",
-            );
-        }
         for w in &d.writers {
             if !agents.contains(&w.text.as_str()) {
                 self.wrong(w.span, format!("There is no agent `{}`", w.text));
@@ -107,6 +112,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn reads_data(&mut self, span: Span) {
+        self.notes(does::DATA);
         if let Place::Plain(what) = self.place {
             self.wrong(span, format!("{what} cannot read data yet"));
         }
@@ -130,7 +136,7 @@ impl Checker<'_> {
                     .as_ref()
                     .map(|a| a.name.clone())
                     .unwrap_or_default();
-                if !self.writers[table].contains(&me) {
+                if !self.writers[table].is_empty() && !self.writers[table].contains(&me) {
                     self.wrong_hint(
                         of.span,
                         format!("`{me}` may not write `{shown}`"),

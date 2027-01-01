@@ -5,11 +5,52 @@ use crate::ast::*;
 use crate::program::*;
 use crate::value::Type;
 
+/// Where the code that is being built stands.
+#[derive(Default)]
+pub(super) struct Flow {
+    pub loops: Vec<Loop>,
+    /// How many `try` are open.
+    pub tries: usize,
+    pub gives: Gives,
+    /// The function whose body this is.
+    pub func: Option<usize>,
+}
+
+pub(super) struct Loop {
+    /// Where `continue` goes.
+    pub top: usize,
+    /// The jumps of each `break`, which go to the end.
+    pub breaks: Vec<usize>,
+    /// How many `try` were open around it.
+    pub tries: usize,
+}
+
+/// What `return` may give.
+#[derive(Default)]
+pub(super) enum Gives {
+    #[default]
+    Nothing,
+    This(Type),
+    /// All that were given so far, for code that does not say it.
+    Found(Type),
+}
+
+/// Code that waits while the body of a `parallel for` in it is built.
+pub(super) struct Outer {
+    pub code: Code,
+    pub flow: Flow,
+    /// The first scope that belongs to the body.
+    pub start: usize,
+    /// Where values of the outer code are in the body.
+    pub captured: Vec<(usize, usize)>,
+}
+
 impl Checker<'_> {
     /// Starts a new piece of code. The agent's key and starting event are always in scope.
     pub(super) fn begin(&mut self, place: Place) {
         self.place = place;
         self.lambda = 0;
+        self.flow = Flow::default();
         self.code = Code {
             ops: Vec::new(),
             slots: FIRST_SLOT,
@@ -44,7 +85,7 @@ impl Checker<'_> {
         self.code.ops.len() - 1
     }
 
-    fn here(&self) -> usize {
+    pub(super) fn here(&self) -> usize {
         self.code.ops.len()
     }
 
@@ -56,6 +97,7 @@ impl Checker<'_> {
             | Op::JumpKeep { to: t, .. }
             | Op::Each { end: t, .. }
             | Op::Match { fail: t, .. }
+            | Op::TryBegin { to: t }
             | Op::Next { end: t, .. } => *t = to,
             other => unreachable!("not a jump: {other:?}"),
         }
@@ -70,7 +112,8 @@ impl Checker<'_> {
         self.free_name(n);
         let taken = self.scopes.iter().flatten().any(|v| v.name == n.text)
             || self.used.contains(&n.text)
-            || self.find_data(&n.text).is_some();
+            || self.find_data(&n.text).is_some()
+            || self.find_fn(&n.text).is_some();
         if taken {
             self.wrong_hint(
                 n.span,
@@ -88,6 +131,47 @@ impl Checker<'_> {
             });
         }
         slot
+    }
+
+    pub(super) fn declare_this(&mut self, ty: Type) {
+        let slot = self.slot();
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(Var {
+                name: "this".into(),
+                slot,
+                ty,
+                mutable: false,
+            });
+        }
+    }
+
+    /// Where a name of this code or of the code around it can be read from here.
+    pub(super) fn var(&mut self, name: &str) -> Option<(usize, Type)> {
+        let (scope, slot, ty) = self.scopes.iter().enumerate().find_map(|(i, s)| {
+            let v = s.iter().find(|v| v.name == name)?;
+            Some((i, v.slot, v.ty.clone()))
+        })?;
+        Some((self.reach(self.outer.len(), scope, slot), ty))
+    }
+
+    /// A branch has local values of its own, so what it uses from outside is copied in.
+    fn reach(&mut self, level: usize, scope: usize, slot: usize) -> usize {
+        if slot < FIRST_SLOT || level == 0 || self.outer[level - 1].start <= scope {
+            return slot;
+        }
+        let from = self.reach(level - 1, scope, slot);
+        let known = self.outer[level - 1].captured.iter();
+        if let Some((_, to)) = known.clone().find(|(f, _)| *f == from) {
+            return *to;
+        }
+        let code = match self.outer.get_mut(level) {
+            Some(o) => &mut o.code,
+            None => &mut self.code,
+        };
+        code.slots += 1;
+        let to = code.slots - 1;
+        self.outer[level - 1].captured.push((from, to));
+        to
     }
 
     /// The event is always the first value after the fixed ones, named or not.

@@ -40,26 +40,28 @@ impl Parser {
             name,
             key: (key_name, key_type),
             model,
-            routes: vec![],
-            roles: vec![],
-            data: vec![],
-            rules: vec![],
-            cases: vec![],
-            ons: vec![],
-            works: vec![],
+            parts: vec![],
+            items: Items::default(),
         };
-        while !self.is("}") && !self.at_end() && self.errors.len() < MAX_ERRORS {
-            let from = self.at;
-            if self.agent_item(&mut agent).is_err() {
-                self.recover(from, Some(AGENT_WORDS));
-            }
-        }
-        // The agent is kept even if the brace is missing, so its contents are still checked.
-        let _ = self.need("}");
+        agent.items = self.items(&mut agent.parts);
         Ok(agent)
     }
 
-    fn agent_item(&mut self, agent: &mut Agent) -> Res<()> {
+    /// What stands between the braces of an agent or a part.
+    pub(super) fn items(&mut self, parts: &mut Vec<Name>) -> Items {
+        let mut items = Items::default();
+        while !self.is("}") && !self.at_end() && self.errors.len() < MAX_ERRORS {
+            let from = self.at;
+            if self.item(&mut items, parts).is_err() {
+                self.recover(from, Some(AGENT_WORDS));
+            }
+        }
+        // The items are kept even if the brace is missing, so they are still checked.
+        let _ = self.need("}");
+        items
+    }
+
+    fn item(&mut self, agent: &mut Items, parts: &mut Vec<Name>) -> Res<()> {
         let span = self.span();
         match self.word() {
             Some("starts" | "receives") => {
@@ -175,6 +177,19 @@ impl Parser {
                 let body = self.block()?;
                 agent.works.push(Work { name, params, body });
             }
+            Some("fn") => {
+                let f = self.fun()?;
+                agent.fns.push(f);
+            }
+            Some("parts") => {
+                self.next();
+                loop {
+                    parts.push(self.name("the name of a part")?);
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+            }
             Some("let") => {
                 return self.error(Diag::new(
                     span,
@@ -183,7 +198,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on` or `work`",
+                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `fn` or `parts`",
                 );
             }
         }

@@ -1,16 +1,32 @@
 //! The loop that runs one instruction after another.
 
 use super::frame::Frame;
-use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, matches, method};
+use super::methods::{as_list, method};
+use super::undo::Undo;
+use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, matches};
 use super::{End, Res, Turn, error, weigh};
 use crate::program::{Code, Each, Op};
+use crate::store::Fault;
 use crate::value::Value;
 
 impl<'a> Turn<'a> {
+    /// Runs until the work pauses or ends. A failure goes to the innermost `try`.
     pub fn run(&mut self, main: &Code, f: &mut Frame) -> Res<End> {
+        loop {
+            match self.go(main, f) {
+                Err(Fault::Error(why)) => self.caught(f, why)?,
+                end => return end,
+            }
+        }
+    }
+
+    fn go(&mut self, main: &Code, f: &mut Frame) -> Res<End> {
         let mut code = self.code(f, main)?;
         loop {
             self.spend(1)?;
+            if self.clock.late && !self.clock.inside {
+                return Ok(End::Moved);
+            }
             let Some(op) = code.ops.get(f.now.pc) else {
                 if !self.give_back(f) {
                     return Ok(End::Done);
@@ -51,6 +67,7 @@ impl<'a> Turn<'a> {
                     let v = match f.pop()? {
                         Value::Int(n) => n.checked_neg().map(Value::Int),
                         Value::Duration(n) => n.checked_neg().map(Value::Duration),
+                        Value::Decimal(n) => Some(Value::Decimal(-n)),
                         _ => return error("`-` needs a number"),
                     };
                     match v {
@@ -197,6 +214,7 @@ impl<'a> Turn<'a> {
                 Op::Act { action, read } => {
                     let args = f.pop_many(2)?;
                     let (id, blocked) = self.act(action, args, *read)?;
+                    self.changed(f, Undo::Act(id));
                     match (read, blocked) {
                         (false, _) => f.push(Value::Unit),
                         (true, None) => return Ok(End::Act(id)),
@@ -249,7 +267,8 @@ impl<'a> Turn<'a> {
                 }
                 Op::Do { work, inputs } => {
                     let inputs = f.pop_many(*inputs)?;
-                    self.start(*work, &inputs)?;
+                    let id = self.start(*work, &inputs)?;
+                    self.changed(f, Undo::Work(id));
                 }
                 Op::Return => {
                     if !self.give_back(f) {
@@ -262,6 +281,16 @@ impl<'a> Turn<'a> {
                     self.call(f, *func, inputs)?;
                     code = self.code(f, main)?;
                 }
+                Op::Parallel { func, captured } => {
+                    let items = as_list(f.pop()?)?;
+                    if items.is_empty() {
+                        f.push(Value::List(items));
+                    } else {
+                        self.branches(f, *func, captured, items)?;
+                        return Ok(End::Branches);
+                    }
+                }
+                other => self.more(f, other)?,
             }
         }
     }
@@ -275,6 +304,8 @@ impl<'a> Turn<'a> {
         items: Vec<Value>,
     ) -> Res<Value> {
         let body = f.now.pc;
+        // The list is held by this code, so it cannot be saved in the middle.
+        let outer = std::mem::replace(&mut self.clock.inside, true);
         let mut out = Vec::new();
         for item in items {
             self.spend(weigh(&item).0)?;
@@ -283,13 +314,20 @@ impl<'a> Turn<'a> {
             self.run(main, f)?;
             match (how, f.result()) {
                 (Each::Map, v) => out.push(v),
-                (Each::Any, Value::Bool(true)) => return Ok(Value::Bool(true)),
-                (Each::All, Value::Bool(false)) => return Ok(Value::Bool(false)),
+                (Each::Any, Value::Bool(true)) => {
+                    self.clock.inside = outer;
+                    return Ok(Value::Bool(true));
+                }
+                (Each::All, Value::Bool(false)) => {
+                    self.clock.inside = outer;
+                    return Ok(Value::Bool(false));
+                }
                 (Each::Filter, Value::Bool(true)) => out.push(item),
                 (_, Value::Bool(_)) => {}
                 _ => return error("This test must be true or false"),
             }
         }
+        self.clock.inside = outer;
         Ok(match how {
             Each::Any => Value::Bool(false),
             Each::All => Value::Bool(true),

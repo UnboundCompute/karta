@@ -53,7 +53,7 @@ impl Parser {
         )
     }
 
-    fn pattern(&mut self) -> Res<Pattern> {
+    pub(super) fn pattern(&mut self) -> Res<Pattern> {
         self.deeper(|p| {
             let span = p.span();
             match p.token().tok.clone() {
@@ -89,9 +89,12 @@ impl Parser {
                     if !name.text.starts_with(|c: char| c.is_ascii_uppercase()) {
                         return Ok(Pattern::Bind(name));
                     }
-                    let mut inner = None;
+                    let mut inner = Vec::new();
                     if p.eat("(") {
-                        inner = Some(Box::new(p.pattern()?));
+                        inner.push(p.pattern()?);
+                        while p.eat(",") && !p.is(")") {
+                            inner.push(p.pattern()?);
+                        }
                         p.need(")")?;
                     }
                     Ok(Pattern::Variant(name, inner))

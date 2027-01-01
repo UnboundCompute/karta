@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::program::Program;
 use crate::store::{EngineError, json, unjson, write_report};
-use crate::turn::{Frame, WorkRef};
+use crate::turn::{Frame, Watch, WorkRef};
 use crate::value::Value;
 
 type Res<T> = Result<T, EngineError>;
@@ -36,6 +36,7 @@ pub struct Desk<'a> {
     pub tx: &'a Connection,
     pub programs: &'a dyn Programs,
     pub now: i64,
+    pub watch: Watch<'a>,
 }
 
 struct ActionRow {
@@ -56,8 +57,9 @@ fn action_row(r: &Row) -> rusqlite::Result<ActionRow> {
     })
 }
 
-const ACTIVE: &str = "('ready','thinking','acting','recovering','waiting','woken')";
-const BUSY: &str = "('ready','thinking','acting')";
+pub const ACTIVE: &str =
+    "('ready','moved','thinking','acting','branching','recovering','waiting','woken')";
+const BUSY: &str = "('ready','moved','thinking','acting','branching')";
 
 impl Desk<'_> {
     pub fn agent_name(&self, agent: i64) -> Res<String> {

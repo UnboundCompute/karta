@@ -2,6 +2,7 @@
 
 use crate::secret;
 use std::fmt::Write;
+use std::sync::Arc;
 
 /// A byte range in the source text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -24,6 +25,8 @@ pub struct Diag {
     pub span: Span,
     pub message: String,
     pub hint: Option<String>,
+    /// The file it is in, if that is an imported one.
+    pub source: Option<Arc<Source>>,
 }
 
 impl Diag {
@@ -32,6 +35,7 @@ impl Diag {
             span,
             message: message.into(),
             hint: None,
+            source: None,
         }
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
@@ -106,7 +110,13 @@ impl Source {
     /// Shows each error and its line, without anything that may be a key.
     pub fn render_all(&self, diags: &[Diag]) -> String {
         let source = secret::hide_in_source(&self.text);
-        let shown: Vec<String> = diags.iter().map(|d| self.render(&source, d)).collect();
+        let shown: Vec<String> = diags
+            .iter()
+            .map(|d| match &d.source {
+                Some(s) => s.render(&secret::hide_in_source(&s.text), d),
+                None => self.render(&source, d),
+            })
+            .collect();
         shown.join("\n")
     }
 }

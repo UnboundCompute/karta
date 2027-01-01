@@ -48,7 +48,7 @@ impl Call {
 impl Frame {
     /// A frame that runs one function, for an engine part that wants its result.
     ///
-    /// Give it to `Turn::run` with any code, which is not used. `End::Done` leaves the value
+    /// Give it to `Turn::run_part` with any code, which is not used. `End::Done` leaves the value
     /// for `Frame::result`. Any other end is a pause: save the frame, and when the awaited
     /// value is there, `push` it and run again. A failure comes back as `Fault::Error`.
     pub fn call(
@@ -93,7 +93,10 @@ impl<'a> Turn<'a> {
         let Some(caller) = f.callers.pop() else {
             return false;
         };
-        let v = f.result();
+        let v = match (f.result(), f.now.guard) {
+            (v, Some(_)) => Value::variant("Done", Some(v)),
+            (v, None) => v,
+        };
         f.now = caller;
         f.push(v);
         true

@@ -94,6 +94,7 @@ impl Bench {
             model: self.model.clone(),
             clock: self.clock.clone(),
             full_sync: false,
+            limits: Default::default(),
             hook: self.hook.clone(),
         }
     }

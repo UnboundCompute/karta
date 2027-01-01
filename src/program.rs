@@ -112,6 +112,42 @@ pub enum Op {
         func: usize,
         inputs: usize,
     },
+    /// Takes the keys and values of `n` pairs.
+    Map(usize),
+    /// Makes a variant that holds the value on the stack.
+    Variant(String),
+    /// Takes the place, then the list, map or text.
+    Index,
+    /// Takes the place, and reads from a local value without copying all of it.
+    Item(usize),
+    /// Reads a field of a local value without copying all of it.
+    Part(usize, String),
+    /// Moves a local value to the stack.
+    Take(usize),
+    /// Adds the value on the stack to the list in a local value.
+    Append(usize),
+    /// Takes the list of keys, then the list to sort by them.
+    SortBy,
+    /// Changes a part of a local value. A `None` in the path takes its place from the stack,
+    /// where the new value is on top.
+    Put {
+        slot: usize,
+        path: Vec<Option<String>>,
+        op: Option<BinOp>,
+    },
+    /// Ends the call as failed, with the text on the stack as the reason.
+    Fail,
+    /// What fails from here on is taken back, and goes on at `to` with the reason.
+    TryBegin {
+        to: usize,
+    },
+    TryEnd,
+    /// Runs `fns[func]` once for each item of the list on the stack, all at the same time.
+    /// `captured` copies local values: from here, to there.
+    Parallel {
+        func: usize,
+        captured: Vec<(usize, usize)>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +175,8 @@ pub enum Pat {
     Bind(usize),
     Equals(Value),
     Variant(String, Option<Box<Pat>>),
+    /// The fields of a record, in their order.
+    Parts(Vec<Pat>),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

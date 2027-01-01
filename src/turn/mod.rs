@@ -1,30 +1,37 @@
 //! Runs instructions until the work pauses, ends or fails.
 //!
 //! One run is one turn. Everything it does goes into the caller's transaction, so an error
-//! undoes the whole turn. The limits on steps and time are here too, so that a loop in one
-//! handler cannot keep a "stop" from being seen.
+//! undoes the whole turn. Code that runs for long is moved aside, see `slice`.
 
 mod act;
+mod branch;
 mod calls;
+mod catch;
 mod data;
 mod frame;
+mod methods;
+mod more;
+mod parts;
 mod run;
+mod slice;
+mod undo;
 mod values;
 
 pub use frame::{Frame, Question, WorkRef};
-
-use std::time::{Duration, Instant};
+pub use slice::{Limits, Watch};
+pub use undo::{OldRow, Undo};
 
 use crate::program::{Code, KEY_SLOT, Program, START_SLOT};
-use crate::store::{Fault, json};
+use crate::store::Fault;
 use crate::value::Value;
 use crate::work::{Desk, Spare};
 
-const STEPS: u64 = 2_000_000;
-const TIME: Duration = Duration::from_secs(1);
 /// Keeps saved values far below the nesting that the reader of saved values accepts.
 const MAX_DEPTH: usize = 24;
-const MAX_FRAME: usize = 8_000_000;
+/// How much one value may hold: items, or 16 letters of a text.
+const MAX_PARTS: usize = 4_000_000;
+const TOO_MUCH: &str = "This value is too large";
+const TOO_DEEP: &str = "This value has too many levels";
 
 /// Who runs the code, for data, rules and what it asks for.
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +41,13 @@ pub struct Who<'a> {
     pub work: Option<i64>,
     pub event: Option<i64>,
     pub turn: i64,
+}
+
+impl Who<'_> {
+    /// Whose changes are noted: a piece of work, or the cases of an event.
+    pub fn owner(&self) -> i64 {
+        self.work.unwrap_or_else(|| -self.event.unwrap_or(0))
+    }
 }
 
 /// How `count` counts.
@@ -61,6 +75,10 @@ pub enum End {
     Wait(i64),
     /// The code cancelled the work it is in.
     Cancelled,
+    /// It has run long enough for now, and its turn goes on later.
+    Moved,
+    /// It waits for its branches, which are work of their own.
+    Branches,
 }
 
 pub struct Turn<'a> {
@@ -76,8 +94,9 @@ pub struct Turn<'a> {
     pub handled: bool,
     /// Names that may have become free or have new work.
     pub touched: Vec<String>,
-    steps: u64,
-    since: Instant,
+    /// Changes that are not in the file yet, with their numbers.
+    notes: Vec<(i64, Undo)>,
+    clock: slice::Clock,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -98,6 +117,7 @@ fn weigh(v: &Value) -> (usize, usize) {
         Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => (1 + s.len() / 16, 1),
         Value::List(items) | Value::Context(items) => many(&mut items.iter()),
         Value::Record(fields) => many(&mut fields.iter().map(|(_, v)| v)),
+        Value::Map(items) => many(&mut items.iter().flat_map(|(k, v)| [k, v])),
         Value::Variant(_, Some(v)) => many(&mut std::iter::once(&**v)),
         _ => (1, 1),
     }
@@ -124,14 +144,18 @@ impl<'a> Turn<'a> {
             ends: None,
             handled: false,
             touched: Vec::new(),
-            steps: 0,
-            since: Instant::now(),
+            notes: Vec::new(),
+            clock: slice::Clock::new(),
         }
     }
 
     /// Runs a condition, a key or a role to its end and gives its value.
     pub fn eval(&mut self, code: &Code, frame: &mut Frame) -> Res<Value> {
-        match self.run(code, frame)? {
+        // This may be called in the middle of work, which then cannot be moved aside.
+        let outer = std::mem::replace(&mut self.clock.inside, true);
+        let end = self.run(code, frame);
+        self.clock.inside = outer;
+        match end? {
             End::Done => Ok(frame.result()),
             _ => error("A condition tried to pause"),
         }
@@ -147,18 +171,6 @@ impl<'a> Turn<'a> {
         }
     }
 
-    fn spend(&mut self, n: usize) -> Res<()> {
-        let before = self.steps;
-        self.steps += n as u64;
-        if self.steps > STEPS {
-            return error("This turn did too much. A turn must be short");
-        }
-        if before / 256 != self.steps / 256 && self.since.elapsed() > TIME {
-            return error("This turn took longer than one second");
-        }
-        Ok(())
-    }
-
     fn who(&self) -> Res<Who<'a>> {
         match self.who {
             Some(w) => Ok(w),
@@ -172,24 +184,6 @@ impl<'a> Turn<'a> {
             turn: Some(who.turn),
             event: who.event,
         })
-    }
-
-    fn checked(&mut self, v: Value) -> Res<Value> {
-        let (parts, depth) = weigh(&v);
-        self.spend(parts)?;
-        if depth > MAX_DEPTH {
-            return error("This value has too many levels");
-        }
-        Ok(v)
-    }
-
-    /// The saved form of a paused frame, if it is not too large.
-    pub fn save(&self, frame: &Frame) -> Res<String> {
-        let text = json(frame);
-        if text.len() > MAX_FRAME {
-            return error("This work holds too much to be saved");
-        }
-        Ok(text)
     }
 
     fn is_cancelled(&self, work: i64) -> Res<bool> {

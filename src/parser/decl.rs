@@ -42,7 +42,9 @@ impl Parser {
             Some("keep") => {
                 self.next();
                 self.need_word("history")?;
-                self.time()?;
+                if !self.eat_word("forever") {
+                    self.time()?;
+                }
                 file.history.push(span.to(self.last_span()));
             }
             Some("model") => {
@@ -64,6 +66,19 @@ impl Parser {
                 let r = self.rule()?;
                 file.forbids.push(r);
             }
+            Some("import") => file.imports.push(self.import()?),
+            Some("type") => {
+                let t = self.type_decl()?;
+                file.types.push(t);
+            }
+            Some("fn") => {
+                let f = self.fun()?;
+                file.fns.push(f);
+            }
+            Some("part") => {
+                let p = self.part()?;
+                file.parts.push(p);
+            }
             Some("allow") => {
                 return self.error(
                     Diag::new(span, "`allow` can only be written inside an agent")
@@ -71,8 +86,9 @@ impl Parser {
                 );
             }
             _ => {
-                return self
-                    .unexpected("`use`, `keep history`, `model`, `data`, `forbid` or `agent`");
+                return self.unexpected(
+                    "`import`, `use`, `model`, `data`, `type`, `fn`, `forbid`, `part` or `agent`",
+                );
             }
         }
         Ok(())
@@ -162,14 +178,25 @@ impl Parser {
     pub(super) fn type_name(&mut self) -> Res<TypeName> {
         self.deeper(|p| {
             let name = p.name("a type, such as `Text`")?;
-            let of = if p.eat("<") {
-                let inner = p.type_name()?;
+            let mut of = Vec::new();
+            if p.eat("<") {
+                of.push(p.type_name()?);
+                while p.eat(",") {
+                    of.push(p.type_name()?);
+                }
                 p.need(">")?;
-                Some(Box::new(inner))
-            } else {
-                None
-            };
-            Ok(TypeName { name, of })
+            }
+            let mut ty = TypeName { name, of };
+            // `Text?` is a short form of `Option<Text>`.
+            while p.is("?") {
+                let name = Name {
+                    text: "Option".into(),
+                    span: ty.name.span.to(p.span()),
+                };
+                p.next();
+                ty = TypeName { name, of: vec![ty] };
+            }
+            Ok(ty)
         })
     }
 
@@ -205,11 +232,19 @@ impl Parser {
                 self.time()?;
             }
         }
+        let mut fns = Vec::new();
+        if self.eat("{") {
+            while self.is_word("fn") {
+                fns.push(self.fun()?);
+            }
+            self.need("}")?;
+        }
         Ok(Data {
             name,
             fields,
             writers,
             has_keep,
+            fns,
         })
     }
 

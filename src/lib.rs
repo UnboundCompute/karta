@@ -7,6 +7,7 @@ pub mod ast;
 pub mod check;
 pub mod diag;
 pub mod http;
+mod import;
 pub mod lexer;
 pub mod model;
 pub mod parser;

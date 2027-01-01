@@ -7,33 +7,6 @@ use crate::value::{Type, Value};
 use crate::{ast, program};
 
 impl Checker<'_> {
-    /// One event goes to one agent. Two kinds of agent may only receive the same event when
-    /// their conditions compare the same field with different fixed values.
-    pub(super) fn overlaps(&mut self, file: &File) {
-        for (i, a) in file.agents.iter().enumerate() {
-            for b in &file.agents[i + 1..] {
-                for ra in &a.routes {
-                    for rb in &b.routes {
-                        if ra.pattern.event.text == rb.pattern.event.text
-                            && !fixed_values(ra).iter().any(|(f, v)| {
-                                fixed_values(rb).iter().any(|(g, w)| f == g && v != w)
-                            })
-                        {
-                            self.wrong_hint(
-                                rb.span,
-                                format!(
-                                    "`{}` and `{}` could both receive the same `{}`",
-                                    a.name.text, b.name.text, ra.pattern.event.text
-                                ),
-                                "Compare the same field with a different fixed text in each. Sending one event to several agents is not supported yet",
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     pub(super) fn route(&mut self, r: &ast::Route) -> program::Route {
         let what = "The condition of `receives`";
         let ty = event_type(&r.pattern.event.text);
@@ -151,7 +124,7 @@ impl Checker<'_> {
             inputs,
             cond,
             text: self.source.text[r.span.start..r.span.end].to_string(),
-            line: self.source.line_col(r.span.start).0,
+            line: self.line(r.span.start),
         }
     }
 }
@@ -173,10 +146,14 @@ fn is_name(e: &Expr, name: &str) -> bool {
 fn mentions(e: &Expr, name: &str) -> bool {
     match &e.kind {
         ExprKind::Name(n) => n == name,
-        ExprKind::Int(_) | ExprKind::Bool(_) => false,
+        ExprKind::Int(_) | ExprKind::Decimal(_) | ExprKind::Bool(_) => false,
+        ExprKind::Map(ps) => ps
+            .iter()
+            .any(|(k, v)| mentions(k, name) || mentions(v, name)),
+        ExprKind::Index(a, b) | ExprKind::Range(a, b) => mentions(a, name) || mentions(b, name),
         ExprKind::Text(ps) => ps
             .iter()
-            .any(|p| matches!(p, Part::Value(e) if mentions(e, name))),
+            .any(|p| matches!(p, Piece::Value(e) if mentions(e, name))),
         ExprKind::List(es) => es.iter().any(|e| mentions(e, name)),
         ExprKind::Record(fs) => fs.iter().any(|(_, e)| mentions(e, name)),
         ExprKind::Field(e, _) | ExprKind::Lambda(_, e) => mentions(e, name),
@@ -186,8 +163,19 @@ fn mentions(e: &Expr, name: &str) -> bool {
             mentions(f, name) || args.iter().any(|a| mentions(&a.value, name))
         }
         // Not worth following: a key found inside these would be an error anyway.
-        ExprKind::Think(..) | ExprKind::Match(..) => true,
+        ExprKind::Think(..) | ExprKind::Match(..) | ExprKind::Parallel(..) => true,
     }
+}
+
+/// Two routes never take the same event if they compare the same field with different fixed
+/// values.
+pub(super) fn differ(a: Option<&ast::Route>, b: Option<&ast::Route>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    let b = fixed_values(b);
+    let mut a = fixed_values(a).into_iter();
+    a.any(|(f, v)| b.iter().any(|(g, w)| f == *g && v != *w))
 }
 
 /// The fields that a route compares with a fixed text.
@@ -203,7 +191,7 @@ fn fixed_values(r: &ast::Route) -> Vec<(String, String)> {
     };
     let fixed = |e: &Expr| match &e.kind {
         ExprKind::Text(ps) => match ps.as_slice() {
-            [Part::Plain(s)] => Some(s.clone()),
+            [Piece::Plain(s)] => Some(s.clone()),
             [] => Some(String::new()),
             _ => None,
         },

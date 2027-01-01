@@ -1,0 +1,211 @@
+//! How long code may run at a time, and what is kept of a turn that is not over.
+//!
+//! All agents share one engine. Code that runs for long is saved in the middle of its turn and
+//! moved aside, so that others get their turn in between.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use super::frame::Frame;
+use super::{End, MAX_PARTS, Res, TOO_DEEP, TOO_MUCH, Turn, error, weigh};
+use crate::store::{EngineError, Fault, json};
+use crate::value::Value;
+
+/// Limits of one turn. Without one, a turn may run as long as it wants.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Limits {
+    pub turn_steps: Option<u64>,
+    pub turn_time: Option<Duration>,
+}
+
+/// Who may end or limit code that runs.
+#[derive(Clone, Copy)]
+pub struct Watch<'a> {
+    pub limits: Limits,
+    pub stop: &'a AtomicBool,
+}
+
+const SLICE: Duration = Duration::from_millis(20);
+/// Saving takes time too. So a large frame runs longer before it is saved again.
+const BYTES_PER_MS: usize = 50_000;
+const MAX_FRAME: usize = 32_000_000;
+
+/// A turn that was moved aside before its end.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Open {
+    /// The number of the turn.
+    pub turn: i64,
+    /// The number of the first change in it.
+    pub changes: i64,
+    touched: Vec<String>,
+    handled: bool,
+    steps: u64,
+    ms: u64,
+}
+
+pub(super) struct Clock {
+    steps: u64,
+    /// Time used by earlier parts of this turn.
+    before: Duration,
+    since: Instant,
+    slice: Duration,
+    /// This part has run long enough.
+    pub(super) late: bool,
+    /// Inside something that cannot be saved.
+    pub(super) inside: bool,
+    /// The number of the first change in this turn.
+    changes: i64,
+}
+
+impl Clock {
+    pub(super) fn new() -> Clock {
+        Clock {
+            steps: 0,
+            before: Duration::ZERO,
+            since: Instant::now(),
+            slice: SLICE,
+            late: false,
+            inside: true,
+            changes: 0,
+        }
+    }
+}
+
+impl Frame {
+    /// The turn that this frame is in the middle of, if it was moved aside.
+    pub fn open(&self) -> Option<&Open> {
+        self.turn.as_ref()
+    }
+}
+
+impl<'a> Turn<'a> {
+    /// Runs work or a case, which can be moved aside. `bytes` is the size of its saved frame.
+    pub fn run_part(
+        &mut self,
+        main: &crate::program::Code,
+        f: &mut Frame,
+        bytes: usize,
+    ) -> Res<End> {
+        if let Some(open) = &f.turn {
+            self.clock.steps = open.steps;
+            self.clock.before = Duration::from_millis(open.ms);
+            self.handled = open.handled;
+            self.touched.clone_from(&open.touched);
+            self.clock.changes = open.changes;
+        } else {
+            self.clock.changes = f.changes;
+        }
+        self.clock.slice = SLICE + Duration::from_millis((bytes / BYTES_PER_MS) as u64);
+        self.clock.inside = false;
+        let end = self.run(main, f)?;
+        self.clock.inside = true;
+        self.close(f, &end)?;
+        Ok(end)
+    }
+
+    /// Nothing that an unfinished turn asked for may happen yet, as it may still fail.
+    fn close(&mut self, f: &mut Frame, end: &End) -> Res<()> {
+        let who = self.who()?;
+        let moved = *end == End::Moved;
+        let over = matches!(end, End::Done | End::Cancelled);
+        if moved || (f.may_go_back() && (!over || f.keep)) {
+            self.write_notes(f)?;
+        } else {
+            self.notes.clear();
+            if std::mem::take(&mut f.noted) {
+                self.desk.forget(who.owner())?;
+            }
+        }
+        if moved || f.turn.is_some() {
+            self.hold(who.turn, moved)?;
+        }
+        f.turn = moved.then(|| Open {
+            turn: who.turn,
+            changes: self.clock.changes,
+            touched: std::mem::take(&mut self.touched),
+            handled: self.handled,
+            steps: self.clock.steps,
+            ms: u64::try_from((self.clock.before + self.clock.since.elapsed()).as_millis())
+                .unwrap_or(u64::MAX),
+        });
+        Ok(())
+    }
+
+    fn hold(&self, turn: i64, held: bool) -> Res<()> {
+        let (asked, queued) = if held {
+            (("asked", "held"), ("queued", "held"))
+        } else {
+            (("held", "asked"), ("held", "queued"))
+        };
+        for (sql, (from, to)) in [
+            (
+                "UPDATE actions SET state = ?3 WHERE turn = ?1 AND state = ?2",
+                asked,
+            ),
+            (
+                "UPDATE work SET state = ?3 WHERE turn = ?1 AND state = ?2 AND NOT is_on",
+                queued,
+            ),
+        ] {
+            let mut stmt = self.desk.tx.prepare_cached(sql)?;
+            stmt.execute(rusqlite::params![turn, from, to])?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn spend(&mut self, n: usize) -> Res<()> {
+        let (c, watch) = (&mut self.clock, &self.desk.watch);
+        let before = c.steps;
+        c.steps += n as u64;
+        if watch.limits.turn_steps.is_some_and(|max| c.steps > max) {
+            return error("This turn did too much. The limit is `turn_steps` in config.yaml");
+        }
+        if before / 256 == c.steps / 256 {
+            return Ok(());
+        }
+        let time = c.since.elapsed();
+        if watch
+            .limits
+            .turn_time
+            .is_some_and(|max| c.before + time > max)
+        {
+            return error("This turn took too long. The limit is `turn_time` in config.yaml");
+        }
+        if time > c.slice {
+            c.late = true;
+            if watch.stop.load(Ordering::Relaxed) {
+                return Err(Fault::Engine(EngineError::Stopped));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn checked(&mut self, v: Value) -> Res<Value> {
+        let (parts, depth) = weigh(&v);
+        self.fits(parts)?;
+        if depth > super::MAX_DEPTH {
+            return error(TOO_DEEP);
+        }
+        Ok(v)
+    }
+
+    /// One value must not fill the memory of the machine.
+    pub(super) fn fits(&mut self, parts: usize) -> Res<()> {
+        self.spend(parts)?;
+        if parts > MAX_PARTS {
+            return error(TOO_MUCH);
+        }
+        Ok(())
+    }
+
+    /// The saved form of a paused frame, if it is not too large.
+    pub fn save(&self, frame: &Frame) -> Res<String> {
+        let text = json(frame);
+        if text.len() > MAX_FRAME {
+            return error("This work holds too much to be saved");
+        }
+        Ok(text)
+    }
+}

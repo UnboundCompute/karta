@@ -30,7 +30,7 @@ impl Parser {
     }
 
     /// Gives the statement and its depth.
-    fn stmt(&mut self) -> Res<(Stmt, usize)> {
+    pub(super) fn stmt(&mut self) -> Res<(Stmt, usize)> {
         let span = self.span();
         let done = |p: &Self, kind, depth| {
             Ok((
@@ -50,6 +50,10 @@ impl Parser {
             "let" | "var" => {
                 self.next();
                 let name = self.name("a name")?;
+                let ty = match self.eat(":") {
+                    true => Some(self.type_name()?),
+                    false => None,
+                };
                 self.need("=")?;
                 let value = self.expr()?;
                 let d = value.depth;
@@ -58,6 +62,7 @@ impl Parser {
                     self,
                     StmtKind::Let {
                         name,
+                        ty,
                         mutable,
                         value,
                     },
@@ -67,25 +72,11 @@ impl Parser {
             "if" => {
                 self.next();
                 if self.is_word("let") {
-                    let span = self.span();
-                    return self.error(
-                        Diag::new(span, "`if let` is not supported yet").hint("Use `match`"),
-                    );
+                    return self.if_let(span);
                 }
                 let cond = self.expr()?;
                 let then = self.block()?;
-                let mut other = None;
-                if self.eat_word("else") {
-                    other = Some(if self.is_word("if") {
-                        let (inner, d) = self.deeper(|p| p.stmt())?;
-                        Block {
-                            stmts: vec![inner],
-                            depth: d + 1,
-                        }
-                    } else {
-                        self.block()?
-                    });
-                }
+                let other = self.other()?;
                 let d = cond
                     .depth
                     .max(then.depth)
@@ -101,28 +92,28 @@ impl Parser {
                 let name = self.name("a name for each item")?;
                 self.need_word("in")?;
                 let list = self.expr()?;
-                if self.is("..") {
-                    let span = self.span();
-                    return self.error(
-                        Diag::new(span, "Ranges are not supported yet")
-                            .hint("Loop over a list, such as `[1, 2, 3]`"),
-                    );
-                }
+                let list = if self.eat("..") {
+                    let end = self.expr()?;
+                    let (s, d) = (list.span.to(end.span), list.depth.max(end.depth));
+                    self.make(ExprKind::Range(Box::new(list), Box::new(end)), s, d)?
+                } else {
+                    list
+                };
                 let body = self.block()?;
                 let d = list.depth.max(body.depth) + 1;
                 done(self, StmtKind::For { name, list, body }, d)
             }
             "return" => {
                 self.next();
-                if !self.is("}") && !self.token().fresh {
-                    let span = self.span();
-                    return self.error(Diag::new(
-                        span,
-                        "`return` here takes no value and must end its line",
-                    ));
-                }
-                done(self, StmtKind::Return, 0)
+                let value = if self.is("}") || self.token().fresh {
+                    None
+                } else {
+                    Some(self.expr()?)
+                };
+                let d = value.as_ref().map_or(0, |v| v.depth);
+                done(self, StmtKind::Return(value), d)
             }
+            "while" | "break" | "continue" | "fail" | "try" => self.flow(&word, span),
             "wait" => {
                 self.next();
                 if !self.is_word("for") {
@@ -188,16 +179,12 @@ impl Parser {
                 done(self, StmtKind::Do { name, args }, d)
             }
             _ => {
-                if self.ahead_is(1, "=") {
-                    let name = self.name("a name")?;
-                    self.next();
-                    let value = self.expr()?;
-                    let d = value.depth;
-                    return done(self, StmtKind::Assign { name, value }, d);
-                }
                 let e = self.expr()?;
                 if self.is_word("later") {
                     return self.unexpected("the end of this line");
+                }
+                if let Some(op) = self.assigns() {
+                    return self.assign(e, op, span);
                 }
                 let d = e.depth;
                 done(self, StmtKind::Expr(e), d)

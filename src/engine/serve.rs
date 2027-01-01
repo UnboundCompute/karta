@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::group::After;
 use super::{Engine, Idle, MINUTE, Msg, Res};
+use crate::store::EngineError;
 
 /// Each part of a group ends after this many steps or this much time, whichever is first. So
 /// no part can keep the others waiting, and a caller is not kept waiting for long.
@@ -33,8 +34,10 @@ impl Engine {
     pub(super) fn serve(&self, from: &Receiver<Msg>) -> Res<()> {
         let mut waiting: Vec<Sender<Idle>> = Vec::new();
         loop {
-            let Some(busy) = self.fill(from, &mut waiting)? else {
-                return self.save();
+            let busy = match self.fill(from, &mut waiting) {
+                Ok(Some(busy)) => busy,
+                Ok(None) | Err(EngineError::Stopped) => return self.save(),
+                Err(e) => return Err(e),
             };
             self.save()?;
             self.start_thinks()?;
@@ -77,6 +80,7 @@ impl Engine {
         busy |= events()?;
         // Each of these is tried, so that none can keep the others from running.
         busy |= repeat(STEPS, PART, || self.step_timers())?;
+        busy |= self.step_moved_case()?;
         busy |= repeat(STEPS, PART, || self.step_work())?;
         let Some(more) = self.take_in(from, waiting)? else {
             return Ok(None);

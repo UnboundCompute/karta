@@ -1,13 +1,17 @@
 //! One agent: its role, cases, handlers and work.
 
+use super::fns::Todo;
+use super::whole::{self, Whole};
 use super::{AgentInfo, Checker, Place, event_type};
 use crate::ast::*;
 use crate::program::*;
 use crate::value::{Type, Value};
 use crate::{ast, program, prompt};
 
-impl Checker<'_> {
-    pub(super) fn agent(&mut self, a: &ast::Agent) -> AgentDef {
+impl<'a> Checker<'a> {
+    pub(super) fn agent(&mut self, w: &Whole<'a>, todo: &[Todo<'a>]) -> AgentDef {
+        let a = w.decl;
+        self.home.clone_from(&a.name.text);
         let key_type = self.type_of(&a.key.1);
         if !matches!(key_type, Type::Person | Type::Id | Type::Text | Type::Any) {
             self.wrong(
@@ -16,45 +20,25 @@ impl Checker<'_> {
             );
         }
         self.free_name(&a.key.0);
-        // The starting event is known for the agent's whole life only if there is one way to
-        // start, and that way is not repeated.
-        let starts: Vec<&ast::Route> = a
-            .routes
-            .iter()
-            .filter(|r| r.kind != RouteKind::Receives)
-            .collect();
-        let start = match starts.as_slice() {
-            [r] if r.kind == RouteKind::StartsOn => r
-                .pattern
-                .bind
-                .clone()
-                .map(|n| (n, event_type(&r.pattern.event.text))),
-            _ => None,
-        };
-        if starts.is_empty() {
-            self.wrong_hint(
-                a.name.span,
-                format!("Nothing ever starts `{}`", a.name.text),
-                "Add a line with `starts on` or `starts and receives`",
-            );
-        }
-        let handler_names = a.ons.iter().filter_map(|o| o.name.as_ref()).map(|n| &n.0);
+        let handler_names = w.ons.iter().filter_map(|(_, o)| o.name.as_ref());
+        let handler_names = handler_names.map(|n| &n.0);
         for n in handler_names.clone() {
             self.free_name(n);
         }
-        self.unique(a.works.iter().map(|w| &w.name));
+        let callable = w.works.iter().map(|(_, w)| &w.name);
+        self.unique(callable.chain(w.fns.iter().map(|(_, f)| &f.name)));
         let mut works = Vec::new();
-        for w in &a.works {
+        for (_, w) in &w.works {
             self.free_name(&w.name);
             self.unique(w.params.iter().map(|(n, _)| n));
             let types = w.params.iter().map(|(_, t)| self.type_of(t)).collect();
             works.push((w.name.text.clone(), types));
         }
         let work_names = handler_names
-            .chain(a.works.iter().map(|w| &w.name))
+            .chain(w.works.iter().map(|(_, w)| &w.name))
             .map(|n| n.text.clone())
             .collect();
-        if let [_, again, ..] = a.roles.as_slice() {
+        if let [_, (_, again), ..] = w.roles.as_slice() {
             let span = match again {
                 Role::Text(e) => e.span,
                 Role::File { path_span, .. } => *path_span,
@@ -64,69 +48,56 @@ impl Checker<'_> {
         self.agent = Some(AgentInfo {
             name: a.name.text.clone(),
             key: (a.key.0.text.clone(), key_type.clone()),
-            start,
+            start: self.start(w),
             has_model: a.model.is_some(),
-            has_role: !a.roles.is_empty(),
-            allowed: a
-                .rules
-                .iter()
-                .filter(|r| r.allow)
-                .map(|r| r.action.text.clone())
-                .collect(),
+            has_role: !w.roles.is_empty(),
             works,
             work_names,
         });
-        self.agent_events(a);
-        let routes = a.routes.iter().map(|r| self.route(r)).collect();
-        let role = a.roles.first().map(|r| self.role(r));
-        let rules = a.rules.iter().map(|r| self.rule(r)).collect();
-        let cases = a.cases.iter().map(|c| self.case(c)).collect();
-        let ons = a
-            .ons
-            .iter()
-            .enumerate()
-            .map(|(i, o)| self.on(i, o))
-            .collect();
-        let works = a.works.iter().map(|w| self.work(w)).collect();
-        self.agent = None;
-        AgentDef {
+        self.agent_events(w);
+        for t in todo {
+            self.compile_fn(t);
+        }
+        let mut routes: Vec<program::Route> = Vec::new();
+        for (key, r) in &w.routes {
+            self.key_as(key);
+            routes.push(self.route(r));
+        }
+        routes.extend(w.by_default().map(whole::default_route));
+        let role = w.roles.first().map(|(key, r)| {
+            self.key_as(key);
+            self.role(r)
+        });
+        let mut def = AgentDef {
             name: a.name.text.clone(),
             key: (a.key.0.text.clone(), key_type),
             model: a.model.as_ref().map(|m| m.text.clone()),
             routes,
             role,
-            rules,
-            cases,
-            ons,
-            works,
-        }
-    }
-
-    fn agent_events(&mut self, a: &ast::Agent) {
-        let patterns = || {
-            let cases = a.cases.iter().map(|c| &c.pattern);
-            cases.chain(a.ons.iter().map(|o| &o.pattern))
+            rules: Vec::new(),
+            cases: Vec::new(),
+            ons: Vec::new(),
+            works: Vec::new(),
         };
-        for r in &a.routes {
-            let e = &r.pattern.event;
-            if self.event(e) && !patterns().any(|p| p.event.text == e.text) {
-                self.wrong_hint(
-                    e.span,
-                    format!("Nothing in `{}` handles `{}`", a.name.text, e.text),
-                    format!("Add a `case {0}(...)` or an `on {0}(...)`", e.text),
-                );
-            }
+        for (key, r) in &w.rules {
+            self.key_as(key);
+            def.rules.push(self.rule(r));
         }
-        for p in patterns() {
-            let e = &p.event;
-            if self.event(e) && !a.routes.iter().any(|r| r.pattern.event.text == e.text) {
-                self.wrong_hint(
-                    e.span,
-                    format!("`{}` does not receive `{}`", a.name.text, e.text),
-                    format!("Add a line `receives {}(...) if ...`", e.text),
-                );
-            }
+        for (key, c) in &w.cases {
+            self.key_as(key);
+            def.cases.push(self.case(c));
         }
+        for (i, (key, o)) in w.ons.iter().enumerate() {
+            self.key_as(key);
+            def.ons.push(self.on(i, o));
+        }
+        for (key, w) in &w.works {
+            self.key_as(key);
+            def.works.push(self.work(w));
+        }
+        self.agent = None;
+        self.home.clear();
+        def
     }
 
     fn role(&mut self, r: &Role) -> Code {
@@ -139,7 +110,8 @@ impl Checker<'_> {
                 values,
             } => {
                 self.unique(values.iter().map(|(n, _)| n));
-                let pieces = prompt::load(self.folder, path).and_then(|t| prompt::split(&t));
+                let pieces = prompt::load(self.folder, &self.path(path_span.start, path))
+                    .and_then(|t| prompt::split(&t));
                 let pieces = match pieces {
                     Ok(p) => p,
                     Err(message) => {
@@ -199,7 +171,7 @@ impl Checker<'_> {
             event: c.pattern.event.text.clone(),
             code: self.finish(),
             text: self.source.text[c.span.start..c.span.end].to_string(),
-            line: self.source.line_col(c.span.start).0,
+            line: self.line(c.span.start),
         }
     }
 

@@ -3,6 +3,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::frame::Frame;
+use super::undo::{OldRow, Undo};
 use super::{Res, Turn, error, weigh};
 use crate::program::DataOp;
 use crate::store::{json, unjson};
@@ -97,20 +98,27 @@ impl<'a> Turn<'a> {
                 let who = self.who()?;
                 let values = f.pop_many(def.fields.len())?;
                 let key = def.key.and_then(|k| values.get(k)).map(json);
+                let mut old = None;
                 if let Some(key) = &key {
-                    let old: Option<(i64, Option<i64>)> = tx
+                    let row: Option<OldRow> = tx
                         .prepare_cached(
-                            "SELECT seq, work FROM data
+                            "SELECT seq, key, row, work, at FROM data
                              WHERE name = ?1 AND agent = ?2 AND key = ?3",
                         )?
                         .query_row(params![def.name, owner, key], |r| {
-                            Ok((r.get(0)?, r.get(1)?))
+                            Ok(OldRow {
+                                seq: r.get(0)?,
+                                key: r.get(1)?,
+                                row: r.get(2)?,
+                                work: r.get(3)?,
+                                at: r.get(4)?,
+                            })
                         })
                         .optional()?;
                     let read = f.reads.get(&one(key)).max(f.reads.get(&whole));
-                    if let (Some((seq, by)), Some(read)) = (old, read)
-                        && seq > *read
-                        && (by.is_none() || by != who.work)
+                    if let (Some(row), Some(read)) = (&row, read)
+                        && row.seq > *read
+                        && (row.work.is_none() || row.work != who.work)
                     {
                         let name = def.name.rsplit('.').next().unwrap_or_default();
                         return error(format!(
@@ -121,6 +129,7 @@ impl<'a> Turn<'a> {
                         "DELETE FROM data WHERE name = ?1 AND agent = ?2 AND key = ?3",
                     )?
                     .execute(params![def.name, owner, key])?;
+                    old = row;
                 }
                 let row = json(&values);
                 self.spend(16 + row.len() / 16)?;
@@ -136,6 +145,13 @@ impl<'a> Turn<'a> {
                     who.work,
                     self.desk.now
                 ])?;
+                let what = Undo::Data {
+                    name: def.name.clone(),
+                    agent: owner,
+                    new: Some(tx.last_insert_rowid()),
+                    old,
+                };
+                self.changed(f, what);
                 f.push(Value::Unit);
             }
         }

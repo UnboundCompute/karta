@@ -1,5 +1,6 @@
 //! Calls by name: actions, `think` and `count`.
 
+use super::fns::does;
 use super::words::{a, plural};
 use super::{Checker, Place, action_inputs};
 use crate::ast::*;
@@ -33,6 +34,10 @@ impl Checker<'_> {
         }
         match &f.kind {
             ExprKind::Field(of, name) => {
+                if let Some(t) = self.named_type(of) {
+                    let t = self.variant(name.span, Some(t), &name.text, Some(args));
+                    return t.unwrap_or(Type::Any);
+                }
                 if let Some(table) = self.as_data(of) {
                     return self.data_call(table, of, name, args);
                 }
@@ -74,11 +79,46 @@ impl Checker<'_> {
                     self.op(Op::Some);
                     Type::option(t)
                 }
-                "new_id" | "min" | "max" => {
+                "min" | "max" if args.len() > 1 => {
+                    let args = self.plain(args);
+                    let mut ty = Type::Any;
+                    for e in &args {
+                        let t = self.value(e);
+                        self.combine(BinOp::Lt, &t, &ty, e.span);
+                        ty = match t {
+                            Type::Decimal => t,
+                            t => ty.join(t),
+                        };
+                    }
+                    self.op(Op::List(args.len()));
+                    self.op(Op::Method(n.clone(), 0));
+                    self.op(Op::Try);
+                    ty
+                }
+                "min" | "max" => {
+                    self.op(Op::Const(Value::Unit));
+                    self.wrong_hint(
+                        f.span,
+                        format!("`{n}` needs at least two values"),
+                        format!("The {n} of a list is `list.{n}`"),
+                    )
+                }
+                "new_id" => {
                     self.op(Op::Const(Value::Unit));
                     self.wrong(f.span, format!("`{n}` is not supported yet"))
                 }
                 _ => {
+                    if let Some(func) = self.find_fn(n) {
+                        let params = self.fns[func].params.clone();
+                        self.fill(f.span, n, &params, args);
+                        return self.call_fn(f.span, func);
+                    }
+                    if let Some(t) = self.make(f.span, n, args) {
+                        return t;
+                    }
+                    if let Some(t) = self.variant(f.span, None, n, Some(args)) {
+                        return t;
+                    }
                     self.op(Op::Const(Value::Unit));
                     if self.find_data(n).is_some() || self.used.contains(n) {
                         return self.wrong(f.span, format!("`{n}` cannot be called"));
@@ -119,18 +159,11 @@ impl Checker<'_> {
         let inputs = action_inputs(name).unwrap_or_default();
         if !self.used.contains(name) {
             self.unknown(f.span, name, "action");
-        } else if !self
-            .agent
-            .as_ref()
-            .is_some_and(|a| a.allowed.contains(name))
-        {
-            self.wrong_hint(
-                f.span,
-                format!("Nothing allows this agent to `{name}`"),
-                format!("Add a rule such as `allow {name}(to, _) if ...` to the agent"),
-            );
         }
-        if read && self.place == Place::Case && self.lambda == 0 {
+        if read {
+            self.notes(does::PAUSE);
+        }
+        if read && self.place == Place::Case {
             self.wrong_hint(
                 f.span,
                 format!("A case cannot pause, so it cannot use the result of `{name}`"),
@@ -164,6 +197,7 @@ impl Checker<'_> {
 
     pub(super) fn think(&mut self, span: Span, ty: &TypeName, args: &[Arg]) -> Type {
         self.pauses(span, "think");
+        self.notes(does::THINK);
         if self.agent.as_ref().is_some_and(|a| !a.has_model) {
             self.wrong_hint(
                 span,
@@ -206,6 +240,7 @@ impl Checker<'_> {
     }
 
     fn count(&mut self, span: Span, args: &[Arg]) -> Type {
+        self.notes(does::DATA);
         if let Place::Plain(what) = self.place {
             self.wrong(span, format!("{what} cannot use `count`"));
         }

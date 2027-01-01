@@ -1,0 +1,92 @@
+//! Failures: who handles one, and what is taken back first.
+
+use serde::{Deserialize, Serialize};
+
+use super::frame::Frame;
+use super::undo::Undo;
+use super::{Res, Turn, error};
+use crate::value::Value;
+
+/// A `try` that is open.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Mark {
+    /// Where its `except` begins.
+    to: usize,
+    /// How much was on the stack.
+    depth: usize,
+    /// The number that the next change had.
+    changes: i64,
+}
+
+impl Frame {
+    /// Code may still go back to a place before now.
+    pub(super) fn may_go_back(&self) -> bool {
+        let open = |c: &super::frame::Call| !c.tries.is_empty() || c.guard.is_some();
+        self.keep || open(&self.now) || self.callers.iter().any(open)
+    }
+}
+
+impl<'a> Turn<'a> {
+    /// Calls a function on top of the work that is paused or running, for the engine itself.
+    /// The work goes on with `Done(value)` or `Failed(why)` on its stack, and never fails by
+    /// this call. What a failed call has changed is taken back.
+    pub fn call_guarded(&mut self, f: &mut Frame, func: usize, inputs: Vec<Value>) -> Res<()> {
+        self.call(f, func, inputs)?;
+        f.now.guard = Some(f.changes);
+        Ok(())
+    }
+
+    pub(super) fn open_try(&self, f: &mut Frame, to: usize) {
+        let (depth, changes) = (f.now.stack.len(), f.changes);
+        f.now.tries.push(Mark { to, depth, changes });
+    }
+
+    /// Finds the innermost place that handles this failure and makes the frame go on there.
+    /// Without one, the failure comes back.
+    pub(super) fn caught(&mut self, f: &mut Frame, why: String) -> Res<()> {
+        loop {
+            if let Some(m) = f.now.tries.pop() {
+                self.go_back(f, m.changes)?;
+                f.now.stack.truncate(m.depth);
+                f.now.pc = m.to;
+                f.push(Value::Record(vec![("why".into(), Value::Text(why))]));
+                return Ok(());
+            }
+            let guard = f.now.guard;
+            let Some(caller) = f.callers.pop() else {
+                return error(why);
+            };
+            f.now = caller;
+            if let Some(changes) = guard {
+                self.go_back(f, changes)?;
+                f.push(Value::variant("Failed", Some(Value::Text(why))));
+                return Ok(());
+            }
+        }
+    }
+
+    /// Takes back what this work has changed since its change number `from`.
+    fn go_back(&mut self, f: &mut Frame, from: i64) -> Res<()> {
+        let Ok(who) = self.who() else { return Ok(()) };
+        self.write_notes(f)?;
+        let names = self.desk.take_back(who.agent, who.owner(), from)?;
+        self.touched.extend(names);
+        f.changes = from;
+        Ok(())
+    }
+
+    /// Notes a change, so that it can be taken back. Saved only if the work pauses first.
+    pub(super) fn changed(&mut self, f: &mut Frame, what: Undo) {
+        self.notes.push((f.changes, what));
+        f.changes += 1;
+    }
+
+    pub(super) fn write_notes(&mut self, f: &mut Frame) -> Res<()> {
+        let owner = self.who()?.owner();
+        for (n, what) in std::mem::take(&mut self.notes) {
+            self.desk.note(owner, n, &what)?;
+            f.noted = true;
+        }
+        Ok(())
+    }
+}

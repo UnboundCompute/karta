@@ -7,8 +7,10 @@
 mod agent;
 mod decl;
 mod expr;
+mod flow;
 mod matching;
 mod stmt;
+mod types;
 mod words;
 
 pub use words::{TOP_WORDS, reserved, unit_ms, unsupported};
@@ -22,8 +24,9 @@ use expr::too_deep;
 const MAX_DEPTH: usize = 100;
 const MAX_ERRORS: usize = 30;
 
-pub fn parse(text: &str) -> (File, Vec<Diag>) {
-    let (tokens, errors) = lex(text);
+/// Reads one file, which stands in `text` from the place `from` to the end.
+pub fn parse(text: &str, from: usize) -> (File, Vec<Diag>) {
+    let (tokens, errors) = lex(text, from);
     let mut p = Parser {
         tokens,
         at: 0,
@@ -124,9 +127,12 @@ impl Parser {
 
     fn shown(&self) -> String {
         match &self.token().tok {
-            Tok::Word(_) | Tok::Int(_) if self.discreet => "something else".into(),
+            Tok::Word(_) | Tok::Int(_) | Tok::Decimal(_) if self.discreet => {
+                "something else".into()
+            }
             Tok::Word(w) => format!("`{w}`"),
             Tok::Int(n) => format!("`{n}`"),
+            Tok::Decimal(n) => format!("`{n}`"),
             Tok::Text(_) => "a text".into(),
             Tok::Sym(s) => format!("`{s}`"),
             Tok::End => "the end of the file".into(),

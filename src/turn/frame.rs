@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::catch::Mark;
+use super::slice::Open;
 use crate::program::{Code, FIRST_SLOT, KEY_SLOT, Program, START_SLOT};
 use crate::store::{EngineError, Fault, unjson};
 use crate::value::Value;
@@ -17,6 +19,19 @@ pub struct Frame {
     pub(super) callers: Vec<Call>,
     /// What this work has read, and how new the data was then. Used to find a `Conflict`.
     pub(super) reads: BTreeMap<String, i64>,
+    /// The number of its next change, as noted for `take_back`.
+    #[serde(default)]
+    pub(super) changes: i64,
+    /// Some of its changes are noted in the file.
+    #[serde(default)]
+    pub(super) noted: bool,
+    /// Keeps the notes of all its changes, also of turns that have ended. Whoever sets this
+    /// must call `Desk::take_back` or `Desk::forget` in the end.
+    #[serde(default)]
+    pub keep: bool,
+    /// Set while it is moved aside in the middle of a turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) turn: Option<Open>,
 }
 
 /// One call, with its place in its own code.
@@ -27,6 +42,13 @@ pub(super) struct Call {
     pub(super) pc: usize,
     pub(super) stack: Vec<Value>,
     pub(super) locals: Vec<Value>,
+    /// The `try`s it is in, the innermost last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) tries: Vec<Mark>,
+    /// The engine called it and wants a result also if it fails. Holds the number that the
+    /// next change had then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) guard: Option<i64>,
 }
 
 /// The form of frames before there were functions.
@@ -73,6 +95,7 @@ impl Frame {
                     pc: old.pc,
                     stack: old.stack,
                     locals: old.locals,
+                    ..Call::default()
                 },
                 reads: old.reads,
                 ..Frame::default()

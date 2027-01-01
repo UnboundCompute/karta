@@ -1,6 +1,8 @@
 //! Plain values: patterns, operators, fields and methods.
 
 use super::frame::Frame;
+use super::methods::method;
+use super::parts::compare;
 use super::{Res, error};
 use crate::ast::BinOp;
 use crate::program::Pat;
@@ -25,6 +27,9 @@ pub(super) fn matches(p: &Pat, v: Value, f: &mut Frame) -> bool {
                     (None, _) => true,
                 }
         }
+        (Pat::Parts(all), Value::Record(fields)) => {
+            all.len() == fields.len() && all.iter().zip(fields).all(|(p, (_, v))| matches(p, v, f))
+        }
         _ => false,
     }
 }
@@ -32,22 +37,34 @@ pub(super) fn matches(p: &Pat, v: Value, f: &mut Frame) -> bool {
 pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
     use BinOp::*;
     use Value as V;
-    let order = |a: &i64, b: &i64| match op {
-        Lt => Some(a < b),
-        Le => Some(a <= b),
-        Gt => Some(a > b),
-        Ge => Some(a >= b),
-        _ => None,
-    };
-    if let (V::Int(a), V::Int(b)) | (V::Duration(a), V::Duration(b)) | (V::Time(a), V::Time(b)) =
-        (&l, &r)
-        && let Some(b) = order(a, b)
+    if matches!(op, Lt | Le | Gt | Ge)
+        && let Some(o) = compare(&l, &r)
     {
-        return Ok(V::Bool(b));
+        return Ok(V::Bool(match op {
+            Lt => o.is_lt(),
+            Le => o.is_le(),
+            Gt => o.is_gt(),
+            _ => o.is_ge(),
+        }));
     }
+    let (l, r) = match (l, r) {
+        (V::Int(a), r @ V::Decimal(_)) => (V::Decimal(a.into()), r),
+        (l @ V::Decimal(_), V::Int(b)) => (l, V::Decimal(b.into())),
+        both => both,
+    };
     let done = match (op, l, r) {
         (Eq, l, r) => return Ok(V::Bool(l == r)),
         (Ne, l, r) => return Ok(V::Bool(l != r)),
+        (In, l, V::Map(m)) => return Ok(V::Bool(m.iter().any(|(k, _)| *k == l))),
+        (In, V::Text(a), V::Text(b)) => return Ok(V::Bool(b.contains(&a))),
+        (Div | Rem, V::Decimal(_), V::Decimal(b)) if b.is_zero() => {
+            return error("A number was divided by zero");
+        }
+        (Add, V::Decimal(a), V::Decimal(b)) => a.checked_add(b).map(V::Decimal),
+        (Sub, V::Decimal(a), V::Decimal(b)) => a.checked_sub(b).map(V::Decimal),
+        (Mul, V::Decimal(a), V::Decimal(b)) => a.checked_mul(b).map(V::Decimal),
+        (Div, V::Decimal(a), V::Decimal(b)) => a.checked_div(b).map(V::Decimal),
+        (Rem, V::Decimal(a), V::Decimal(b)) => a.checked_rem(b).map(V::Decimal),
         (In, l, V::List(items)) => return Ok(V::Bool(items.contains(&l))),
         (Div | Rem, V::Int(_) | V::Duration(_), V::Int(0)) => {
             return error("A number was divided by zero");
@@ -82,59 +99,19 @@ pub(super) fn field(v: Value, name: &str) -> Res<Value> {
         }
         other => other,
     };
-    let len = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
     Ok(match (v, name) {
         (v @ Value::Record(_), _) => match v.field(name) {
             Some(v) => v.clone(),
             None => return error(format!("The record has no field `{name}`")),
         },
-        (Value::Text(s), "size") => len(s.chars().count()),
-        (Value::Text(s), "is_empty") => Value::Bool(s.is_empty()),
-        (Value::Text(s), "lower") => Value::Text(s.to_lowercase()),
-        (Value::Text(s), "upper") => Value::Text(s.to_uppercase()),
-        (Value::Text(s), "trim") => Value::text(s.trim()),
-        (Value::List(l), "size") => len(l.len()),
-        (Value::List(l), "is_empty") => Value::Bool(l.is_empty()),
-        (Value::List(l), "first") => l.into_iter().next().map_or_else(Value::none, Value::some),
-        (Value::List(l), "last") => l
-            .into_iter()
-            .next_back()
-            .map_or_else(Value::none, Value::some),
         (Value::Person(p), "address") => Value::Text(p),
-        (Value::Int(n), unit) => match crate::parser::unit_ms(unit).map(|ms| n.checked_mul(ms)) {
-            Some(Some(ms)) => Value::Duration(ms),
-            Some(None) => return error("This length of time is too large"),
-            None => return error(format!("A number has no field `{name}`")),
-        },
-        _ => return error(format!("This value has no field `{name}`")),
-    })
-}
-
-pub(super) fn method(of: Value, name: &str, args: &[Value]) -> Res<Value> {
-    // Case and outer spaces do not matter: "Stop" typed on a phone is still "stop".
-    let fold = |s: &str| s.trim().to_lowercase();
-    Ok(match (of, name, args) {
-        (Value::Text(s), "is", [Value::Text(t)]) => Value::Bool(fold(&s) == fold(t)),
-        (Value::Text(s), "has", [Value::Text(t)]) => {
-            Value::Bool(s.to_lowercase().contains(&t.to_lowercase()))
+        (Value::Int(n), unit) if crate::parser::unit_ms(unit).is_some() => {
+            match crate::parser::unit_ms(unit).map(|ms| n.checked_mul(ms)) {
+                Some(Some(ms)) => Value::Duration(ms),
+                Some(None) => return error("This length of time is too large"),
+                None => return error(TOO_LARGE),
+            }
         }
-        (Value::Text(s), "has_word", [Value::Text(t)]) => {
-            let words = |s: &str| -> Vec<String> {
-                s.to_lowercase()
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|w| !w.is_empty())
-                    .map(String::from)
-                    .collect()
-            };
-            let wanted = words(t);
-            let found = !wanted.is_empty() && words(&s).windows(wanted.len()).any(|w| w == wanted);
-            Value::Bool(found)
-        }
-        (Value::List(l), "has", [v]) => Value::Bool(l.contains(v)),
-        (Value::List(mut l), "take", [Value::Int(n)]) => {
-            l.truncate(usize::try_from(*n).unwrap_or(0));
-            Value::List(l)
-        }
-        _ => return error(format!("`{name}` does not work with this value")),
+        (other, _) => return method(other, name, &[]),
     })
 }

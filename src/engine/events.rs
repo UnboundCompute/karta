@@ -9,7 +9,7 @@ use crate::adapters::Incoming;
 use crate::ast::Policy;
 use crate::program::{FIRST_SLOT, Program};
 use crate::store::{EngineError, Fault, json, next_turn, unjson, write_report};
-use crate::turn::{Frame, Turn, Who};
+use crate::turn::{End, Frame, Turn, Who};
 use crate::value::Value;
 use crate::work::{Desk, Programs};
 
@@ -26,6 +26,8 @@ pub(super) struct Event {
     tries: i64,
     handled: bool,
     failed: bool,
+    /// Where its case stands, if that was moved aside.
+    frame: Option<String>,
 }
 
 impl Engine {
@@ -67,15 +69,37 @@ impl Engine {
     }
 
     /// The oldest event that is not finished. Strictly in the order they were saved.
+    /// An agent whose case was moved aside sees no later event before that case has ended.
     fn next_event(&self) -> Res<Option<Event>> {
+        self.find_event(
+            "stage IN ('new','cases','deliver') AND seq > ?1 AND (agent IS NULL
+               OR agent NOT IN (SELECT agent FROM events WHERE stage = 'moved'))",
+            0,
+        )
+    }
+
+    /// Goes on with a case that was moved aside. Each of them gets its turn.
+    pub(super) fn step_moved_case(&self) -> Res<bool> {
+        let find = |after| self.find_event("stage = 'moved' AND seq > ?1", after);
+        let found = match find(self.last_case.get())? {
+            None => find(0)?,
+            found => found,
+        };
+        let Some(e) = found else { return Ok(false) };
+        self.last_case.set(e.seq);
+        self.run_case(&e)?;
+        Ok(true)
+    }
+
+    fn find_event(&self, which: &str, after: i64) -> Res<Option<Event>> {
         let row = self
             .conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT seq, id, kind, sender, payload, stage, agent, program, step, tries,
-                        handled, failed
-                 FROM events WHERE stage IN ('new','cases','deliver') ORDER BY seq LIMIT 1",
-            )?
-            .query_row([], |r| {
+                        handled, failed, frame
+                 FROM events WHERE {which} ORDER BY seq LIMIT 1"
+            ))?
+            .query_row([after], |r| {
                 let payload: String = r.get(4)?;
                 Ok((
                     Event {
@@ -91,6 +115,7 @@ impl Engine {
                         tries: r.get(9)?,
                         handled: r.get(10)?,
                         failed: r.get(11)?,
+                        frame: r.get(12)?,
                     },
                     payload,
                 ))
@@ -161,17 +186,38 @@ impl Engine {
             });
         };
         let newest = self.newest();
+        let saved = e.frame.as_deref().map(Frame::read).transpose()?;
+        let open = saved
+            .as_ref()
+            .and_then(Frame::open)
+            .map(|o| (o.turn, o.changes));
         let result = self.write("a case", |desk| -> Result<(), Fault> {
             let who = Who {
                 agent,
                 kind: &kind,
                 work: None,
                 event: Some(e.seq),
-                turn: next_turn(desk.tx)?,
+                turn: match open {
+                    Some((turn, _)) => turn,
+                    None => next_turn(desk.tx)?,
+                },
             };
-            let mut frame = self.frame(desk, agent, case.code.slots, &e.payload)?;
+            let mut frame = match saved {
+                Some(f) => f,
+                None => self.frame(desk, agent, case.code.slots, &e.payload)?,
+            };
             let mut turn = Turn::new(desk, &program, &newest, Some(who));
-            turn.run(&case.code, &mut frame)?;
+            let bytes = e.frame.as_ref().map_or(0, String::len);
+            if turn.run_part(&case.code, &mut frame, bytes)? == End::Moved {
+                let frame = turn.save(&frame)?;
+                desk.tx
+                    .prepare_cached(
+                        "UPDATE events SET stage = 'moved', step = ?2, frame = ?3 WHERE seq = ?1",
+                    )?
+                    .execute(params![e.seq, place, frame])?;
+                return Ok(());
+            }
+            self.case_ended(desk, e.seq)?;
             desk.tx
                 .prepare_cached(
                     "UPDATE events SET step = ?2, tries = 0, handled = handled OR ?3 WHERE seq = ?1",
@@ -180,11 +226,20 @@ impl Engine {
             self.settle_all(desk, agent, turn.touched)?;
             Ok(())
         });
+        let undo = |desk: &Desk| -> Res<()> {
+            if let Some((_, changes)) = open {
+                let stopped = desk.take_back(agent, -e.seq, changes)?;
+                self.settle_all(desk, agent, stopped)?;
+                self.case_ended(desk, e.seq)?;
+            }
+            Ok(())
+        };
         match result {
             Ok(()) => Ok(()),
             Err(Fault::Engine(e)) => Err(e),
             Err(Fault::Error(_)) if e.tries == 0 => {
                 self.write("a second try of a case", |desk| {
+                    undo(desk)?;
                     desk.tx
                         .prepare_cached("UPDATE events SET step = ?2, tries = 1 WHERE seq = ?1")?
                         .execute(params![e.seq, place])?;
@@ -192,6 +247,7 @@ impl Engine {
                 })
             }
             Err(Fault::Error(why)) => self.write("a failed case", |desk| {
+                undo(desk)?;
                 desk.report(
                     agent,
                     &format!(
@@ -207,6 +263,16 @@ impl Engine {
                 Ok(())
             }),
         }
+    }
+
+    /// A case that was moved aside is over, and the event goes on as usual.
+    fn case_ended(&self, desk: &Desk, seq: i64) -> Res<()> {
+        desk.tx
+            .prepare_cached(
+                "UPDATE events SET stage = 'cases', frame = NULL WHERE seq = ?1 AND stage = 'moved'",
+            )?
+            .execute([seq])?;
+        Ok(())
     }
 
     /// Queues work for the first `on` that fits.

@@ -1,0 +1,129 @@
+//! Instructions on records, lists and maps, and those of `fail` and `try`.
+
+use super::frame::Frame;
+use super::methods::as_list;
+use super::parts::{append, cost, index, put, sort_by};
+use super::{Res, Turn, error, weigh};
+use crate::program::Op;
+use crate::value::Value;
+
+impl<'a> Turn<'a> {
+    pub(super) fn more(&mut self, f: &mut Frame, op: &Op) -> Res<()> {
+        match op {
+            Op::Map(n) => {
+                let mut all = f.pop_many(n * 2)?.into_iter();
+                let mut map: Vec<(Value, Value)> = Vec::with_capacity(*n);
+                while let (Some(k), Some(v)) = (all.next(), all.next()) {
+                    match map.iter_mut().find(|(old, _)| *old == k) {
+                        Some(pair) => pair.1 = v,
+                        None => map.push((k, v)),
+                    }
+                }
+                let v = self.checked(Value::Map(map))?;
+                f.push(v);
+            }
+            Op::Variant(name) => {
+                let v = f.pop()?;
+                let v = self.checked(Value::variant(name, Some(v)))?;
+                f.push(v);
+            }
+            Op::Index => {
+                let at = f.pop()?;
+                let of = f.pop()?;
+                self.spend(cost(&of))?;
+                let v = index(&of, &at)?;
+                f.push(v);
+            }
+            Op::Item(slot) => {
+                let at = f.pop()?;
+                let v = {
+                    let Some(of) = f.now.locals.get(*slot) else {
+                        return error("The program is damaged: a value is missing");
+                    };
+                    if !matches!(of, Value::List(_)) {
+                        self.spend(cost(of))?;
+                    }
+                    index(of, &at)?
+                };
+                self.spend(weigh(&v).0)?;
+                f.push(v);
+            }
+            Op::Part(slot, name) => {
+                let of = f.now.locals.get(*slot).unwrap_or(&Value::Unit);
+                let v = match (of, name.as_str()) {
+                    (Value::List(l), "size") => {
+                        Value::Int(i64::try_from(l.len()).unwrap_or(i64::MAX))
+                    }
+                    (Value::List(l), "is_empty") => Value::Bool(l.is_empty()),
+                    (Value::List(l), "first") => one(l.first()),
+                    (Value::List(l), "last") => one(l.last()),
+                    (Value::Record(_), name) if of.field(name).is_some() => {
+                        of.field(name).cloned().unwrap_or(Value::Unit)
+                    }
+                    _ => {
+                        self.spend(weigh(of).0)?;
+                        super::values::field(of.clone(), name)?
+                    }
+                };
+                self.spend(weigh(&v).0)?;
+                f.push(v);
+            }
+            Op::Take(slot) => {
+                let v = match f.now.locals.get_mut(*slot) {
+                    Some(v) => std::mem::replace(v, Value::Unit),
+                    None => Value::Unit,
+                };
+                let v = self.checked(v)?;
+                f.push(v);
+            }
+            Op::Append(slot) => {
+                let v = f.pop()?;
+                self.spend(weigh(&v).0)?;
+                match f.now.locals.get_mut(*slot) {
+                    Some(of) => append(of, v)?,
+                    None => return error("The program is damaged: a list is missing"),
+                }
+            }
+            Op::SortBy => {
+                let keys = as_list(f.pop()?)?;
+                let items = as_list(f.pop()?)?;
+                self.spend(keys.len() * 2)?;
+                f.push(Value::List(sort_by(items, keys)?));
+            }
+            Op::Put { slot, path, op } => {
+                let new = f.pop()?;
+                let places = f.pop_many(path.iter().filter(|p| p.is_none()).count())?;
+                let (parts, depth) = weigh(&new);
+                self.spend(parts)?;
+                if depth + path.len() > super::MAX_DEPTH {
+                    return error(super::TOO_DEEP);
+                }
+                let Some(of) = f.now.locals.get_mut(*slot) else {
+                    return error("The program is damaged: a value is missing");
+                };
+                if !path.is_empty() {
+                    self.spend(cost(of))?;
+                }
+                put(of, path, &places, *op, new)?;
+                if matches!(of, Value::Text(_)) {
+                    let (parts, _) = weigh(of);
+                    self.fits(parts)?;
+                }
+            }
+            Op::Fail => {
+                let why = f.pop()?.show();
+                return error(why);
+            }
+            Op::TryBegin { to } => self.open_try(f, *to),
+            Op::TryEnd => {
+                f.now.tries.pop();
+            }
+            _ => return error("The program is damaged: unknown instruction"),
+        }
+        Ok(())
+    }
+}
+
+fn one(v: Option<&Value>) -> Value {
+    v.cloned().map_or_else(Value::none, Value::some)
+}

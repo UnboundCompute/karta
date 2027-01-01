@@ -1,11 +1,14 @@
 //! Turns source text into tokens. Never fails: problems are collected and lexing goes on.
 
+use rust_decimal::Decimal;
+
 use crate::diag::{Diag, Span, is_bidi};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Word(String),
     Int(i64),
+    Decimal(Decimal),
     Text(Vec<Piece>),
     Sym(&'static str),
     End,
@@ -26,18 +29,19 @@ pub struct Token {
     pub fresh: bool,
 }
 
-const SYMBOLS: [&str; 26] = [
-    "=>", "->", "==", "!=", "<=", ">=", "..", "(", ")", "{", "}", "[", "]", ",", ":", ".", "=",
-    "<", ">", "+", "-", "*", "/", "%", "?", "@",
+const SYMBOLS: [&str; 31] = [
+    "=>", "->", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "..", "|", "(", ")", "{", "}", "[",
+    "]", ",", ":", ".", "=", "<", ">", "+", "-", "*", "/", "%", "?", "@",
 ];
 
 /// Texts inside values inside texts, and so on.
 const MAX_TEXT_DEPTH: usize = 8;
 
-pub fn lex(text: &str) -> (Vec<Token>, Vec<Diag>) {
+/// Reads `text` from the place `from` on. The places of its tokens count from the start.
+pub fn lex(text: &str, from: usize) -> (Vec<Token>, Vec<Diag>) {
     let mut lx = Lexer {
         text,
-        at: 0,
+        at: from,
         fresh: true,
         errors: Vec::new(),
     };
@@ -139,15 +143,18 @@ impl Lexer<'_> {
         let mut rest = self.rest().chars();
         if rest.next() == Some('.') && rest.next().is_some_and(|c| c.is_ascii_digit()) {
             self.at += 1;
-            self.take_while(|c| c.is_ascii_digit() || c == '_');
-            self.errors.push(
-                Diag::new(
-                    Span::new(start, self.at),
-                    "Numbers with a decimal point are not supported yet",
-                )
-                .hint("Use a whole number"),
-            );
-            return Tok::Int(0);
+            let after = self.take_while(|c| c.is_ascii_digit() || c == '_');
+            let written = format!("{digits}.{after}").replace('_', "");
+            return match Decimal::from_str_exact(&written) {
+                Ok(n) => Tok::Decimal(n),
+                Err(_) => {
+                    self.errors.push(
+                        Diag::new(Span::new(start, self.at), "This number has too many digits")
+                            .hint("A `Decimal` holds up to 28 digits"),
+                    );
+                    Tok::Decimal(Decimal::ZERO)
+                }
+            };
         }
         match digits.replace('_', "").parse() {
             Ok(n) => Tok::Int(n),

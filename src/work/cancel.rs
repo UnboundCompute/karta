@@ -3,12 +3,35 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::{ACTIVE, ActionRow, Desk, Res, Spare, action_row};
+use crate::turn::Frame;
 use crate::value::Value;
 
 impl Desk<'_> {
     /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
     /// its name.
     pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<()> {
+        let children: Vec<i64> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT id FROM work WHERE parent = ?1 AND state IN {ACTIVE}"
+            ))?
+            .query_map([id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for c in children {
+            self.cancel_work(c, spare)?;
+        }
+        // The first part of a turn that did not reach its end must not stay.
+        let moved: Option<(i64, String)> = self
+            .tx
+            .prepare_cached("SELECT agent, frame FROM work WHERE id = ?1 AND state = 'moved'")?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if let Some((agent, frame)) = moved
+            && let Some(open) = Frame::read(&frame)?.open()
+        {
+            self.take_back(agent, id, open.changes)?;
+        }
+        self.forget(id)?;
         self.tx
             .prepare_cached("UPDATE work SET state = 'cancelled', frame = NULL WHERE id = ?1")?
             .execute([id])?;
@@ -18,7 +41,7 @@ impl Desk<'_> {
             )?
             .execute([id])?;
         let sql = "SELECT id, turn, by_case, event, state FROM actions
-                   WHERE work = ?1 AND state IN ('asked','sending','recovering')";
+                   WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, id, spare)
     }
 
@@ -33,7 +56,7 @@ impl Desk<'_> {
                 continue;
             }
             match a.state.as_str() {
-                "asked" => self.end_action(a.id, "cancelled", None, "")?,
+                "asked" | "held" => self.end_action(a.id, "cancelled", None, "")?,
                 // It may already have happened. It is not sent again, so the truth can only
                 // come from an attempt that is still out.
                 "sending" => {
@@ -98,7 +121,7 @@ impl Desk<'_> {
             }
         }
         let sql = "SELECT id, turn, by_case, event, state FROM actions
-                   WHERE agent = ?1 AND state IN ('asked','sending','recovering')";
+                   WHERE agent = ?1 AND state IN ('asked','held','sending','recovering')";
         self.stop_actions(sql, agent, spare)?;
         Ok(names)
     }
@@ -116,7 +139,7 @@ impl Desk<'_> {
             .prepare_cached(&format!(
                 "SELECT id, name, turn, by_case, event FROM work
                  WHERE agent = ?1 AND (?2 IS NULL OR base = ?2)
-                   AND (state IN {ACTIVE} OR (state = 'queued' AND NOT is_on))"
+                   AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))"
             ))?
             .query_map(params![agent, base], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))

@@ -179,9 +179,14 @@ pub fn check(
         zero: false,
     };
     // An agent that the newest program no longer has may do nothing.
-    let own = program.agent(kind).map_or(&[][..], |a| &a.rules);
-    let mut allowed = false;
-    for rule in own.iter().filter(|r| r.allow && r.action == action) {
+    let Some(def) = program.agent(kind) else {
+        return Ok(Some(Value::variant("Rule", None)));
+    };
+    let own = &def.rules;
+    // Without an `allow` for it, an action is free. With one, only what matches may pass.
+    let mut allows = own.iter().filter(|r| r.allow && r.action == action);
+    let mut allowed = allows.clone().next().is_none();
+    for rule in allows.by_ref() {
         // An error in the condition means that it does not fit.
         if asked.matches(rule, true, now, None)? == Ok(true) {
             allowed = true;

@@ -9,21 +9,31 @@ mod call;
 mod code;
 mod data;
 mod expr;
+mod flow;
+mod fns;
 mod matching;
 mod methods;
 mod model;
 mod names;
+mod parallel;
 mod rules;
 mod stmt;
+mod types;
+mod whole;
 mod words;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::ast::*;
 use crate::diag::{Diag, Source, Span};
-use crate::program::*;
+use crate::import;
+use crate::program::{Code, DataDef, FORMAT, Fun, Program};
 use crate::value::Type;
+use code::{Flow, Outer};
+use fns::{Called, FnInfo};
+use types::{Decl, UserType};
+use whole::Whole;
 
 /// What the built-in chat module offers.
 pub fn event_fields(event: &str) -> Option<Vec<(&'static str, Type)>> {
@@ -64,11 +74,12 @@ pub fn compile(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
 }
 
 fn compile_here(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
-    let (file, errors) = crate::parser::parse(&source.text);
+    let loaded = crate::import::load(source, folder);
     let mut c = Checker {
-        source,
+        source: &loaded.source,
+        places: &loaded.places,
         folder,
-        errors,
+        errors: loaded.errors.clone(),
         used: BTreeSet::new(),
         data: Vec::new(),
         writers: Vec::new(),
@@ -77,8 +88,16 @@ fn compile_here(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
         lambda: 0,
         code: Code::default(),
         scopes: Vec::new(),
+        home: String::new(),
+        types: BTreeMap::new(),
+        variants: BTreeMap::new(),
+        fns: Vec::new(),
+        calls: Vec::new(),
+        flow: Flow::default(),
+        outer: Vec::new(),
     };
-    let program = c.file(&file);
+    let mut program = c.file(&loaded.file);
+    program.name.clone_from(&source.name);
     let mut errors = c.errors;
     if errors.is_empty() {
         return Ok(program);
@@ -86,7 +105,7 @@ fn compile_here(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
     errors.sort_by_key(|e| e.span.start);
     errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
     errors.truncate(30);
-    Err(errors)
+    Err(errors.into_iter().map(|e| loaded.place(e)).collect())
 }
 
 /// Where code stands, which decides what it may do.
@@ -100,6 +119,8 @@ enum Place {
     Condition,
     Case,
     Work,
+    /// The body of a function. What it does is checked where it is called.
+    Fn,
 }
 
 struct Var {
@@ -115,13 +136,21 @@ struct AgentInfo {
     start: Option<(Name, Type)>,
     has_model: bool,
     has_role: bool,
-    allowed: BTreeSet<String>,
     works: Vec<(String, Vec<Type>)>,
     work_names: BTreeSet<String>,
 }
 
+/// An input of a function, or a field of a type.
+#[derive(Clone)]
+struct Param<'a> {
+    name: String,
+    ty: Type,
+    default: Option<&'a Expr>,
+}
+
 struct Checker<'a> {
     source: &'a Source,
+    places: &'a [import::At],
     folder: &'a Path,
     errors: Vec<Diag>,
     used: BTreeSet<String>,
@@ -132,9 +161,19 @@ struct Checker<'a> {
     lambda: usize,
     code: Code,
     scopes: Vec<Vec<Var>>,
+    /// The agent whose own names can be used, also before its code is checked.
+    home: String,
+    types: BTreeMap<String, UserType<'a>>,
+    /// The types that have a variant of this name.
+    variants: BTreeMap<String, Vec<String>>,
+    fns: Vec<FnInfo<'a>>,
+    calls: Vec<Called>,
+    flow: Flow,
+    /// Code around the body of a `parallel for` that is being built.
+    outer: Vec<Outer>,
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     fn error(&mut self, d: Diag) -> Type {
         self.errors.push(d);
         Type::Any
@@ -153,17 +192,10 @@ impl Checker<'_> {
         self.error(Diag::new(span, message).hint(hint))
     }
 
-    fn file(&mut self, file: &File) -> Program {
+    fn file(&mut self, file: &'a File) -> Program {
         self.uses(file);
         match file.history.as_slice() {
-            [] => {
-                self.wrong_hint(
-                    Span::default(),
-                    "The program does not say how long to keep its history",
-                    "Add a line such as `keep history 30.days`",
-                );
-            }
-            [_] => {}
+            [] | [_] => {}
             [_, again, ..] => {
                 self.wrong(*again, "`keep history` is written twice");
             }
@@ -172,13 +204,22 @@ impl Checker<'_> {
         names.extend(file.models.iter().map(|m| &m.name));
         names.extend(file.data.iter().map(|d| &d.name));
         names.extend(file.agents.iter().map(|a| &a.name));
-        names.extend(file.agents.iter().flat_map(|a| &a.data).map(|d| &d.name));
+        names.extend(
+            file.agents
+                .iter()
+                .flat_map(|a| &a.items.data)
+                .map(|d| &d.name),
+        );
+        names.extend(file.parts.iter().map(|p| &p.name));
+        names.extend(file.types.iter().map(|t| &t.name));
+        names.extend(file.fns.iter().map(|f| &f.name));
         let shared: Vec<&str> = file
             .data
             .iter()
             .map(|d| d.name.text.as_str())
             .chain(file.agents.iter().map(|a| a.name.text.as_str()))
             .chain(file.models.iter().map(|m| m.name.text.as_str()))
+            .chain(file.types.iter().map(|t| t.name.text.as_str()))
             .collect();
         for n in &names {
             self.free_name(n);
@@ -191,7 +232,10 @@ impl Checker<'_> {
                 .iter()
                 .map(|m| &m.name)
                 .chain(file.data.iter().map(|d| &d.name))
-                .chain(file.agents.iter().map(|a| &a.name)),
+                .chain(file.agents.iter().map(|a| &a.name))
+                .chain(file.parts.iter().map(|p| &p.name))
+                .chain(file.types.iter().map(|t| &t.name))
+                .chain(file.fns.iter().map(|f| &f.name)),
         );
         let models = file.models.iter().filter_map(|m| self.model(m)).collect();
         for m in file.agents.iter().filter_map(|a| a.model.as_ref()) {
@@ -213,56 +257,87 @@ impl Checker<'_> {
                 hint,
             );
         }
-        for a in &file.agents {
-            self.unique(a.data.iter().map(|d| &d.name));
-            for d in &a.data {
+        let agents: Vec<Whole> = file.agents.iter().map(|a| self.whole(file, a)).collect();
+        for w in &agents {
+            self.unique(w.data.iter().map(|(_, d)| &d.name));
+            for (_, d) in &w.data {
                 if shared.contains(&d.name.text.as_str()) {
                     self.wrong(d.name.span, format!("`{}` is already defined", d.name.text));
                 }
             }
         }
-        let agents: Vec<&str> = file.agents.iter().map(|a| a.name.text.as_str()).collect();
-        for d in &file.data {
-            self.data_def(d, None, &agents);
+        for t in &file.types {
+            self.add_type(t.name.text.clone(), Decl::Type(t));
         }
-        for a in &file.agents {
-            for d in &a.data {
-                self.data_def(d, Some(&a.name.text), &agents);
+        for d in &file.data {
+            self.add_type(d.name.text.clone(), Decl::Data(d));
+        }
+        for w in &agents {
+            for (_, d) in &w.data {
+                let name = format!("{}.{}", w.decl.name.text, d.name.text);
+                self.add_type(name, Decl::Data(d));
             }
         }
+        let names: Vec<&str> = file.agents.iter().map(|a| a.name.text.as_str()).collect();
+        for d in &file.data {
+            self.data_def(d, None, &names);
+        }
+        for w in &agents {
+            self.home.clone_from(&w.decl.name.text);
+            for (_, d) in &w.data {
+                self.data_def(d, Some(&w.decl.name.text), &names);
+            }
+        }
+        self.home.clear();
+        let (shared, own) = self.signatures(file, &agents);
+        self.check_types();
+        for t in &shared {
+            self.compile_fn(t);
+        }
         let forbids = file.forbids.iter().map(|r| self.rule(r)).collect();
-        let agents: Vec<AgentDef> = file.agents.iter().map(|a| self.agent(a)).collect();
+        let defs = agents
+            .iter()
+            .zip(&own)
+            .map(|(w, t)| self.agent(w, t))
+            .collect();
         if file.agents.is_empty() && self.errors.is_empty() {
             self.wrong(Span::default(), "The program has no agent");
         }
-        self.overlaps(file);
-        for (module, names) in &file.uses {
-            for n in names.iter().filter(|_| module.text == "chat") {
-                let taken = file
-                    .agents
-                    .iter()
-                    .any(|a| a.routes.iter().any(|r| r.pattern.event.text == n.text));
-                if event_fields(&n.text).is_some() && !taken && !file.agents.is_empty() {
-                    self.wrong_hint(
-                        n.span,
-                        format!("No agent receives `{}`, so nothing handles it", n.text),
-                        "Add `receives` to an agent, or remove it from `use`",
-                    );
-                }
-            }
-        }
+        self.overlaps(&agents);
+        self.check_calls();
         Program {
             format: FORMAT,
             name: self.source.name.clone(),
             models,
             data: std::mem::take(&mut self.data),
             forbids,
-            agents,
-            fns: Vec::new(),
+            agents: defs,
+            fns: std::mem::take(&mut self.fns)
+                .into_iter()
+                .map(|f| Fun {
+                    name: f.name,
+                    params: f.params.into_iter().map(|p| (p.name, p.ty)).collect(),
+                    gives: f.gives,
+                    code: f.code,
+                })
+                .collect(),
         }
     }
 
+    /// The line of a place in its own file.
+    fn line(&self, at: usize) -> usize {
+        import::find(self.places, at).line(at)
+    }
+
+    /// A path written at this place, as seen from the folder of the program.
+    fn path(&self, at: usize, path: &str) -> String {
+        import::find(self.places, at).path(path)
+    }
+
     fn uses(&mut self, file: &File) {
+        self.used
+            .extend(["Message".to_string(), "send".to_string()]);
+        let mut seen = BTreeSet::new();
         for (module, names) in &file.uses {
             if module.text != "chat" {
                 self.wrong_hint(
@@ -280,7 +355,7 @@ impl Checker<'_> {
                         format!("`chat` has nothing called `{}`", n.text),
                         "It offers `Message` and `send`",
                     );
-                } else if !self.used.insert(n.text.clone()) {
+                } else if !seen.insert(&n.text) {
                     self.wrong(n.span, format!("`{}` is used twice", n.text));
                 }
             }

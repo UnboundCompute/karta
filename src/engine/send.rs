@@ -27,6 +27,8 @@ impl Engine {
             .prepare_cached(
                 "SELECT id FROM actions a WHERE state = 'asked' AND NOT EXISTS (
                    SELECT 1 FROM actions b WHERE b.state = 'sending' AND b.agent = a.agent)
+                 -- That case may still cancel it.
+                 AND agent NOT IN (SELECT agent FROM events WHERE stage = 'moved')
                  ORDER BY id LIMIT 1",
             )?
             .query_row([], |r| r.get(0))

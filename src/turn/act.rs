@@ -142,7 +142,7 @@ impl<'a> Turn<'a> {
         Ok(self.desk.tx.last_insert_rowid())
     }
 
-    pub(super) fn start(&mut self, place: usize, inputs: &[Value]) -> Res<()> {
+    pub(super) fn start(&mut self, place: usize, inputs: &[Value]) -> Res<i64> {
         let who = self.who()?;
         let program = self.program;
         let Some(work) = program.agent(who.kind).and_then(|a| a.works.get(place)) else {
@@ -168,6 +168,6 @@ impl<'a> Turn<'a> {
                 saved
             ])?;
         self.touched.push(work.name.clone());
-        Ok(())
+        Ok(self.desk.tx.last_insert_rowid())
     }
 }

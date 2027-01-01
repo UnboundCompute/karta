@@ -44,7 +44,7 @@ impl Checker<'_> {
         }
         let d = Diag::new(span, format!("There is no {what} called `{name}` here"));
         let d = if event_fields(name).is_some() || action_inputs(name).is_some() {
-            d.hint(format!("Add it at the top: `use chat {{ {name} }}`"))
+            d.hint(format!("`{name}` cannot be used this way"))
         } else if self
             .data
             .iter()
@@ -66,7 +66,15 @@ impl Checker<'_> {
         let vars = self.scopes.iter().flatten().map(|v| v.name.clone());
         let data = self.data.iter().map(|d| d.name.clone());
         let used = self.used.iter().cloned();
+        let more = self.types.keys().chain(self.variants.keys()).cloned();
+        let home = format!("{}.", self.home);
+        let fns = self.fns.iter().map(|f| {
+            let own = f.name.strip_prefix(&home);
+            own.unwrap_or(&f.name).to_string()
+        });
         vars.chain(data)
+            .chain(more)
+            .chain(fns)
             .chain(used)
             .filter(|n| near(n, name))
             .min_by_key(|n| n.len().abs_diff(name.len()))

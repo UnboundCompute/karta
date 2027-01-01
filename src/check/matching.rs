@@ -1,6 +1,6 @@
 //! `match`: its patterns, and if they cover every value.
 
-use super::words::{a, capital};
+use super::words::{a, capital, plural};
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::Span;
@@ -67,7 +67,9 @@ impl Checker<'_> {
                     (if left { Type::Never } else { Type::Unit }, e.span)
                 }
                 ArmBody::Block(b) => {
-                    if self.lambda > 0 || !matches!(self.place, Place::Case | Place::Work) {
+                    if self.lambda > 0
+                        || !matches!(self.place, Place::Case | Place::Work | Place::Fn)
+                    {
                         self.wrong(arm.span, "A condition cannot hold a block of code");
                     }
                     let left = self.block(b);
@@ -110,7 +112,7 @@ impl Checker<'_> {
         gives
     }
 
-    fn pattern(&mut self, p: &Pattern, ty: &Type) -> Pat {
+    pub(super) fn pattern(&mut self, p: &Pattern, ty: &Type) -> Pat {
         let fixed = |c: &mut Self, v: Value, t: Type, span: Span| {
             if !t.fits(ty) {
                 c.wrong(
@@ -139,7 +141,7 @@ impl Checker<'_> {
                     (None, _) => {
                         let hint = match &known {
                             Some(vs) => {
-                                let vs: Vec<&str> = vs.iter().map(|(v, _)| *v).collect();
+                                let vs: Vec<&str> = vs.iter().map(|(v, _)| v.as_str()).collect();
                                 format!("It can be: {}", vs.join(", "))
                             }
                             None => "Use a name, a fixed value or `_`".into(),
@@ -152,10 +154,23 @@ impl Checker<'_> {
                         Some(Type::Any)
                     }
                 };
-                let inner = match (inner, payload) {
-                    (None, _) => None,
-                    (Some(p), Some(t)) => Some(Box::new(self.pattern(p, &t))),
-                    (Some(_), None) => {
+                let inner = match (inner.as_slice(), payload) {
+                    ([], _) => None,
+                    ([p], Some(t)) => Some(Box::new(self.pattern(p, &t))),
+                    (ps, Some(Type::Record(_, fields))) if fields.len() == ps.len() => {
+                        let parts = ps.iter().zip(&fields);
+                        let parts = parts.map(|(p, (_, t))| self.pattern(p, t)).collect();
+                        Some(Box::new(Pat::Parts(parts)))
+                    }
+                    (_, Some(t)) => {
+                        let holds = match &t {
+                            Type::Record(_, fields) => plural(fields.len(), "value"),
+                            _ => "one value".into(),
+                        };
+                        self.wrong(n.span, format!("`{}` holds {holds}", n.text));
+                        None
+                    }
+                    (_, None) => {
                         self.wrong(n.span, format!("`{}` holds nothing", n.text));
                         None
                     }
@@ -184,16 +199,20 @@ fn missing(ty: &Type, patterns: &[&Pattern]) -> Option<String> {
                     && n.text == name
                 {
                     seen = true;
-                    match i {
-                        Some(i) => inner.push(&**i),
-                        None => whole = true,
+                    match i.as_slice() {
+                        [] => whole = true,
+                        [p] => inner.push(p),
+                        ps => {
+                            let any = |p: &Pattern| matches!(p, Pattern::Any | Pattern::Bind(_));
+                            whole |= ps.iter().all(any);
+                        }
                     }
                 }
             }
             if !seen {
                 return Some(match payload {
                     Some(_) => format!("{name}(...)"),
-                    None => name.to_string(),
+                    None => name,
                 });
             }
             if let (false, Some(t)) = (whole, payload)
@@ -222,7 +241,7 @@ fn missing(ty: &Type, patterns: &[&Pattern]) -> Option<String> {
 fn binds(p: &Pattern) -> bool {
     match p {
         Pattern::Bind(_) => true,
-        Pattern::Variant(_, Some(p)) => binds(p),
+        Pattern::Variant(_, ps) => ps.iter().any(binds),
         _ => false,
     }
 }

@@ -195,6 +195,7 @@ fn run(options: Run) -> Result<(), String> {
             model: models,
             clock,
             full_sync: true,
+            limits: karta::turn::Limits::default(),
             hook: None,
         };
         let handle =

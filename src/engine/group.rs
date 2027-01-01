@@ -6,6 +6,7 @@ use super::{Engine, Res};
 use crate::adapters::SendRequest;
 use crate::store;
 use crate::store::EngineError;
+use crate::turn::Watch;
 use crate::work::Desk;
 
 /// What belongs to the transaction that is open now.
@@ -46,6 +47,10 @@ impl Engine {
             tx: &self.conn,
             programs: &self.library,
             now: self.now(),
+            watch: Watch {
+                limits: self.options.limits,
+                stop: &self.stop,
+            },
         });
         if result.is_err() {
             // After some errors, such as a full disk, SQLite has undone the whole group

@@ -1,5 +1,6 @@
 //! Expressions. Each leaves exactly one value on the stack.
 
+use super::fns::does;
 use super::words::{a, capital};
 use super::{Checker, Place};
 use crate::ast::*;
@@ -11,7 +12,9 @@ use crate::value::{Type, Value};
 impl Checker<'_> {
     pub(super) fn want(&mut self, e: &Expr, ty: &Type, what: &str) {
         let t = self.expr(e);
-        if !t.fits(ty) {
+        if (&t, ty) == (&Type::Int, &Type::Decimal) {
+            self.op(Op::Method("to_decimal".into(), 0));
+        } else if !t.fits(ty) {
             self.wrong(e.span, format!("{what} must be {}, not {}", a(ty), a(&t)));
         }
     }
@@ -38,12 +41,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn pauses(&mut self, span: Span, what: &str) {
-        if self.lambda > 0 {
-            self.wrong(span, format!("`{what}` cannot be used inside `=>`"));
-            return;
-        }
+        self.notes(does::PAUSE);
         match self.place {
-            Place::Work => {}
+            Place::Work | Place::Fn => {}
             Place::Case => {
                 self.wrong_hint(
                     span,
@@ -58,7 +58,8 @@ impl Checker<'_> {
     }
 
     pub(super) fn changes(&mut self, span: Span, what: &str) {
-        if self.lambda > 0 || !matches!(self.place, Place::Case | Place::Work) {
+        self.notes(does::CHANGE);
+        if !matches!(self.place, Place::Case | Place::Work | Place::Fn) {
             self.wrong(span, format!("A condition cannot {what}"));
         }
     }
@@ -74,21 +75,40 @@ impl Checker<'_> {
                 self.op(Op::Const(Value::Int(*n)));
                 Type::Int
             }
+            ExprKind::Decimal(n) => {
+                self.op(Op::Const(Value::Decimal(*n)));
+                Type::Decimal
+            }
+            ExprKind::Map(pairs) => self.map(pairs),
+            ExprKind::Index(of, at) => {
+                let (t, op) = match self.plain_var(of) {
+                    Some((slot, t)) => (t, Op::Item(slot)),
+                    None => (self.value(of), Op::Index),
+                };
+                let (_, item) = self.index(&t, at);
+                self.op(op);
+                item
+            }
+            ExprKind::Range(..) => {
+                self.op(Op::Const(Value::Unit));
+                self.wrong(e.span, "`..` can only be used in `for x in a..b`")
+            }
+            ExprKind::Parallel(name, list, body) => self.parallel(e.span, name, list, body),
             ExprKind::Bool(b) => {
                 self.op(Op::Const(Value::Bool(*b)));
                 Type::Bool
             }
             ExprKind::Text(parts) => {
-                if let [Part::Plain(s)] = parts.as_slice() {
+                if let [Piece::Plain(s)] = parts.as_slice() {
                     self.op(Op::Const(Value::Text(s.clone())));
                     return Type::Text;
                 }
                 for p in parts {
                     match p {
-                        Part::Plain(s) => {
+                        Piece::Plain(s) => {
                             self.op(Op::Const(Value::Text(s.clone())));
                         }
-                        Part::Value(v) => {
+                        Piece::Value(v) => {
                             let t = self.expr(v);
                             self.showable(&t, v.span);
                         }
@@ -128,7 +148,7 @@ impl Checker<'_> {
                 self.op(Op::Const(Value::Unit));
                 self.wrong(
                     e.span,
-                    "`=>` can only be used in `any`, `all`, `filter` or `map`",
+                    "`=>` can only be used in `any`, `all`, `filter`, `map`, `find`, `sort` or `sum`",
                 )
             }
             ExprKind::Bin(op, l, r) => self.binary(*op, l, r),
@@ -140,17 +160,24 @@ impl Checker<'_> {
             ExprKind::Neg(x) => {
                 let t = self.expr(x);
                 self.op(Op::Neg);
-                if !matches!(t, Type::Int | Type::Duration | Type::Any) {
+                if !matches!(t, Type::Int | Type::Decimal | Type::Duration | Type::Any) {
                     return self.wrong(x.span, format!("`-` cannot be applied to {}", a(&t)));
                 }
                 t
             }
             ExprKind::Try(x) => {
                 let t = self.expr(x);
+                // What fails in a function fails here too, so there is nothing to add.
+                if self.calls_own(x)
+                    && !matches!(t, Type::Option(_) | Type::Action(_) | Type::Think(_))
+                {
+                    return t;
+                }
                 self.op(Op::Try);
                 match t {
                     Type::Option(t) | Type::Action(t) | Type::Think(t) => *t,
                     Type::Any => Type::Any,
+                    Type::Union(_, all) if done(&all).is_some() => done(&all).unwrap_or(Type::Any),
                     other => self.wrong(
                         x.span,
                         format!(
@@ -166,13 +193,14 @@ impl Checker<'_> {
     }
 
     fn name(&mut self, n: &str, span: Span) -> Type {
-        if let Some((slot, ty)) = self.find_var(n) {
+        if let Some((slot, ty)) = self.var(n) {
             self.op(Op::Load(slot));
             return ty;
         }
         match n {
             "now" => {
                 self.op(Op::Now);
+                self.notes(does::NOW);
                 match self.place {
                     Place::Rule => self.wrong(span, "`now` in a rule is not supported yet"),
                     Place::Plain(what) => self.wrong(span, format!("{what} cannot use `now`")),
@@ -185,6 +213,7 @@ impl Checker<'_> {
             }
             "role" => {
                 self.op(Op::Role);
+                self.notes(does::ROLE);
                 if !self.agent.as_ref().is_some_and(|a| a.has_role) {
                     return self.wrong_hint(
                         span,
@@ -192,13 +221,23 @@ impl Checker<'_> {
                         "Add a line such as `role \"Be kind and short.\"`",
                     );
                 }
-                if !matches!(self.place, Place::Case | Place::Work) {
+                if !matches!(self.place, Place::Case | Place::Work | Place::Fn) {
                     return self.wrong(span, "A condition cannot use `role`");
                 }
                 Type::Text
             }
             _ => {
+                if let Some(t) = self.variant(span, None, n, None) {
+                    return t;
+                }
                 self.op(Op::Const(Value::Unit));
+                if self.find_fn(n).is_some() {
+                    return self.wrong_hint(
+                        span,
+                        format!("`{n}` is a function"),
+                        format!("Call it: `{n}(...)`"),
+                    );
+                }
                 if self.find_data(n).is_some() {
                     return self.wrong_hint(
                         span,
@@ -216,7 +255,19 @@ impl Checker<'_> {
         }
     }
 
-    fn field(&mut self, of: &Expr, name: &Name) -> Type {
+    /// A local value, to read a part of it without copying all of it.
+    fn plain_var(&mut self, e: &Expr) -> Option<(usize, Type)> {
+        match &e.kind {
+            ExprKind::Name(n) => self.var(n),
+            _ => None,
+        }
+    }
+
+    pub(super) fn field(&mut self, of: &Expr, name: &Name) -> Type {
+        if let Some(t) = self.named_type(of) {
+            let t = self.variant(name.span, Some(t), &name.text, None);
+            return t.unwrap_or(Type::Any);
+        }
         if let Some(table) = self.as_data(of) {
             self.reads_data(of.span);
             let row = self.row(table);
@@ -253,8 +304,17 @@ impl Checker<'_> {
             }
             return Type::Duration;
         }
-        let mut t = self.value(of);
-        self.op(Op::Field(name.text.clone()));
+        let mut t = match self.plain_var(of) {
+            Some((slot, t)) => {
+                self.op(Op::Part(slot, name.text.clone()));
+                t
+            }
+            None => {
+                let t = self.value(of);
+                self.op(Op::Field(name.text.clone()));
+                t
+            }
+        };
         // In a rule a missing record is an error, and the gate decides what an error means.
         if let (Type::Option(inner), Place::Rule) = (&t, self.place)
             && matches!(**inner, Type::Record(..))
@@ -269,20 +329,22 @@ impl Checker<'_> {
                     return ty.clone();
                 }
                 let names: Vec<&str> = fields.iter().map(|(f, _)| f.as_str()).collect();
-                let hint = format!("Its fields are: {}", names.join(", "));
+                let hint = match self.find_method(&t, n) {
+                    Some(_) => format!("It is a function: write `{n}()`"),
+                    None => format!("Its fields are: {}", names.join(", ")),
+                };
                 return self.wrong_hint(
                     name.span,
                     format!("{} has no field `{n}`", capital(&a(&t))),
                     hint,
                 );
             }
-            (Type::Text, "size") | (Type::List(_), "size") => return Type::Int,
-            (Type::Text | Type::List(_), "is_empty") => return Type::Bool,
-            (Type::Text, "lower" | "upper" | "trim") => return Type::Text,
-            (Type::List(t), "first" | "last") => return Type::Option(t.clone()),
             (Type::Person, "address") => return Type::Text,
             (Type::Int, _) if unit_ms(n).is_some() => return Type::Duration,
             _ => {}
+        }
+        if let Some(t) = super::methods::part(&t, n) {
+            return t;
         }
         let d = Diag::new(name.span, format!("{} has no field `{n}`", capital(&a(&t))));
         self.error(match t {
@@ -310,17 +372,24 @@ impl Checker<'_> {
         let lt = self.value(l);
         let rt = self.value(r);
         self.op(Op::Bin(op));
-        let span = l.span.to(r.span);
+        self.combine(op, &lt, &rt, l.span.to(r.span))
+    }
+
+    /// The type that an operator gives.
+    pub(super) fn combine(&mut self, op: BinOp, lt: &Type, rt: &Type, span: Span) -> Type {
+        use BinOp::*;
+        let numbers =
+            (lt, rt) == (&Type::Int, &Type::Decimal) || (rt, lt) == (&Type::Int, &Type::Decimal);
         if matches!(op, Eq | Ne) {
-            if !lt.fits(&rt) {
+            if !numbers && !lt.fits(rt) {
                 self.wrong(
                     span,
-                    format!("{} can never equal {}", capital(&a(&lt)), a(&rt)),
+                    format!("{} can never equal {}", capital(&a(lt)), a(rt)),
                 );
             }
             return Type::Bool;
         }
-        if lt == Type::Any || rt == Type::Any {
+        if *lt == Type::Any || *rt == Type::Any {
             return if matches!(op, Lt | Le | Gt | Ge | In) {
                 Type::Bool
             } else {
@@ -328,11 +397,17 @@ impl Checker<'_> {
             };
         }
         use Type as T;
-        match (op, &lt, &rt) {
+        match (op, lt, rt) {
             (Lt | Le | Gt | Ge, T::Int, T::Int)
             | (Lt | Le | Gt | Ge, T::Duration, T::Duration)
             | (Lt | Le | Gt | Ge, T::Time, T::Time) => T::Bool,
-            (In, t, T::List(i)) if t.fits(i) => T::Bool,
+            (In, t, T::List(i) | T::Map(i, _)) if t.fits(i) => T::Bool,
+            (In, T::Text, T::Text) => T::Bool,
+            (Lt | Le | Gt | Ge, T::Text, T::Text) => T::Bool,
+            (Lt | Le | Gt | Ge, T::Decimal, T::Decimal) => T::Bool,
+            (Lt | Le | Gt | Ge, ..) if numbers => T::Bool,
+            (Add | Sub | Mul | Div | Rem, T::Decimal, T::Decimal) => T::Decimal,
+            (Add | Sub | Mul | Div | Rem, ..) if numbers => T::Decimal,
             (Add | Sub | Mul | Div | Rem, T::Int, T::Int) => T::Int,
             (Add | Sub, T::Duration, T::Duration) => T::Duration,
             (Mul | Div, T::Duration, T::Int) => T::Duration,
@@ -355,9 +430,16 @@ impl Checker<'_> {
                 };
                 self.wrong(
                     span,
-                    format!("`{sign}` does not work between {} and {}", a(&lt), a(&rt)),
+                    format!("`{sign}` does not work between {} and {}", a(lt), a(rt)),
                 )
             }
         }
     }
+}
+
+/// What a result holds when it went well.
+fn done(all: &[(String, Option<Type>)]) -> Option<Type> {
+    let fails = all.iter().any(|(n, _)| n == "Failed");
+    let good = all.iter().find(|(n, _)| n == "Done")?;
+    good.1.clone().filter(|_| fails)
 }

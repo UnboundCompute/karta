@@ -1,10 +1,11 @@
 //! Statements.
 
-use super::words::{a, plural};
+use super::fns::does::CHANGE;
+use super::words::plural;
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::program::*;
-use crate::value::{Type, Value};
+use crate::value::Type;
 
 impl Checker<'_> {
     /// Says whether the block always leaves early.
@@ -26,95 +27,59 @@ impl Checker<'_> {
         match &s.kind {
             StmtKind::Let {
                 name,
+                ty,
                 mutable,
                 value,
             } => {
-                let t = self.value(value);
+                let t = match ty {
+                    Some(ty) => {
+                        let t = self.type_of(ty);
+                        self.want(value, &t, "This value");
+                        t
+                    }
+                    None => self.value(value),
+                };
                 let slot = self.declare(name, t, *mutable);
                 self.op(Op::Store(slot));
             }
-            StmtKind::Assign { name, value } => {
-                let t = self.value(value);
-                let found = self
-                    .scopes
-                    .iter_mut()
-                    .flatten()
-                    .find(|v| v.name == name.text);
-                let (slot, old, mutable) = match found {
-                    Some(v) => (v.slot, v.ty.clone(), v.mutable),
-                    None => {
-                        self.unknown(name.span, &name.text, "name");
-                        return false;
-                    }
-                };
-                if !mutable {
-                    self.wrong_hint(
-                        name.span,
-                        format!("`{}` cannot change", name.text),
-                        "Define it with `var` instead of `let`",
-                    );
-                } else if !t.fits(&old) {
-                    self.wrong(
-                        value.span,
-                        format!("`{}` holds {}, not {}", name.text, a(&old), a(&t)),
-                    );
-                } else if let Some(v) = self
-                    .scopes
-                    .iter_mut()
-                    .flatten()
-                    .find(|v| v.name == name.text)
-                {
-                    v.ty = old.join(t);
-                }
-                self.op(Op::Store(slot));
-            }
+            StmtKind::Assign {
+                name,
+                path,
+                op,
+                value,
+            } => self.assign(name, path, *op, value),
             StmtKind::If { cond, then, other } => {
                 self.condition(Some(cond));
                 let skip = self.op(Op::JumpIfFalse(0));
-                let mut left = self.block(then);
-                match other {
-                    Some(b) => {
-                        let end = self.op(Op::Jump(0));
-                        self.patch(skip);
-                        left &= self.block(b);
-                        self.patch(end);
-                    }
-                    None => {
-                        self.patch(skip);
-                        left = false;
-                    }
-                }
-                return left;
+                let left = self.block(then);
+                return self.otherwise(skip, left, other.as_ref());
             }
-            StmtKind::For { name, list, body } => {
-                let item = match self.value(list) {
-                    Type::List(t) => *t,
-                    Type::Any => Type::Any,
-                    other => self.wrong(
-                        list.span,
-                        format!("`for` needs a list, and this is {}", a(&other)),
-                    ),
-                };
-                let (list_slot, index) = (self.slot(), self.slot());
-                self.op(Op::Store(list_slot));
-                self.op(Op::Const(Value::Int(0)));
-                self.op(Op::Store(index));
-                self.scopes.push(Vec::new());
-                let slot = self.declare(name, item, false);
-                let top = self.op(Op::Next {
-                    list: list_slot,
-                    index,
-                    item: slot,
-                    end: 0,
-                });
-                self.block(body);
-                self.op(Op::Jump(top));
-                self.patch(top);
-                self.scopes.pop();
-            }
-            StmtKind::Return => {
-                self.op(Op::Return);
+            StmtKind::For { name, list, body } => self.for_loop(name, list, body),
+            StmtKind::While { cond, body } => return self.while_loop(cond, body),
+            StmtKind::IfLet {
+                pattern,
+                value,
+                then,
+                other,
+            } => return self.if_let(pattern, value, then, other.as_ref()),
+            StmtKind::Break => {
+                self.leave_loop(s.span, false);
                 return true;
+            }
+            StmtKind::Continue => {
+                self.leave_loop(s.span, true);
+                return true;
+            }
+            StmtKind::Return(value) => {
+                self.return_value(s.span, value.as_ref());
+                return true;
+            }
+            StmtKind::Fail(why) => {
+                self.fail(why);
+                return true;
+            }
+            StmtKind::Try { body, name, except } => {
+                return self.try_block(body, name.as_ref(), except);
             }
             StmtKind::Wait(e) => {
                 self.pauses(s.span, "wait");
@@ -122,6 +87,7 @@ impl Checker<'_> {
                 self.op(Op::Wait);
             }
             StmtKind::CancelAll => {
+                self.notes(CHANGE);
                 self.op(Op::CancelAll);
             }
             StmtKind::CancelName(n) => {
@@ -136,16 +102,11 @@ impl Checker<'_> {
                         "`cancel` takes the name after `as`, or the name of a `work`",
                     );
                 }
+                self.notes(CHANGE);
                 self.op(Op::CancelName(n.text.clone()));
             }
             StmtKind::CancelSelf => {
-                if self.place == Place::Case {
-                    self.wrong_hint(
-                        s.span,
-                        "`cancel` alone stops the work it is in, and a case is not work",
-                        "Write `cancel all`, or `cancel` and a name",
-                    );
-                }
+                self.can_stop(s.span);
                 self.op(Op::CancelSelf);
                 return true;
             }
@@ -184,6 +145,7 @@ impl Checker<'_> {
                     let ty = types.get(i).cloned().unwrap_or(Type::Any);
                     self.want(e, &ty, "This input");
                 }
+                self.notes(CHANGE);
                 self.op(Op::Do {
                     work,
                     inputs: args.len(),
@@ -208,7 +170,7 @@ impl Checker<'_> {
                     "Keep it: `let answer = think<Text>(...)?`",
                 )
             }
-            ExprKind::Call(..) | ExprKind::Try(_) => self.expr(e),
+            ExprKind::Call(..) | ExprKind::Try(_) | ExprKind::Parallel(..) => self.expr(e),
             _ => {
                 let before = self.errors.len();
                 let t = self.expr(e);
@@ -220,6 +182,7 @@ impl Checker<'_> {
         };
         if let ExprKind::Call(f, _) = &e.kind
             && !matches!(t, Type::Unit | Type::Any)
+            && !matches!(self.code.ops.last(), Some(Op::Call { .. }))
         {
             self.wrong(f.span, "The value this gives is not used");
         }

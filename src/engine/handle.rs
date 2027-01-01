@@ -1,5 +1,7 @@
 //! How everyone else talks to the engine: each call is a message to its thread.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
@@ -14,6 +16,7 @@ use crate::store::EngineError;
 /// Talks to a running engine. Dropping it stops the engine.
 pub struct Handle {
     pub(super) to: Sender<Msg>,
+    pub(super) stop: Arc<AtomicBool>,
     pub(super) thread: Option<JoinHandle<Res<()>>>,
 }
 
@@ -74,6 +77,7 @@ impl Handle {
         self.end()
     }
     fn end(&mut self) -> Res<()> {
+        self.stop.store(true, Ordering::Relaxed);
         let _ = self.to.send(Msg::Stop);
         match self.thread.take().map(JoinHandle::join) {
             Some(Ok(result)) => result,

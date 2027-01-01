@@ -1,5 +1,6 @@
 //! Values a running program works with, and the types the checker gives them.
 
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
@@ -24,6 +25,9 @@ pub enum Value {
     /// The agent's `role` as it stands in a `Context`. Only the compiler can mark it, so a
     /// message with the same words stays a message.
     Role(String),
+    Decimal(Decimal),
+    /// In the order in which the keys were first set.
+    Map(Vec<(Value, Value)>),
 }
 
 impl Value {
@@ -112,6 +116,16 @@ impl Value {
                 }
                 Ok(())
             }
+            Value::Decimal(n) => write!(out, "{n}"),
+            Value::Map(items) => {
+                for (i, (k, v)) in items.iter().enumerate() {
+                    out.push_str(if i > 0 { "\n" } else { "" });
+                    k.write(out);
+                    out.push_str(": ");
+                    v.write(out);
+                }
+                Ok(())
+            }
             Value::Variant(name, None) => write!(out, "{name}"),
             Value::Variant(name, Some(v)) => {
                 let _ = write!(out, "{name}(");
@@ -180,6 +194,10 @@ pub enum Type {
     /// How an AI call ended.
     Think(Box<Type>),
     Why,
+    Decimal,
+    Map(Box<Type>, Box<Type>),
+    /// A type of the program that is one of several things.
+    Union(String, Vec<(String, Option<Type>)>),
 }
 
 impl Type {
@@ -190,8 +208,14 @@ impl Type {
         Type::Option(Box::new(t))
     }
 
+    pub fn map(k: Type, v: Type) -> Type {
+        Type::Map(Box::new(k), Box::new(v))
+    }
+
     pub fn show(&self) -> String {
         match self {
+            Type::Map(k, v) => format!("Map<{}, {}>", k.show(), v.show()),
+            Type::Union(name, _) => name.clone(),
             Type::Any => "unknown".into(),
             Type::Unit => "nothing".into(),
             Type::Never => "nothing".into(),
@@ -219,6 +243,13 @@ impl Type {
             | (Type::Option(a), Type::Option(b))
             | (Type::Action(a), Type::Action(b))
             | (Type::Think(a), Type::Think(b)) => a.fits(b),
+            (Type::Map(a, b), Type::Map(c, d)) => a.fits(c) && b.fits(d),
+            (Type::Union(a, _), Type::Union(b, _)) => a == b,
+            (Type::Record(m, _), Type::Record(n, _))
+                if !m.is_empty() && !n.is_empty() && m != n =>
+            {
+                false
+            }
             (Type::Record(_, a), Type::Record(_, b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|((n, t), (m, u))| n == m && t.fits(u))
             }
@@ -232,28 +263,36 @@ impl Type {
             (Type::Any | Type::Never, t) | (t, Type::Any | Type::Never) => t,
             (Type::List(a), Type::List(b)) => Type::list(a.join(*b)),
             (Type::Option(a), Type::Option(b)) => Type::option(a.join(*b)),
+            (Type::Map(a, b), Type::Map(c, d)) => Type::map(a.join(*c), b.join(*d)),
+            (Type::Record(n, _), t @ Type::Record(..)) if n.is_empty() => t,
             (a, _) => a,
         }
     }
 
     /// Depth and number of parts. Both are limited, so that types and saved values stay small.
     pub fn size(&self) -> (usize, usize) {
+        let all = |parts: &mut dyn Iterator<Item = &Type>| {
+            parts.fold((1, 1), |(d, n), t| {
+                let (td, tn) = t.size();
+                (d.max(td + 1), n + tn)
+            })
+        };
         match self {
+            Type::Map(k, v) => all(&mut [&**k, &**v].into_iter()),
+            Type::Union(_, vs) => all(&mut vs.iter().filter_map(|(_, t)| t.as_ref())),
             Type::List(t) | Type::Option(t) | Type::Action(t) | Type::Think(t) => {
                 let (d, n) = t.size();
                 (d + 1, n + 1)
             }
-            Type::Record(_, fields) => fields.iter().fold((1, 1), |(d, n), (_, t)| {
-                let (fd, fn_) = t.size();
-                (d.max(fd + 1), n + fn_)
-            }),
+            Type::Record(_, fields) => all(&mut fields.iter().map(|(_, t)| t)),
             _ => (1, 1),
         }
     }
 
     /// The ways a value of this type can look, for `match`.
-    pub fn variants(&self) -> Option<Vec<(&'static str, Option<Type>)>> {
-        Some(match self {
+    pub fn variants(&self) -> Option<Vec<(String, Option<Type>)>> {
+        let fixed = match self {
+            Type::Union(_, all) => return Some(all.clone()),
             Type::Option(t) => vec![("Some", Some((**t).clone())), ("None", None)],
             Type::Action(t) => vec![
                 ("Done", Some((**t).clone())),
@@ -270,6 +309,8 @@ impl Type {
             ],
             Type::Why => vec![("Limit", Some(Type::option(Type::Time))), ("Rule", None)],
             _ => return None,
-        })
+        };
+        let named = fixed.into_iter().map(|(n, t)| (n.to_string(), t));
+        Some(named.collect())
     }
 }

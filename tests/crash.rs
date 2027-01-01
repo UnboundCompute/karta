@@ -157,6 +157,7 @@ fn child() {
         clock: Arc::new(FileClock(dir.join("clock"))),
         // Only a loss of power needs this, not a kill, and it is most of the time taken.
         full_sync: std::env::var_os(FAST).is_none(),
+        limits: Default::default(),
         hook: Some(hook),
     };
     let handle = engine::start(&dir.join("state.db"), compile(PROGRAM), options).unwrap();

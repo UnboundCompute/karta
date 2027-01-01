@@ -25,6 +25,7 @@ pub use handle::Handle;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, mpsc};
 
@@ -34,6 +35,7 @@ use crate::adapters::{Chat, Clock, Incoming, Model, SendResult, Thought};
 use crate::program::{FORMAT, OLDEST_FORMAT, Program};
 use crate::store;
 use crate::store::{EngineError, json, unjson};
+use crate::turn::Limits;
 use crate::work::Programs;
 use group::Group;
 
@@ -64,6 +66,8 @@ pub struct Options {
     pub clock: Arc<dyn Clock>,
     /// Ask the disk itself to finish each write. Slower, and only matters if power is lost.
     pub full_sync: bool,
+    /// Limits of a turn. None by default.
+    pub limits: Limits,
     pub hook: Option<Hook>,
 }
 
@@ -130,12 +134,17 @@ struct Engine {
     later: RefCell<VecDeque<Msg>>,
     /// Sends are waiting for events to be looked at, so no new event is saved.
     behind: Cell<bool>,
+    /// Set from outside when long code must end.
+    stop: Arc<AtomicBool>,
+    /// The case that ran last of those that were moved aside.
+    last_case: Cell<i64>,
 }
 
 /// Opens the file, takes it over and starts the engine.
 pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     let (conn, owner) = store::open(path, options.full_sync)?;
     let (to, from) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
     let engine = Engine {
         conn,
         owner,
@@ -149,6 +158,8 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         group: RefCell::default(),
         later: RefCell::default(),
         behind: Cell::new(false),
+        stop: stop.clone(),
+        last_case: Cell::new(0),
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
@@ -161,6 +172,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         .map_err(|e| EngineError::Other(e.to_string()))?;
     Ok(Handle {
         to,
+        stop,
         thread: Some(thread),
     })
 }
@@ -199,7 +211,8 @@ impl Engine {
                     Ok(tx.query_row(
                         "SELECT EXISTS (SELECT 1 FROM data WHERE name = ?1)
                              OR EXISTS (SELECT 1 FROM work WHERE state IN ('queued','ready',
-                                'thinking','acting','recovering','waiting','woken'))
+                                'thinking','acting','recovering','waiting','woken',
+                                'held','moved','branching'))
                              OR EXISTS (SELECT 1 FROM events WHERE stage <> 'done')",
                         [&def.name],
                         |r| r.get(0),

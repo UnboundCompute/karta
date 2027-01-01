@@ -2,7 +2,7 @@
 
 use super::words::{reserved, unsupported};
 use super::{MAX_DEPTH, Parser, Res};
-use crate::ast::*;
+use crate::ast::{self, *};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Piece, Tok, Token};
 
@@ -115,18 +115,18 @@ impl Parser {
                 let (s, d) = (e.span.to(self.last_span()), e.depth);
                 e = self.make(ExprKind::Try(Box::new(e)), s, d)?;
             } else if self.is("[") && !fresh {
-                let span = self.span();
-                return self.error(
-                    Diag::new(span, "Picking an item by its place is not supported yet")
-                        .hint("Use `for`, `first`, `last` or `take`"),
-                );
+                self.next();
+                let at = self.expr()?;
+                self.need("]")?;
+                let (s, d) = (e.span.to(self.last_span()), e.depth.max(at.depth));
+                e = self.make(ExprKind::Index(Box::new(e), Box::new(at)), s, d)?;
             } else {
                 return Ok(e);
             }
         }
     }
 
-    fn args(&mut self) -> Res<Vec<Arg>> {
+    pub(super) fn args(&mut self) -> Res<Vec<Arg>> {
         self.need("(")?;
         let mut args = Vec::new();
         while !self.is(")") {
@@ -162,6 +162,10 @@ impl Parser {
                 self.next();
                 self.make(ExprKind::Int(n), span, 0)
             }
+            Tok::Decimal(n) => {
+                self.next();
+                self.make(ExprKind::Decimal(n), span, 0)
+            }
             Tok::Text(pieces) => {
                 self.next();
                 let (parts, depth) = self.text_parts(pieces, span)?;
@@ -194,6 +198,8 @@ impl Parser {
                 let d = items.iter().map(|e| e.depth).max().unwrap_or(0);
                 self.make(ExprKind::List(items), span.to(self.last_span()), d)
             }
+            // `{ name: 1 }` is a record, `{ "a": 1 }` and `{}` are maps.
+            Tok::Sym("{") if !matches!(self.ahead(1).tok, Tok::Word(_)) => self.map(),
             Tok::Sym("{") => {
                 self.next();
                 let mut fields = Vec::new();
@@ -231,6 +237,7 @@ impl Parser {
                     self.make(ExprKind::Think(ty, args), span.to(self.last_span()), d)
                 }
                 "match" => self.match_expr(),
+                "parallel" => self.parallel(),
                 "wait" => self.error(Diag::new(
                     span,
                     "Waiting for an event or a result is not supported yet",
@@ -261,12 +268,43 @@ impl Parser {
         }
     }
 
-    fn text_parts(&mut self, pieces: Vec<Piece>, whole: Span) -> Res<(Vec<Part>, usize)> {
+    fn map(&mut self) -> Res<Expr> {
+        let span = self.need("{")?;
+        let mut items = Vec::new();
+        while !self.is("}") {
+            let key = self.expr()?;
+            self.need(":")?;
+            items.push((key, self.expr()?));
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.need("}")?;
+        let d = items.iter().map(|(k, v)| k.depth.max(v.depth)).max();
+        let span = span.to(self.last_span());
+        self.make(ExprKind::Map(items), span, d.unwrap_or(0))
+    }
+
+    /// `parallel for x in list { ... }`: a list with the result of each branch.
+    fn parallel(&mut self) -> Res<Expr> {
+        let span = self.span();
+        self.next();
+        self.need_word("for")?;
+        let name = self.name("a name for each item")?;
+        self.need_word("in")?;
+        let list = self.expr()?;
+        let body = self.block()?;
+        let d = list.depth.max(body.depth);
+        let span = span.to(self.last_span());
+        self.make(ExprKind::Parallel(name, Box::new(list), body), span, d)
+    }
+
+    fn text_parts(&mut self, pieces: Vec<Piece>, whole: Span) -> Res<(Vec<ast::Piece>, usize)> {
         let mut parts = Vec::new();
         let mut depth = 0;
         for piece in pieces {
             match piece {
-                Piece::Plain(s) => parts.push(Part::Plain(s)),
+                Piece::Plain(s) => parts.push(ast::Piece::Plain(s)),
                 Piece::Value(mut tokens) => {
                     let end = tokens
                         .last()
@@ -293,7 +331,7 @@ impl Parser {
                     self.at = at;
                     let value = value?;
                     depth = depth.max(value.depth);
-                    parts.push(Part::Value(value));
+                    parts.push(ast::Piece::Value(value));
                 }
             }
         }

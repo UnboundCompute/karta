@@ -15,6 +15,8 @@ pub enum EngineError {
     NotOwner,
     Db(rusqlite::Error),
     Other(String),
+    /// Long code was ended because the engine stops. Not a fault.
+    Stopped,
 }
 
 impl std::fmt::Display for EngineError {
@@ -25,6 +27,7 @@ impl std::fmt::Display for EngineError {
             }
             EngineError::Db(e) => write!(f, "the database failed: {e}"),
             EngineError::Other(s) => write!(f, "{s}"),
+            EngineError::Stopped => write!(f, "the engine was stopped"),
         }
     }
 }
@@ -68,7 +71,7 @@ CREATE TABLE IF NOT EXISTS events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, sender TEXT NOT NULL, payload TEXT NOT NULL,
   at INTEGER NOT NULL,
-  -- new, cases, deliver, held or done
+  -- new, cases, moved, deliver, held or done
   stage TEXT NOT NULL, outcome TEXT,
   agent INTEGER, program TEXT, step INTEGER NOT NULL DEFAULT 0,
   tries INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0,
@@ -82,7 +85,8 @@ CREATE TABLE IF NOT EXISTS work (
   -- the name that queues, and the same without its key
   name TEXT NOT NULL, base TEXT NOT NULL,
   is_on INTEGER NOT NULL, place INTEGER NOT NULL, policy TEXT NOT NULL, program TEXT NOT NULL,
-  -- queued, ready, thinking, acting, recovering, waiting, woken, or ended:
+  -- queued, held, ready, moved, thinking, acting, branching, recovering, waiting, woken, or
+  -- ended:
   -- done, failed, cancelled, dropped, merged
   state TEXT NOT NULL,
   event INTEGER, turn INTEGER NOT NULL, by_case INTEGER NOT NULL,
@@ -110,7 +114,7 @@ CREATE TABLE IF NOT EXISTS actions (
   by_case INTEGER NOT NULL, action TEXT NOT NULL, inputs TEXT NOT NULL, bytes BLOB NOT NULL,
   -- does its work use the result
   read INTEGER NOT NULL,
-  -- asked, sending, recovering, or ended: done, failed, unknown, blocked, cancelled
+  -- held, asked, sending, recovering, or ended: done, failed, unknown, blocked, cancelled
   state TEXT NOT NULL, result TEXT,
   attempts INTEGER NOT NULL DEFAULT 0, until INTEGER, next INTEGER,
   -- never send again, because its work was cancelled
@@ -128,6 +132,10 @@ CREATE TABLE IF NOT EXISTS data (
   key TEXT, row TEXT NOT NULL, work INTEGER, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS data_rows ON data(name, agent, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS data_key ON data(name, agent, key) WHERE key IS NOT NULL;
+-- How to take back changes that are saved but not final. See `turn/undo.rs`.
+CREATE TABLE IF NOT EXISTS undo (
+  owner INTEGER NOT NULL, n INTEGER NOT NULL, what TEXT NOT NULL,
+  PRIMARY KEY (owner, n)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, agent TEXT NOT NULL,
   -- `log` rows are for finding out what happened. Nobody needs to act on them
@@ -149,6 +157,7 @@ pub fn open(path: &Path, full_sync: bool) -> Result<(Connection, i64), EngineErr
     }
     let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
     tx.execute_batch(SCHEMA)?;
+    add_columns(&tx)?;
     match meta(&tx, "layout")? {
         None => set_meta(&tx, "layout", LAYOUT)?,
         Some(LAYOUT) => {}
@@ -162,6 +171,33 @@ pub fn open(path: &Path, full_sync: bool) -> Result<(Connection, i64), EngineErr
     set_meta(&tx, "owner", owner)?;
     tx.commit()?;
     Ok((conn, owner))
+}
+
+/// What was added to tables that older files have already.
+fn add_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    for (table, column) in [
+        // A case that was moved aside.
+        ("events", "frame TEXT"),
+        // The work that a branch belongs to, its place, and how it ended.
+        ("work", "parent INTEGER"),
+        ("work", "branch INTEGER"),
+        ("work", "result TEXT"),
+    ] {
+        let name = column.split(' ').next().unwrap_or_default();
+        let there: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            [table, name],
+            |r| r.get(0),
+        )?;
+        if !there {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))?;
+        }
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS work_moved ON work(agent) WHERE state = 'moved';
+         CREATE INDEX IF NOT EXISTS events_moved ON events(agent) WHERE stage = 'moved';
+         CREATE INDEX IF NOT EXISTS work_parent ON work(parent, state) WHERE parent IS NOT NULL;",
+    )
 }
 
 /// Opens the file without taking it over.
