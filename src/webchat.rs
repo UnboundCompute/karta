@@ -6,6 +6,9 @@
 //! changes nothing, in this run or any later one. A typed message is saved with its ID before
 //! the page hears that it was accepted, and is marked only after the engine has saved it too.
 //! What is not marked is handed over again with the same ID, which the engine recognises.
+//!
+//! Waiting for the disk takes most of the time, so writes that arrive while another one is
+//! being saved are saved together. Each caller still hears back only once its own is saved.
 
 use crate::adapters::{Chat, Clock, Incoming, SendRequest, SendResult, SystemClock, lock};
 use crate::diag::is_bidi;
@@ -13,7 +16,9 @@ use crate::engine::{Handle, Hook};
 use crate::store::{EngineError, set_meta};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -25,6 +30,8 @@ const MAX_PEOPLE: i64 = 500;
 /// Messages in one answer to the page, and about how many bytes of text.
 const PAGE: usize = 50;
 const PAGE_BYTES: usize = 512 << 10;
+/// Writes that are saved together at most, and messages handed over together.
+const GROUP: usize = 64;
 /// Used when nobody is named and the file is new.
 const SAMPLE_PEOPLE: [&str; 2] = ["Alex", "Sam"];
 
@@ -96,8 +103,25 @@ pub struct Messages {
     pub more: bool,
 }
 
+/// Ends a write: gets why it could not be saved, if so, and tells the caller.
+type Tell = Box<dyn FnOnce(Option<&str>) + Send>;
+
+/// Makes the change. False means that it was refused and must be undone. Without a
+/// connection it only says how to tell the caller.
+type Run = Box<dyn FnOnce(Option<&Connection>) -> (bool, Tell) + Send>;
+
+/// A write that waits.
+struct Job {
+    what: &'static str,
+    run: Run,
+}
+
 pub struct WebChat {
     conn: Mutex<Connection>,
+    /// For reading, so that the page does not wait while something is being saved. It sees
+    /// only what is saved.
+    reader: Mutex<Connection>,
+    jobs: Mutex<VecDeque<Job>>,
     hook: Option<Hook>,
     /// Is there something to hand over, and should handing over end?
     open: Mutex<(bool, bool)>,
@@ -204,6 +228,8 @@ impl WebChat {
         tx.commit()?;
         Ok(WebChat {
             conn: Mutex::new(conn),
+            reader: Mutex::new(crate::store::read_only(path)?),
+            jobs: Mutex::default(),
             hook,
             open: Mutex::new((true, false)),
             changed: Condvar::new(),
@@ -216,20 +242,99 @@ impl WebChat {
         }
     }
 
-    fn write<T>(&self, what: &str, f: impl FnOnce(&Connection) -> Result<T, No>) -> Result<T, No> {
-        let conn = lock(&self.conn);
-        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
-        let value = f(&tx)?;
-        self.hook(&format!("before saving {what}"));
-        tx.commit()?;
-        self.hook(&format!("after saving {what}"));
-        Ok(value)
+    /// Saves a change and gives its result once it is saved.
+    ///
+    /// There is no thread for this. Whoever gets hold of the file first saves everything that
+    /// waits by then, also for the others.
+    fn write<T: Send + 'static>(
+        &self,
+        what: &'static str,
+        f: impl FnOnce(&Connection) -> Result<T, No> + Send + 'static,
+    ) -> Result<T, No> {
+        let (to, from) = mpsc::channel();
+        let run = move |tx: Option<&Connection>| -> (bool, Tell) {
+            let gone = || No::Broken(EngineError::Other("it was not saved".into()));
+            let result = tx.ok_or_else(gone).and_then(f);
+            let good = result.is_ok();
+            let tell = move |broken: Option<&str>| {
+                let result = match broken {
+                    Some(why) => Err(No::Broken(EngineError::Other(why.into()))),
+                    None => result,
+                };
+                let _ = to.send(result);
+            };
+            (good, Box::new(tell))
+        };
+        lock(&self.jobs).push_back(Job {
+            what,
+            run: Box::new(run),
+        });
+        loop {
+            let conn = lock(&self.conn);
+            match from.try_recv() {
+                Ok(result) => return result,
+                // Not reached by those who held the file before, so it still waits.
+                Err(TryRecvError::Empty) => self.save_waiting(&conn),
+                // Whoever was saving it panicked. Nothing of that is saved.
+                Err(TryRecvError::Disconnected) => {
+                    return Err(No::Broken(EngineError::Other("the chat broke".into())));
+                }
+            }
+        }
+    }
+
+    /// Saves the writes that wait in one transaction, in their order. One that is refused
+    /// undoes only itself. If the file fails, none is saved and every caller is told.
+    fn save_waiting(&self, conn: &Connection) {
+        let jobs: Vec<Job> = {
+            let mut jobs = lock(&self.jobs);
+            let n = jobs.len().min(GROUP);
+            jobs.drain(..n).collect()
+        };
+        let names: Vec<&str> = jobs.iter().map(|j| j.what).collect();
+        let mut tells = Vec::new();
+        let saved = self.save_all(conn, jobs, &mut tells);
+        if saved.is_ok() {
+            for what in names {
+                self.hook(&format!("after saving {what}"));
+            }
+        }
+        let why = saved.err().map(|e| e.to_string());
+        for tell in tells {
+            tell(why.as_deref());
+        }
+    }
+
+    fn save_all(&self, conn: &Connection, jobs: Vec<Job>, tells: &mut Vec<Tell>) -> Res<()> {
+        let mut jobs = jobs.into_iter();
+        let mut run = || -> Res<()> {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            for job in jobs.by_ref() {
+                tx.execute_batch("SAVEPOINT job")?;
+                let (good, tell) = (job.run)(Some(&tx));
+                tells.push(tell);
+                if !good {
+                    // Fails if SQLite has undone everything by itself, as with a full disk.
+                    tx.execute_batch("ROLLBACK TO job")?;
+                }
+                tx.execute_batch("RELEASE job")?;
+                self.hook(&format!("before saving {}", job.what));
+            }
+            self.hook("before saving a group of the chat");
+            tx.commit()?;
+            self.hook("after saving a group of the chat");
+            Ok(())
+        };
+        let result = run();
+        // Those that had no turn must hear of it too.
+        tells.extend(jobs.map(|job| (job.run)(None).1));
+        result
     }
 
     /// Adds a person, or opens the chat of a name that an agent wrote to before.
     pub fn add_person(&self, raw: &str) -> Result<i64, No> {
         let name = clean_name(raw).map_err(No::Wrong)?;
-        self.write("a person", |tx| add(tx, &name))
+        self.write("a person", move |tx| add(tx, &name))
     }
 
     /// Saves a typed message. Gives its number, which is the same if the page sends it again.
@@ -247,10 +352,11 @@ impl WebChat {
                 "A message can have at most {MAX_TEXT} characters"
             )));
         }
-        let seq = self.write("a typed message", |tx| {
+        let client = client.to_string();
+        let seq = self.write("a typed message", move |tx| {
             let old: Option<(i64, i64, String)> = tx
                 .prepare_cached("SELECT seq, person, text FROM messages WHERE client = ?1")?
-                .query_row([client], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .query_row([&client], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()?;
             if let Some((seq, who, what)) = old {
                 if who == person && what == text {
@@ -282,25 +388,31 @@ impl WebChat {
         Ok(seq)
     }
 
-    /// Gives typed messages to the engine, one after the other, until `close` is called or the
+    /// Gives typed messages to the engine in their order, until `close` is called or the
     /// engine has stopped. Only one thread may do this, or the order is lost.
     pub fn hand_over(&self, engine: &Handle) -> Res<()> {
         loop {
-            let next: Option<String> = lock(&self.conn)
-                .prepare_cached("SELECT event FROM messages WHERE taken = 0 ORDER BY seq LIMIT 1")?
-                .query_row([], |r| r.get(0))
-                .optional()?;
+            let next: Vec<Incoming> = lock(&self.reader)
+                .prepare_cached(&format!(
+                    "{INCOMING} WHERE m.taken = 0 ORDER BY m.seq LIMIT ?1"
+                ))?
+                .query_map([GROUP], incoming)?
+                .collect::<Result<_, _>>()?;
             if lock(&self.open).1 {
                 return Ok(());
             }
-            if let Some(event) = next.and_then(|id| self.receive(&id)) {
-                let id = event.id.clone();
+            if !next.is_empty() {
+                let ids: Vec<String> = next.iter().map(|e| e.id.clone()).collect();
                 self.hook("before handing over");
-                engine.event(event)?;
+                // Comes back once all of them are saved there.
+                engine.events(next)?;
                 self.hook("after handing over");
-                let marked = self.write("that it was taken", |tx| {
-                    tx.prepare_cached("UPDATE messages SET taken = 1 WHERE event = ?1")?
-                        .execute([&id])?;
+                let marked = self.write("that it was taken", move |tx| {
+                    let mut mark =
+                        tx.prepare_cached("UPDATE messages SET taken = 1 WHERE event = ?1")?;
+                    for id in ids {
+                        mark.execute([id])?;
+                    }
                     Ok(())
                 });
                 if let Err(No::Broken(e)) = marked {
@@ -330,7 +442,7 @@ impl WebChat {
     }
 
     pub fn people(&self) -> Res<Vec<Person>> {
-        let conn = lock(&self.conn);
+        let conn = lock(&self.reader);
         let mut stmt = conn.prepare_cached(
             "SELECT id, name, member, (SELECT COUNT(*) FROM messages m
                WHERE m.person = p.id AND m.seq > p.seen AND NOT m.mine)
@@ -376,7 +488,7 @@ impl WebChat {
     }
 
     fn page(&self, person: i64, seq: i64, sql: &str) -> Res<Messages> {
-        let conn = lock(&self.conn);
+        let conn = lock(&self.reader);
         let mut stmt = conn.prepare_cached(sql)?;
         let mut rows = stmt.query([person, seq])?;
         let (mut messages, mut bytes) = (Vec::new(), 0);
@@ -398,7 +510,7 @@ impl WebChat {
     }
 
     pub fn seen(&self, person: i64, upto: i64) -> Result<(), No> {
-        self.write("what was seen", |tx| {
+        self.write("what was seen", move |tx| {
             // Never past the last message, or later ones would count as seen.
             tx.prepare_cached(
                 "UPDATE people SET seen = MAX(seen, MIN(?2, (SELECT COALESCE(MAX(seq), 0)
@@ -418,7 +530,7 @@ impl WebChat {
         let Some(id) = report.get(start..start + ID) else {
             return Ok(report.into());
         };
-        let text: Option<String> = lock(&self.conn)
+        let text: Option<String> = lock(&self.reader)
             .prepare_cached("SELECT substr(text, 1, 61) FROM messages WHERE event = ?1")?
             .query_row([id], |r| r.get(0))
             .optional()?;
@@ -431,6 +543,17 @@ impl WebChat {
             None => report.into(),
         })
     }
+}
+
+const INCOMING: &str =
+    "SELECT m.event, p.name, m.text FROM messages m JOIN people p ON p.id = m.person";
+
+fn incoming(r: &Row) -> Result<Incoming, rusqlite::Error> {
+    Ok(Incoming {
+        id: r.get(0)?,
+        from: r.get(1)?,
+        text: r.get(2)?,
+    })
 }
 
 fn message(r: &Row) -> Result<Message, rusqlite::Error> {
@@ -480,20 +603,9 @@ fn enter(tx: &Connection, name: &str, member: bool) -> Result<i64, No> {
 impl Chat for WebChat {
     /// `raw` is the ID of a saved message. Who sent it was settled when it was saved.
     fn receive(&self, raw: &str) -> Option<Incoming> {
-        lock(&self.conn)
-            .prepare_cached(
-                "SELECT m.event, p.name, m.text FROM messages m JOIN people p ON p.id = m.person
-                 WHERE m.event = ?1",
-            )
-            .and_then(|mut s| {
-                s.query_row([raw], |r| {
-                    Ok(Incoming {
-                        id: r.get(0)?,
-                        from: r.get(1)?,
-                        text: r.get(2)?,
-                    })
-                })
-            })
+        lock(&self.reader)
+            .prepare_cached(&format!("{INCOMING} WHERE m.event = ?1"))
+            .and_then(|mut s| s.query_row([raw], incoming))
             .ok()
     }
 
@@ -509,13 +621,14 @@ impl Chat for WebChat {
         if clean_name(&letter.to).as_ref() != Ok(&letter.to) {
             return failed("Nobody in this chat can have that name".into(), true);
         }
-        let saved = self.write("a delivery", |tx| {
+        let key = request.key.clone();
+        let saved = self.write("a delivery", move |tx| {
             let person = enter(tx, &letter.to, false)?;
             tx.prepare_cached(
                 "INSERT INTO messages (person, mine, text, at, action) VALUES (?1, 0, ?2, ?3, ?4)
                  ON CONFLICT (action) DO NOTHING",
             )?
-            .execute(params![person, letter.text, SystemClock.now(), request.key])?;
+            .execute(params![person, letter.text, SystemClock.now(), key])?;
             Ok(())
         });
         match saved {
