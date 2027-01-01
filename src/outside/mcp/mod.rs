@@ -288,11 +288,7 @@ fn start(
     });
 }
 
-fn open(
-    program: &Arc<Program>,
-    settings: &Arc<Settings>,
-    def: &ServerDef,
-) -> Result<Link, String> {
+fn open(program: &Arc<Program>, settings: &Arc<Settings>, def: &ServerDef) -> Result<Link, String> {
     let given = |code: &Option<Code>| match code {
         Some(code) => evaluate(
             program,

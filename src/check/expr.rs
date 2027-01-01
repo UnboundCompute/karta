@@ -5,7 +5,7 @@ use super::words::{a, capital};
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::parser::{CHAT, ROLE, unit_ms};
+use crate::parser::unit_ms;
 use crate::program::*;
 use crate::value::{Type, Value};
 
@@ -204,90 +204,6 @@ impl Checker<'_> {
             }
             ExprKind::Think(ty, args) => self.think(e.span, ty, args),
             ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, true),
-        }
-    }
-
-    fn name(&mut self, n: &str, span: Span) -> Type {
-        if let Some((slot, ty)) = self.var(n) {
-            self.op(Op::Load(slot));
-            return ty;
-        }
-        match n {
-            ROLE if self.agent.as_ref().is_none_or(|a| !a.has_role) => {
-                self.op(Op::Const(Value::Context(vec![])));
-                Type::Context
-            }
-            ROLE => self.name("role", span),
-            CHAT => {
-                self.op(Op::Chat);
-                Type::Context
-            }
-            "now" => {
-                self.op(Op::Now);
-                self.notes(does::NOW);
-                match self.place {
-                    Place::Rule => self.wrong(span, "`now` in a rule is not supported yet"),
-                    Place::Plain(what) => self.wrong(span, format!("{what} cannot use `now`")),
-                    _ => Type::Time,
-                }
-            }
-            "None" => {
-                self.op(Op::Const(Value::none()));
-                Type::option(Type::Any)
-            }
-            "role" => {
-                self.op(Op::Role);
-                self.notes(does::ROLE);
-                if !self.agent.as_ref().is_some_and(|a| a.has_role) {
-                    return self.wrong_hint(
-                        span,
-                        "This agent has no `role`",
-                        "Add a line such as `role \"Be kind and short.\"`",
-                    );
-                }
-                if !matches!(self.place, Place::Case | Place::Work | Place::Fn) {
-                    return self.wrong(span, "A condition cannot use `role`");
-                }
-                Type::Text
-            }
-            _ => {
-                if let Some(t) = self.variant(span, None, n, None) {
-                    return t;
-                }
-                if self.settings.groups.contains_key(n) {
-                    self.op(Op::Group(n.into()));
-                    return Type::list(Type::Person);
-                }
-                self.op(Op::Const(Value::Unit));
-                if self.find_fn(n).is_some() {
-                    return self.wrong_hint(
-                        span,
-                        format!("`{n}` is a function"),
-                        format!("Call it: `{n}(...)`"),
-                    );
-                }
-                if self.find_data(n).is_some() {
-                    return self.wrong_hint(
-                        span,
-                        format!("`{n}` is data, not a value"),
-                        format!(
-                            "Read it with `{n}.all`, `{n}.last`, `{n}.size` or `{n}.where(...)`"
-                        ),
-                    );
-                }
-                if self.used.contains(n) {
-                    return self.wrong(span, format!("`{n}` cannot be used as a value"));
-                }
-                self.unknown(span, n, "name")
-            }
-        }
-    }
-
-    /// A local value, to read a part of it without copying all of it.
-    fn plain_var(&mut self, e: &Expr) -> Option<(usize, Type)> {
-        match &e.kind {
-            ExprKind::Name(n) => self.var(n),
-            _ => None,
         }
     }
 

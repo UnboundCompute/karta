@@ -149,11 +149,13 @@ impl Parser {
                 }
                 "within" => within.replace(self.time()?).is_some(),
                 _ => {
-                    return self.error(Diag::new(
-                        name.span,
-                        format!("`hmac` has no input called `{}`", name.text),
-                    )
-                    .hint("It has `form`, `over`, `time` and `within`"));
+                    return self.error(
+                        Diag::new(
+                            name.span,
+                            format!("`hmac` has no input called `{}`", name.text),
+                        )
+                        .hint("It has `form`, `over`, `time` and `within`"),
+                    );
                 }
             };
             if twice {

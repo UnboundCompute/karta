@@ -129,7 +129,11 @@ impl Turn<'_> {
             return Ok(Vec::new());
         }
         let own = self.newest.agent(who.kind).map_or(&[][..], |a| &a.rules);
-        let mut names: Vec<&String> = own.iter().chain(&self.newest.forbids).map(|r| &r.action).collect();
+        let mut names: Vec<&String> = own
+            .iter()
+            .chain(&self.newest.forbids)
+            .map(|r| &r.action)
+            .collect();
         names.retain(|n| n.contains('.'));
         names.sort_unstable();
         names.dedup();

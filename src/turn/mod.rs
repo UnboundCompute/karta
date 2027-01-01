@@ -10,6 +10,7 @@ mod calls;
 mod catch;
 mod change;
 mod data;
+mod each;
 mod frame;
 mod methods;
 mod more;

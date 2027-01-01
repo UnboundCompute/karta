@@ -74,7 +74,8 @@ impl<'a> Turn<'a> {
         let (Value::Json(given), Value::Text(tool)) = (f.pop()?, f.pop()?) else {
             return error("The program is damaged: a tool has no name or no inputs");
         };
-        let (names, args): (Vec<_>, _) = crate::ai::inputs(given).or_else(error)?.into_iter().unzip();
+        let (names, args): (Vec<_>, _) =
+            crate::ai::inputs(given).or_else(error)?.into_iter().unzip();
         let (id, blocked) = self.act(f, &tool, Some(&names), args, true)?;
         self.changed(f, Undo::Act(id));
         Ok((id, blocked))

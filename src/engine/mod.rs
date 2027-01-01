@@ -10,6 +10,7 @@
 //! saved: no send, no AI call, and no word to a caller that an event was taken. A crash
 //! undoes the whole group, which is as if none of its steps had run yet.
 
+mod deliver;
 mod events;
 mod group;
 mod handle;

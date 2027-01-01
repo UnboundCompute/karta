@@ -1,9 +1,9 @@
 //! Tools, `think`, and files for the AI.
 
-use super::{Checker, Param};
 use super::deeds::{Deed, From};
 use super::fns::{FnInfo, Todo, does};
 use super::words::a;
+use super::{Checker, Param};
 use crate::ai::Shape;
 use crate::ast::{self, *};
 use crate::diag::Span;

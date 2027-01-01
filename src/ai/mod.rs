@@ -1,5 +1,6 @@
 //! What Karta keeps and checks for the AI, whichever service answers.
 
+mod begin;
 mod calls;
 mod chat;
 mod files;

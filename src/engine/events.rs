@@ -6,7 +6,6 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{Engine, Res};
 use crate::adapters::Happened;
-use crate::ast::Policy;
 use crate::program::{FIRST_SLOT, Program};
 use crate::records::forget::forgotten;
 use crate::store::{EngineError, Fault, json, next_turn, unjson, write_report};
@@ -20,15 +19,15 @@ pub(super) struct Event {
     pub(super) kind: String,
     pub(super) sender: String,
     pub(super) payload: Value,
-    stage: String,
-    agent: Option<i64>,
-    program: Option<String>,
-    step: usize,
-    tries: i64,
-    handled: bool,
-    failed: bool,
+    pub(super) stage: String,
+    pub(super) agent: Option<i64>,
+    pub(super) program: Option<String>,
+    pub(super) step: usize,
+    pub(super) tries: i64,
+    pub(super) handled: bool,
+    pub(super) failed: bool,
     /// Where its case stands, if that was moved aside.
-    frame: Option<String>,
+    pub(super) frame: Option<String>,
 }
 
 impl Engine {
@@ -151,7 +150,7 @@ impl Engine {
     }
 
     /// The program an event was found an agent with. All its cases come from that one.
-    fn bound(&self, e: &Event) -> Res<(Arc<Program>, i64)> {
+    pub(super) fn bound(&self, e: &Event) -> Res<(Arc<Program>, i64)> {
         match (&e.program, e.agent) {
             (Some(p), Some(a)) => Ok((self.library.get(&self.conn, p)?, a)),
             _ => Err(EngineError::Other(
@@ -160,7 +159,7 @@ impl Engine {
         }
     }
 
-    fn frame(&self, desk: &Desk, agent: i64, slots: usize, event: &Value) -> Res<Frame> {
+    pub(super) fn frame(&self, desk: &Desk, agent: i64, slots: usize, event: &Value) -> Res<Frame> {
         let (key, start): (String, String) = desk
             .tx
             .prepare_cached("SELECT key, start FROM karta_agents WHERE id = ?1")?
@@ -282,91 +281,6 @@ impl Engine {
                 "UPDATE karta_events SET stage = 'cases', frame = NULL WHERE seq = ?1 AND stage = 'moved'",
             )?
             .execute([seq])?;
-        Ok(())
-    }
-
-    /// Queues work for the first `on` that fits.
-    fn deliver(&self, e: &Event) -> Res<()> {
-        let (program, agent) = self.bound(e)?;
-        let kind = self.kind(agent)?;
-        let newest = self.newest();
-        let hash = e.program.clone().unwrap_or_default();
-        self.write("a delivery", |desk| {
-            if e.failed {
-                return end_event(desk, e.seq, "failed");
-            }
-            if e.handled {
-                return end_event(desk, e.seq, "handled");
-            }
-            let who = Who {
-                agent,
-                kind: &kind,
-                work: None,
-                event: Some(e.seq),
-                turn: next_turn(desk.tx)?,
-            };
-            let ons = program.agent(&kind).map_or(&[][..], |a| &a.ons);
-            for (place, on) in ons.iter().enumerate().filter(|(_, o)| o.event == e.kind) {
-                let found = || -> Result<Option<String>, Fault> {
-                    let mut turn = Turn::new(desk, &program, &newest, Some(who));
-                    let mut frame = self.frame(desk, agent, on.cond.slots, &e.payload)?;
-                    if !turn.test(&on.cond, &mut frame)? {
-                        return Ok(None);
-                    }
-                    let Some(key) = &on.key else {
-                        return Ok(Some(on.name.clone()));
-                    };
-                    let mut frame = self.frame(desk, agent, key.slots, &e.payload)?;
-                    let key = turn.eval(key, &mut frame)?;
-                    Ok(Some(format!("{}({})", on.name, key.show())))
-                };
-                let name = match found() {
-                    Ok(Some(name)) => name,
-                    Ok(None) => continue,
-                    Err(Fault::Engine(e)) => return Err(e),
-                    Err(Fault::Error(why)) => {
-                        desk.report(
-                            agent,
-                            &format!("The event {} could not be delivered: {why}", e.id),
-                        )?;
-                        return end_event(desk, e.seq, "failed");
-                    }
-                };
-                desk.tx
-                    .prepare_cached(
-                        "INSERT INTO karta_work (agent, name, base, is_on, place, policy, program,
-                                           state, event, turn, by_case, inputs)
-                         VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, 'queued', ?7, ?8, 0, ?9)",
-                    )?
-                    .execute(params![
-                        agent,
-                        name,
-                        on.name,
-                        place,
-                        match on.policy {
-                            Policy::Queue => "Queue",
-                            Policy::Merge => "Merge",
-                            Policy::Interrupt => "Interrupt",
-                        },
-                        hash,
-                        e.seq,
-                        who.turn,
-                        json(&[&e.payload])
-                    ])?;
-                desk.settle(agent, &name)?;
-                return end_event(desk, e.seq, "delivered");
-            }
-            desk.log(agent, &format!("Nothing took the event {}", e.id))?;
-            end_event(desk, e.seq, "not taken")
-        })
-    }
-
-    pub(super) fn settle_all(&self, desk: &Desk, agent: i64, mut names: Vec<String>) -> Res<()> {
-        names.sort();
-        names.dedup();
-        for n in names {
-            desk.settle(agent, &n)?;
-        }
         Ok(())
     }
 }

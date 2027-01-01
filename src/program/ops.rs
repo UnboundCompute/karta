@@ -1,0 +1,200 @@
+//! The steps that a program is made of.
+
+use super::*;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Code {
+    pub ops: Vec<Op>,
+    pub slots: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Op {
+    Const(Value),
+    Load(usize),
+    Store(usize),
+    Pop,
+    Bin(BinOp),
+    Not,
+    Neg,
+    Jump(usize),
+    JumpIfFalse(usize),
+    /// For `and` and `or`: jumps and keeps the value if it equals `when`, else drops it.
+    JumpKeep {
+        when: bool,
+        to: usize,
+    },
+    List(usize),
+    Record(Vec<String>),
+    Join(usize),
+    /// Keeps the parts of a text apart until it is known who will read it.
+    Parts(usize),
+    Context(usize),
+    Some,
+    Field(String),
+    Method(String, usize),
+    /// Runs the code up to `end` for each item of the list on the stack.
+    Each {
+        how: Each,
+        param: usize,
+        end: usize,
+    },
+    EndEach,
+    /// Tests a value against a pattern and binds its names, or jumps.
+    Match {
+        slot: usize,
+        pattern: Pat,
+        fail: usize,
+    },
+    NoMatch,
+    /// Takes the next item of a list, or jumps when there is none.
+    Next {
+        list: usize,
+        index: usize,
+        item: usize,
+        end: usize,
+    },
+    Try,
+    Role,
+    /// Marks the text on the stack as the role, for a `Context`.
+    AsRole,
+    Now,
+    Data {
+        table: usize,
+        op: DataOp,
+    },
+    /// Works with the records of `data`.
+    Rows {
+        table: usize,
+        op: RowOp,
+    },
+    /// Takes a record with the new values, and the record to change.
+    Change,
+    Remove,
+    Changes,
+    /// Takes a person, and deletes what is saved about them.
+    Forget,
+    /// Takes the time window, if there is one, then the values of `inputs`.
+    Count {
+        action: String,
+        inputs: Vec<String>,
+        window: bool,
+    },
+    /// Asks for an action. With `read`, the work pauses until it has ended.
+    Act {
+        action: String,
+        read: bool,
+        /// The names of its inputs. `None` for the `send` of the built-in chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inputs: Option<Vec<String>>,
+    },
+    /// Reaches another service from inside the code of an action. An empty name marks an
+    /// input without one.
+    Reach {
+        what: String,
+        names: Vec<String>,
+    },
+    Think,
+    Ask(Box<Ask>),
+    /// Reads the file at the path on the stack.
+    File {
+        image: bool,
+    },
+    /// The chat before the message that is the first value of this code.
+    Chat,
+    /// A value and the people of a group in `config.yaml`, read each time.
+    Config(String),
+    Group(String),
+    /// An id and the name of a service to the person who has it there, or `back`.
+    /// Uses the tool of an MCP server whose name and inputs as JSON are on the stack.
+    Served,
+    Service {
+        back: bool,
+    },
+    Wait,
+    CancelAll,
+    CancelName(String),
+    CancelSelf,
+    Handled,
+    Report,
+    Do {
+        work: usize,
+        inputs: usize,
+    },
+    /// Ends the call that runs now. Its value is on top of its stack, if it has one.
+    Return,
+    /// Calls `fns[func]` with its inputs from the stack. Its value comes back on the stack.
+    Call {
+        func: usize,
+        inputs: usize,
+    },
+    /// Takes the keys and values of `n` pairs.
+    Map(usize),
+    /// Makes a variant that holds the value on the stack.
+    Variant(String),
+    /// Takes the place, then the list, map or text.
+    Index,
+    /// Takes the place, and reads from a local value without copying all of it.
+    Item(usize),
+    /// Reads a field of a local value without copying all of it.
+    Part(usize, String),
+    /// Moves a local value to the stack.
+    Take(usize),
+    /// Adds the value on the stack to the list in a local value.
+    Append(usize),
+    /// Takes the list of keys, then the list to sort by them.
+    SortBy,
+    /// The lines from here on are a test, or no longer one.
+    Quiet(bool),
+    /// Changes a part of a local value. A `None` in the path takes its place from the stack,
+    /// where the new value is on top.
+    Put {
+        slot: usize,
+        path: Vec<Option<String>>,
+        op: Option<BinOp>,
+    },
+    /// Ends the call as failed, with the text on the stack as the reason.
+    Fail,
+    /// What fails from here on is taken back, and goes on at `to` with the reason.
+    TryBegin {
+        to: usize,
+        /// Local values from here on are only used inside.
+        inner: usize,
+    },
+    TryEnd,
+    /// Runs `fns[func]` once for each item of the list on the stack, all at the same time.
+    /// `captured` copies local values: from here, to there.
+    Parallel {
+        func: usize,
+        captured: Vec<(usize, usize)>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Each {
+    Any,
+    All,
+    Filter,
+    Map,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataOp {
+    Add,
+    Set,
+    All,
+    Latest,
+    Size,
+    Has,
+    Get,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Pat {
+    Any,
+    Bind(usize),
+    Equals(Value),
+    Variant(String, Option<Box<Pat>>),
+    /// The fields of a record, in their order.
+    Parts(Vec<Pat>),
+}

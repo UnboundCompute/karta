@@ -76,7 +76,11 @@ fn fits(
     if let Some(within) = s.within {
         let at: i64 = time.and_then(|t| t.parse().ok()).ok_or(WRONG)?;
         // Seconds, or milliseconds if the number is that large.
-        let at = if at.unsigned_abs() < 100_000_000_000 { at * 1000 } else { at };
+        let at = if at.unsigned_abs() < 100_000_000_000 {
+            at * 1000
+        } else {
+            at
+        };
         if now.abs_diff(at) > within.unsigned_abs() {
             return Err("The signature is too old, or from the future");
         }
