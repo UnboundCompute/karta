@@ -86,10 +86,13 @@ impl Desk<'_> {
         let changed = self
             .tx
             .prepare_cached(
-                "UPDATE karta_work SET state = 'ready'
+                "UPDATE karta_work SET state = 'woken', cleanup = NULL
                  WHERE id = ?1 AND state = 'failed' AND frame IS NOT NULL",
             )?
             .execute([flow.work])?;
+        let sql = "SELECT name FROM karta_work WHERE id = ?1";
+        let name: String = (self.tx.prepare_cached(sql)?).query_row([flow.work], |r| r.get(0))?;
+        self.settle(flow.agent, &name)?;
         Ok(changed > 0)
     }
 

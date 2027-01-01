@@ -13,6 +13,7 @@ pub use data::*;
 pub use outside::*;
 
 use crate::diag::Span;
+use crate::program::When;
 use rust_decimal::Decimal;
 
 #[derive(Clone, Debug, Default)]
@@ -38,6 +39,8 @@ pub struct File {
     pub tools: Vec<Tool>,
     /// Held like agents, whose items they become. Their key may be left out.
     pub parts: Vec<Part>,
+    /// Names of agents, each with an event that some code tells it.
+    pub told: Vec<(String, String)>,
     pub outside: Outside,
 }
 
@@ -128,6 +131,27 @@ pub struct Items {
     pub tools: Vec<Tool>,
     /// The handler that `reply` stands for. It comes after all others of the agent.
     pub reply: Option<On>,
+    /// Every event that a `wait` in it names.
+    pub waits: Vec<EventPattern>,
+    pub every: Vec<Timed>,
+    pub whenever: Vec<Whenever>,
+}
+
+/// `every 1.hour { }` or `every day at "09:00" { }`. Its code is work that nobody can name.
+#[derive(Debug)]
+pub struct Timed {
+    pub when: When,
+    pub work: Work,
+}
+
+/// `whenever COND { }` or `whenever Order as o if COND { }`. The name of its work stands where
+/// the text before the block is.
+#[derive(Debug)]
+pub struct Whenever {
+    /// The data, and the name of the record in the condition and in the work.
+    pub record: Option<(Name, Name)>,
+    pub cond: Expr,
+    pub work: Work,
 }
 
 #[derive(Debug)]
@@ -145,7 +169,7 @@ pub enum RouteKind {
 }
 
 /// `Message(m)` or `Message(_)`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct EventPattern {
     pub event: Name,
     pub bind: Option<Name>,
@@ -198,6 +222,7 @@ pub struct Case {
     pub pattern: EventPattern,
     pub cond: Option<Expr>,
     pub body: Block,
+    pub cleanup: Option<Block>,
     pub span: Span,
 }
 
@@ -215,6 +240,7 @@ pub struct On {
     pub name: Option<(Name, Option<Expr>)>,
     pub policy: Policy,
     pub body: Block,
+    pub cleanup: Option<Block>,
     pub span: Span,
 }
 
@@ -223,6 +249,7 @@ pub struct Work {
     pub name: Name,
     pub params: Vec<(Name, TypeName)>,
     pub body: Block,
+    pub cleanup: Option<Block>,
 }
 
 /// Something the AI may call.

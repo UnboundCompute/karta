@@ -3,6 +3,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::events::{Event, end_event};
+use super::told::{give, release};
 use super::{Engine, Res};
 use crate::ast::RouteKind;
 use crate::program::{AgentDef, FIRST_SLOT, Program};
@@ -24,22 +25,9 @@ impl Engine {
                         Found::Repeat(agent, starter) => repeat = Some((agent, starter)),
                         Found::Agent(agent, created) => {
                             if created {
-                                // An event that came too early may belong to this agent.
-                                desk.tx.execute(
-                                    "UPDATE karta_events SET stage = 'new' WHERE stage = 'held'",
-                                    [],
-                                )?;
+                                release(desk)?;
                             }
-                            desk.tx
-                                .prepare_cached(
-                                    "UPDATE karta_events SET stage = 'cases', agent = ?2, program = ?3
-                                     WHERE seq = ?1",
-                                )?
-                                .execute(params![e.seq, agent, hash])?;
-                            if let Some(Value::Text(text)) = e.payload.field("text") {
-                                crate::ai::heard(desk, agent, &e.sender, text, e.seq)?;
-                            }
-                            return Ok(());
+                            return give(desk, e, agent, &hash, &e.sender);
                         }
                     }
                 }
@@ -115,19 +103,8 @@ impl Engine {
             (Some((id, _, starter)), RouteKind::StartsOn) => Found::Repeat(id, starter),
             (Some((id, ..)), _) => Found::Agent(id, false),
             (None, _) => {
-                desk.tx
-                    .prepare_cached(
-                        "INSERT INTO karta_agents (kind, key, start, starter, at)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                    )?
-                    .execute(params![
-                        def.name,
-                        json(&key),
-                        json(&e.payload),
-                        e.sender,
-                        desk.now
-                    ])?;
-                Found::Agent(desk.tx.last_insert_rowid(), true)
+                let agent = desk.make_agent(def, &key, &e.payload, &e.sender)?;
+                Found::Agent(agent, true)
             }
         })
     }

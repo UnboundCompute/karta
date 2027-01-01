@@ -25,7 +25,7 @@ use rusqlite::params;
 
 use super::events::{Event, end_event};
 use super::{Engine, Res};
-use crate::program::{Case, FIRST_SLOT, Plan, Program, When};
+use crate::program::{Case, FIRST_SLOT, Plan, Program, Takes};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
@@ -80,7 +80,13 @@ impl Engine {
     /// agent, it can only be the answer to a question.
     pub(super) fn sort(&self, e: &Event) -> Res<()> {
         let text = match e.payload.field("text") {
-            Some(Value::Text(text)) if !e.sender.is_empty() && !e.handled && !e.failed => text,
+            Some(Value::Text(text))
+                if !e.sender.is_empty() && !e.handled && !e.failed
+                // What another agent says is not the answer of the person it works for.
+                && e.target.is_none() =>
+            {
+                text
+            }
             _ => return self.belongs_nowhere(e),
         };
         let open = self.write("the open questions", |desk| desk.open_questions(&e.sender))?;
@@ -191,8 +197,8 @@ fn id_in(v: &Value) -> Option<&str> {
 
 /// Is this a message that the case names word by word.
 fn says(plan: &Plan, message: &Value) -> bool {
-    let When::Exact(words) = &plan.when else {
-        return plan.when == When::If;
+    let Takes::Exact(words) = &plan.when else {
+        return plan.when == Takes::If;
     };
     let Some(Value::Text(text)) = message.field("text") else {
         return false;

@@ -30,6 +30,8 @@ pub(super) struct Event {
     pub(super) frame: Option<String>,
     /// The AI call that sorts it.
     pub(super) think: Option<i64>,
+    /// The agent that it was told to by another one.
+    pub(super) target: Option<String>,
 }
 
 impl Engine {
@@ -113,7 +115,7 @@ impl Engine {
             .conn
             .prepare_cached(&format!(
                 "SELECT seq, id, kind, sender, payload, stage, agent, program, step, tries,
-                        handled, failed, frame, think
+                        handled, failed, frame, think, target
                  FROM karta_events WHERE {which} ORDER BY seq LIMIT 1"
             ))?
             .query_row([after], |r| {
@@ -134,6 +136,7 @@ impl Engine {
                         failed: r.get(11)?,
                         frame: r.get(12)?,
                         think: r.get(13)?,
+                        target: r.get(14)?,
                     },
                     payload,
                 ))
@@ -151,7 +154,10 @@ impl Engine {
             return Ok(false);
         };
         match e.stage.as_str() {
-            "new" => self.route(&e)?,
+            "new" => match &e.target {
+                Some(target) => self.route_told(&e, target)?,
+                None => self.route(&e)?,
+            },
             "cases" => self.run_case(&e)?,
             "stray" => self.sort(&e)?,
             _ => self.deliver(&e)?,
@@ -297,5 +303,8 @@ pub(super) fn end_event(desk: &Desk, seq: i64, outcome: &str) -> Res<()> {
     desk.tx
         .prepare_cached("UPDATE karta_events SET stage = 'done', outcome = ?2 WHERE seq = ?1")?
         .execute(params![seq, outcome])?;
+    desk.tx
+        .prepare_cached("UPDATE karta_asks SET look = 1 WHERE event = ?1 AND to_agent IS NOT NULL")?
+        .execute([seq])?;
     Ok(())
 }

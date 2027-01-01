@@ -10,17 +10,21 @@ use crate::value::Type;
 pub struct Plan {
     /// What the case is called in saved flows: how it matches, never where it stands.
     pub name: String,
-    pub when: When,
+    pub when: Takes,
     /// The `if` of the case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cond: Option<Code>,
+    /// Runs once the case has ended, in whatever way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Code>,
     /// False for `transaction off`.
     pub transaction: bool,
     pub steps: Vec<StepPlan>,
 }
 
+/// Which messages a case takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum When {
+pub enum Takes {
     /// The message says just this.
     Exact(Vec<String>),
     /// Its condition decides.

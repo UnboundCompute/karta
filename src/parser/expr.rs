@@ -240,10 +240,10 @@ impl Parser {
                     self.make(ExprKind::Think(ty, args), span.to(self.last_span()), d)
                 }
                 "match" => self.match_expr(),
+                "ask" if self.asks_agent() => self.ask_agent(),
                 "parallel" => self.parallel(),
-                "wait" => self.error(Diag::new(
-                    span,
-                    "Waiting for an event or a result is not supported yet",
+                "wait" => self.error(Diag::new(span, "`wait` gives no value").hint(
+                    "Write it on a line of its own. After `wait Message(m)`, `m` is the message",
                 )),
                 "file" if self.ahead_is(1, "(") => self.error(Diag::new(
                     span,

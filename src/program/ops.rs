@@ -187,6 +187,23 @@ pub enum Op {
         func: usize,
         captured: Vec<(usize, usize)>,
     },
+    /// Waits for an event that fits `fns[cond.0]`, which gets copies of local values. The
+    /// longest time is on the stack if `timed`. Puts the event there, or `None`.
+    WaitEvent {
+        event: String,
+        cond: Option<(usize, Vec<(usize, usize)>)>,
+        timed: bool,
+    },
+    /// Takes the event out of what `WaitEvent` gave, or fails.
+    Came(String),
+    /// Takes the key of an agent, and the event if there is one. Without one, the agent only
+    /// starts.
+    Tell {
+        agent: String,
+        event: Option<String>,
+    },
+    /// Takes the key of an agent and the question, and waits for how it ends.
+    AskAgent(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

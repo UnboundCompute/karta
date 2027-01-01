@@ -161,6 +161,22 @@ impl Frame {
         }
     }
 
+    /// When the code first came to the wait where it is now.
+    pub(super) fn waits_since(&mut self, now: i64) -> i64 {
+        if self.is_called() {
+            return now;
+        }
+        let Some(log) = &mut self.flow else {
+            return now;
+        };
+        let Some(p) = &log.pending else { return now };
+        let since = log.reads.entry(format!("{} since", p.key()));
+        match since.or_insert(Value::Int(now)) {
+            Value::Int(t) => *t,
+            _ => now,
+        }
+    }
+
     /// Where the question that is being asked stands in its case.
     pub(super) fn asks_at(&self) -> Option<(i64, String, u32)> {
         let log = self.flow.as_ref().filter(|_| !self.is_called())?;

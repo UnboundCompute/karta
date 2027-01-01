@@ -23,6 +23,7 @@ mod serve;
 mod sort;
 mod think;
 mod timers;
+mod told;
 mod work;
 
 pub use handle::{Door, Handle};
@@ -238,7 +239,7 @@ impl Engine {
     fn install(&self, program: Program) -> Res<Result<(), String>> {
         self.save()?;
         let hash = program.hash();
-        let done = self.write("the program", |desk| -> Result<(), Refused> {
+        let done = self.write_only("the program", |desk| -> Result<(), Refused> {
             let tx = desk.tx;
             let lost = match shape::prepare(tx, &program, desk.now) {
                 Ok(lost) => lost,
@@ -258,6 +259,8 @@ impl Engine {
                 params![hash, program.to_json()],
             )
             .map_err(EngineError::from)?;
+            desk.make_hidden(&program)?;
+            desk.plan(&program)?;
             Ok(())
         });
         match done {
@@ -276,8 +279,9 @@ impl Engine {
             .borrow_mut()
             .insert(hash.clone(), program.clone());
         self.servers.open(&program);
-        *self.newest.borrow_mut() = (hash, program);
+        *self.newest.borrow_mut() = (hash.clone(), program.clone());
         *self.changed.borrow_mut() = self.refit_flows()?;
+        self.write_only("what holds now", |desk| desk.watch_all(&program, &hash))?;
         Ok(Ok(()))
     }
 
@@ -292,6 +296,10 @@ impl Engine {
             for id in ids {
                 self.lose(desk, id, desk.now, "karta stopped while it was running")?;
             }
+            desk.tx.execute(
+                "UPDATE karta_asks SET look = 1 WHERE to_agent IS NOT NULL",
+                [],
+            )?;
             desk.tx.execute(
                 "UPDATE karta_action_code SET undo = 'recovering', undo_next = ?1
                  WHERE undo IN ('sending','recovering')",

@@ -68,8 +68,7 @@ impl Parser {
                 file.outside.actions.push(a);
             }
             Some("event") => {
-                let h = self.hook_decl()?;
-                file.outside.hooks.push(h);
+                self.event_decl(&mut file.outside)?;
             }
             Some("mcp") => {
                 let s = self.server_decl()?;
@@ -96,6 +95,20 @@ impl Parser {
                 let p = self.part()?;
                 file.parts.push(p);
             }
+            Some("every") => {
+                let e = self.every()?;
+                let waits = std::mem::take(&mut self.waits);
+                let top = self.hidden(file, span);
+                top.every.push(e);
+                top.waits.extend(waits);
+            }
+            Some("whenever") => {
+                let w = self.whenever()?;
+                let waits = std::mem::take(&mut self.waits);
+                let top = self.hidden(file, span);
+                top.whenever.push(w);
+                top.waits.extend(waits);
+            }
             Some("allow") => {
                 return self.error(
                     Diag::new(span, "`allow` can only be written inside an agent")
@@ -104,7 +117,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `tool`, `action`, `event`, `mcp`, `forbid`, `part` or `agent`",
+                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `tool`, `action`, `event`, `mcp`, `forbid`, `every`, `whenever`, `part` or `agent`",
                 );
             }
         }

@@ -2,18 +2,26 @@
 //!
 //! Everything here runs inside a transaction that the caller commits.
 
+mod agents;
 mod asked;
+pub mod asks;
 mod cancel;
+mod cleanup;
 mod control;
+pub mod every;
 mod flows;
 mod questions;
 mod undo;
+pub mod wait;
+pub mod whenever;
+
+pub use asks::Answer;
 
 use std::sync::atomic::AtomicBool;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::program::Program;
+use crate::program::{HIDDEN, Program};
 use crate::records::outside::Outsides;
 use crate::settings::Settings;
 use crate::store::{EngineError, json, unjson, write_report};
@@ -93,6 +101,8 @@ impl Desk<'_> {
             .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         Ok(match row {
+            // What stands at the top of a program has no agent to name.
+            Some((kind, _)) if kind == HIDDEN => String::new(),
             Some((kind, key)) => format!("{kind}({})", unjson::<Value>(&key)?.show()),
             None => String::new(),
         })
@@ -126,11 +136,12 @@ impl Desk<'_> {
     /// not when the event arrives. So a burst of events ends the same way as slow ones, and
     /// a crash in between changes nothing.
     pub fn settle(&self, agent: i64, name: &str) -> Res<()> {
+        self.look_at_asks(agent)?;
         loop {
             let busy: Option<(i64, i64)> = self
                 .tx
                 .prepare_cached(&format!(
-                    "SELECT id, turns FROM karta_work WHERE agent = ?1 AND name = ?2 AND state IN {BUSY}"
+                    "SELECT id, CASE cleanup WHEN 1 THEN 0 ELSE turns END FROM karta_work WHERE agent = ?1 AND name = ?2 AND state IN {BUSY}"
                 ))?
                 .query_row(params![agent, name], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
@@ -211,12 +222,19 @@ impl Desk<'_> {
                     break;
                 }
                 all.extend(unjson::<Vec<Value>>(&next.inputs)?);
-                event = event.max(next.event);
+                let last = event.max(next.event);
+                self.ask_merged(event, last)?;
+                self.ask_merged(next.event, last)?;
+                event = last;
                 self.tx
                     .prepare_cached("UPDATE karta_work SET state = 'merged' WHERE id = ?1")?
                     .execute([next.id])?;
             }
             inputs = vec![Value::List(all)];
+            // Its `cleanup` is given the same.
+            self.tx
+                .prepare_cached("UPDATE karta_work SET inputs = ?2 WHERE id = ?1")?
+                .execute(params![first.id, json(&inputs)])?;
         }
         let program = self.programs.get(self.tx, &first.program)?;
         let (kind, key, start): (String, String, String) = self
@@ -261,6 +279,7 @@ impl Desk<'_> {
             let why = if why.is_empty() { state } else { why };
             self.lose_question(id, why)?;
         }
+        self.look_at_asks(agent)?;
         if state == "cancelled" {
             return self.log(
                 agent,

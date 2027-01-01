@@ -107,6 +107,7 @@ impl Checker<'_> {
             }
             ExprKind::Ask(ty, args) => self.ask(e.span, ty, args),
             ExprKind::AnyOf(_) => self.any_of(e.span),
+            ExprKind::AskAgent(agent, key, text) => self.ask_agent(e.span, agent, key, text),
             ExprKind::Parallel(name, list, body) => self.parallel(e.span, name, list, body),
             ExprKind::Bool(b) => {
                 self.op(Op::Const(Value::Bool(*b)));

@@ -115,12 +115,14 @@ impl Engine {
                     desk.report(w.agent, &left)?;
                 }
                 desk.mark_flow(flow.id, "cancelled", &step, None)?;
+                desk.clean_up(w.id)?;
             } else if over {
                 desk.forget(w.id)?;
                 desk.let_go(flow.id, None)?;
                 let passed = frame.log().is_some_and(|l| l.passed);
                 let state = if passed { "passed" } else { "done" };
                 desk.mark_flow(flow.id, state, "", None)?;
+                desk.clean_up(w.id)?;
                 if passed {
                     pass_on(desk, flow.event, place + 1)?;
                 }
@@ -174,6 +176,7 @@ impl Engine {
             false => "failed",
         };
         desk.mark_flow(flow.id, state, step, Some(why))?;
+        desk.clean_up(w.id)?;
         desk.settle(w.agent, &w.name)?;
         let at = match step.is_empty() {
             true => String::new(),
@@ -257,13 +260,15 @@ impl Engine {
                         desk.tx
                             .prepare_cached(
                                 "UPDATE karta_work SET state = 'ready', frame = ?2
-                                 WHERE id = ?1 AND state = 'asking'",
+                                 WHERE id = ?1 AND (state = 'asking' OR state = 'waiting'
+                                   AND id IN (SELECT work FROM karta_waits))",
                             )?
                             .execute(params![work, json(&frame)])?;
+                        desk.drop_wait(work)?;
+                        desk.tx
+                            .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
+                            .execute(params![work, hash])?;
                     }
-                    desk.tx
-                        .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
-                        .execute(params![work, hash])?;
                 }
                 if let Some(how) = changed(was.map(|w| w.1), now.map(|n| n.1)) {
                     let line = format!("`{name}` of {kind} {how}");

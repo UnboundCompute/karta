@@ -3,7 +3,7 @@
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::Span;
-use crate::program::{self, Code, Op, Plan, StepOp, StepPlan, When};
+use crate::program::{self, Code, Op, Plan, StepOp, StepPlan, Takes};
 use crate::value::{Type, Value};
 
 /// The steps of a case, while its body is checked.
@@ -41,26 +41,35 @@ impl Checker<'_> {
             transaction: !c.body.stmts.iter().any(off),
             ..Steps::default()
         });
-        self.bind_event(&c.pattern, message);
+        self.bind_event(&c.pattern, message.clone());
         self.block(&c.body);
         self.op(Op::Return);
         let steps = self.flow.case.take().unwrap_or_default();
+        let code = self.finish();
+        let cleanup = c.cleanup.as_ref().map(|body| {
+            self.begin(Place::Work);
+            self.bind_event(&c.pattern, message);
+            self.block(body);
+            self.op(Op::Return);
+            self.finish()
+        });
         program::Case {
             event: "Message".into(),
-            code: self.finish(),
+            code,
             text: self.source.text[c.span.start..c.span.end].to_string(),
             line: self.line(c.span.start),
             plan: Some(Plan {
                 name,
                 when,
                 cond,
+                cleanup,
                 transaction: steps.transaction,
                 steps: steps.plan,
             }),
         }
     }
 
-    fn when(&mut self, c: &Case) -> (When, String) {
+    fn when(&mut self, c: &Case) -> (Takes, String) {
         match &c.how {
             CaseKind::Meaning { text, who } => {
                 let who = who.as_ref().map_or(c.span, |w| w.span);
@@ -69,16 +78,16 @@ impl Checker<'_> {
                     "Cases by meaning are not supported yet",
                     "`case exact \"...\"` and `case if ...` work",
                 );
-                (When::Meaning(text.clone()), text.clone())
+                (Takes::Meaning(text.clone()), text.clone())
             }
             CaseKind::Exact(words) => {
                 let words: Vec<String> = words.iter().map(|(w, _)| w.trim().to_string()).collect();
                 let name = format!("exact \"{}\"", words.join("\", \""));
-                (When::Exact(words), name)
+                (Takes::Exact(words), name)
             }
             _ => {
                 let cond = c.cond.as_ref().map(|c| self.as_written(c.span));
-                (When::If, format!("if {}", cond.unwrap_or_default()))
+                (Takes::If, format!("if {}", cond.unwrap_or_default()))
             }
         }
     }

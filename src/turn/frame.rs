@@ -166,4 +166,16 @@ impl WorkRef {
             })
             .ok_or_else(|| EngineError::Other("saved work has lost its code".into()))
     }
+
+    pub fn cleanup<'p>(&self, program: &'p Program, kind: &str, of_case: bool) -> Option<&'p Code> {
+        let agent = program.agent(kind)?;
+        if of_case {
+            let plan = agent.cases.get(self.place)?.plan.as_ref()?;
+            return plan.cleanup.as_ref();
+        }
+        match self.is_on {
+            true => agent.ons.get(self.place)?.cleanup.as_ref(),
+            false => agent.works.get(self.place)?.cleanup.as_ref(),
+        }
+    }
 }

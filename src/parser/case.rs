@@ -30,12 +30,17 @@ impl Parser {
             None => self.condition()?,
         };
         let span = span.to(self.last_span());
-        let body = self.block()?;
+        // A case about events is over at once, and has nothing to clean up.
+        let (body, cleanup) = match how {
+            CaseKind::Event => (self.block()?, None),
+            _ => self.work_block()?,
+        };
         Ok(Case {
             how,
             pattern,
             cond,
             body,
+            cleanup,
             span,
         })
     }

@@ -1,5 +1,6 @@
 //! Saved records: one table for each `data`, and everything that is done with them.
 
+mod alone;
 pub mod book;
 pub mod cells;
 mod convert;

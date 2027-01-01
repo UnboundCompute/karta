@@ -97,7 +97,12 @@ impl<'a> Turn<'a> {
         // Karta gets the records as the person for whom this runs may see them.
         if let (None, [Value::Person(to), text]) = (names, args.as_mut_slice()) {
             let v = std::mem::replace(text, Value::Unit);
-            *text = Value::Text(match self.open_for(f, v, Some(to))? {
+            // An agent that gets an answer works for the same person as this one.
+            let person = match self.desk.is_agent(to) {
+                true => self.viewer()?,
+                false => Some(to.clone()),
+            };
+            *text = Value::Text(match self.open_for(f, v, person.as_deref())? {
                 // The parts of one text.
                 Value::Context(parts) => parts.iter().map(Value::show).collect(),
                 v => v.show(),
