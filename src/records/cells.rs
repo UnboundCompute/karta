@@ -3,6 +3,8 @@
 //! One value goes into one column that other programs can read too. Lists and the like are
 //! kept as JSON.
 
+use rust_decimal::Decimal;
+
 use crate::store::json;
 use crate::value::{RowId, Type, Value};
 
@@ -44,6 +46,44 @@ pub fn inner(ty: &Type) -> (&Type, bool) {
         Type::Option(t) if is_single(t) => (t, true),
         other => (other, false),
     }
+}
+
+/// Is this an exact number, or one that may be empty? Karta's own tables keep these as JSON,
+/// and the tables of others as what they are.
+pub fn is_decimal(ty: &Type) -> bool {
+    match ty {
+        Type::Option(t) => **t == Type::Decimal,
+        t => *t == Type::Decimal,
+    }
+}
+
+/// A number for the table of another program.
+pub fn decimal_to(v: &Value) -> Result<Cell, String> {
+    match v {
+        Value::Variant(n, None) if n == "None" => Ok(Cell::Null),
+        Value::Variant(n, Some(v)) if n == "Some" => decimal_to(v),
+        Value::Decimal(n) => Ok(Cell::Text(n.to_string())),
+        Value::Int(n) => Ok(Cell::Text(n.to_string())),
+        v => Err(format!("it must be Decimal, not `{}`", v.show())),
+    }
+}
+
+pub fn decimal_from(ty: &Type, c: Cell) -> Result<Value, String> {
+    let text = match c {
+        Cell::Null if matches!(ty, Type::Option(_)) => return Ok(Value::none()),
+        Cell::Null => return from_cell(ty, c),
+        Cell::Integer(n) => n.to_string(),
+        Cell::Real(n) => n.to_string(),
+        Cell::Text(s) => s,
+        Cell::Blob(_) => String::new(),
+    };
+    let n: Result<Decimal, _> = text.parse().or_else(|_| Decimal::from_scientific(&text));
+    let n = n.map_err(|_| "the database holds something that is no Decimal".to_string())?;
+    let n = Value::Decimal(n);
+    Ok(match ty {
+        Type::Option(_) => Value::some(n),
+        _ => n,
+    })
 }
 
 pub fn sql_type(ty: &Type) -> &'static str {

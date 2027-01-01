@@ -86,15 +86,17 @@ fn why(e: &postgres::Error) -> Why {
             }
             inner = i.source();
         }
-        if text.contains("certificate") {
+        if text.contains("UnknownIssuer") {
             text.push_str(
-                ". Name the file with its authority in config.yaml (`certificates: company.pem`) or in PGSSLROOTCERT, or end the address with ?sslmode=disable",
+                ". Name the file with its authority in config.yaml (`certificates: company.pem`) or in PGSSLROOTCERT",
             );
         }
         return Why::Lost(text);
     };
     let mut text = db.message().to_string();
-    if let Some(more) = db.detail() {
+    // After a broken rule of the table this is the whole row, with columns that the program does
+    // not even name. The text already says which rule it was.
+    if let Some(more) = db.detail().filter(|_| !db.code().code().starts_with("23")) {
         text.push_str(&format!(" ({more})"));
     }
     let code = db.code();
@@ -232,6 +234,8 @@ impl Dialect for Sql {
                     format!("trim_scale({c}::text::numeric)::text::bigint")
                 }
             }
+            // `money` and `double precision` have texts of their own.
+            Type::Decimal => format!("{c}::numeric::text"),
             _ => format!("{c}::text"),
         }
     }
@@ -246,6 +250,7 @@ impl Dialect for Sql {
                 format!("(${n}::text::bigint * interval '1 millisecond')")
             }
             (Type::Bool, "boolean") => format!("(${n}::text::int <> 0)"),
+            (Type::Decimal, _) => format!("${n}::text::numeric::{kind}"),
             _ => format!("${n}::text::{kind}"),
         }
     }
@@ -253,6 +258,7 @@ impl Dialect for Sql {
     fn compare(&self, kind: &str, ty: &Type, n: usize) -> String {
         match ty {
             Type::Int | Type::Duration | Type::Time | Type::Bool => format!("${n}::text::bigint"),
+            Type::Decimal => format!("${n}::text::numeric::text"),
             Type::Data(_) if is_int(kind) => format!("${n}::text::bigint"),
             _ => format!("${n}::text"),
         }

@@ -249,6 +249,17 @@ impl Outsides {
                     )));
                 }
             }
+            let kind = columns[&o.id].to_lowercase();
+            if !o.text_id && ["char", "text", "uuid"].iter().any(|k| kind.contains(k)) {
+                return Err(Fault::Error(format!(
+                    "The records of the table `{}` in {} are told apart by `{}`, which holds {kind} and not a number. Add the field `{}: Text` to `{}`",
+                    o.table,
+                    o.address,
+                    o.id,
+                    o.id,
+                    def.short(),
+                )));
+            }
         }
         Ok(())
     }
