@@ -16,6 +16,8 @@ mod outside;
 mod rules;
 mod stopping;
 mod streams;
+mod time;
+mod told;
 mod tools;
 mod versions;
 
