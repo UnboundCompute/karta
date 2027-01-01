@@ -1,0 +1,31 @@
+// A case can take days. What its steps gave is saved under their names, so it goes on after a
+// crash and with a changed program. Try: karta run refund.kr --web --people ana,bo,cy
+model Main = claude("claude-opus-5-6")
+
+// Karta calls `undo` if the case cannot be finished.
+action pay_back(order: Int, cents: Int) -> Text within 20.seconds keyed {
+  http.post("{Config.payments}/refunds", json: {"order": order, "cents": cents, "key": key})?
+  return "refund of {order}"
+} undo {
+  http.post("{Config.payments}/refunds/stop", json: {"order": order})?
+}
+
+agent Shop(customer: Person) uses model Main {
+  role "You answer for a small tea shop. Be short and friendly."
+  data Refund(order: Int, cents: Int) writer Shop
+
+  case exact "refund" {
+    step order = ask<Int>(customer, "the number of the order that they want refunded")
+    step cents = ask<Int>(customer, "how many cents they paid for it", order)
+    step fine  = cents <= 1000 or ask<Bool>(Config.owner, "if this refund is fine", order, cents)
+    step pay if fine {
+      pay_back(order, cents)?
+      Refund.add(order, cents)
+    }
+    // A failure in any step takes back all that the case did, and the customer hears of it.
+    step answer if fine { say(customer, "the refund is on its way", order) } else {
+      say(customer, "the refund is not possible", order)
+    }
+  }
+  on Message(m) { send(customer, "Write `refund` to get your money back.") }
+}

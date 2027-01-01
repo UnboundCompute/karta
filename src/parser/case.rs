@@ -97,7 +97,11 @@ impl Parser {
                 self.next();
                 Some(self.step(span))
             }
-            "step" if self.ahead_is(2, "=") || self.ahead_is(2, "{") => {
+            "step"
+                if self.ahead_is(2, "=")
+                    || self.ahead_is(2, "{")
+                    || matches!(&self.ahead(2).tok, Tok::Word(w) if w == "if") =>
+            {
                 self.next();
                 let at = self.span();
                 Some(

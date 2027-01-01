@@ -1,0 +1,23 @@
+// The ways to ask people. Only the answer comes back, in the type that is asked for.
+model Main = claude("claude-opus-5-6")
+type Size = Small | Large
+
+agent Cafe(guest: Person) uses model Main {
+  role "You take orders for a cafe."
+
+  case exact "order" {
+    // The words as they stand here, and a failure after three unclear answers.
+    step size = ask<Size>(guest, "Small or large?", exact: true, tries: 3) except e {
+      send(guest, "Then another time.")
+      fail "no size: {e.why}"
+    }
+    // One answer for each thing, in one message or in several.
+    step extras = ask<List<Bool>>(guest, "which of these they want in it", ["milk", "sugar", "ice"])
+    // The first of them who answers.
+    step today = ask<Bool>(any of Staff, "if they can make one more today", size)
+    step last if today { say(guest, "it will be ready soon", size, extras) } else {
+      say(guest, "it cannot be made today")
+    }
+  }
+  on Message(m) { send(guest, "Write `order`.") }
+}

@@ -1,0 +1,9 @@
+# The settings of the files in this folder.
+people:
+  bo: {}
+  cy: {}
+groups:
+  Staff: [bo, cy]
+values:
+  owner: bo
+  payments: "http://127.0.0.1:8801"
