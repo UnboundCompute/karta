@@ -145,11 +145,16 @@ impl Site {
     /// page, and after a lost connection or a restart the next answer is right by itself.
     fn state(&self, r: &Request) -> Result<Answer, Answer> {
         let thinking = self.thinking()?;
+        let mut live = None;
         let people: Vec<Json> = self
             .chat
             .people()?
             .iter()
             .map(|p| {
+                // Before the messages are read, so that no message is missed.
+                if r.number("person") == Some(p.id) {
+                    live = self.chat.live(&p.name);
+                }
                 let mut person = json!(p);
                 person["thinking"] = thinking.contains(&p.name).into();
                 person
@@ -174,6 +179,7 @@ impl Site {
         state["rev"] = rev.into();
         if let (Some(person), Some(after)) = (r.number("person"), r.number("after")) {
             state["new"] = json!(self.chat.after(person, after)?);
+            state["live"] = json!(live);
         }
         Ok(data(&state))
     }

@@ -1,0 +1,41 @@
+// A shop whose AI looks things up and acts through tools. Karta keeps the chat, so there is
+// no table for it. See config.yaml next to this file.
+use chat { Message, send }
+
+model Main = openai("gpt-6-luna")
+
+data Orders(owner: Person, number: Int, item: Text, price: Int, state: Text) writer Shop keep 365.days
+
+agent Shop(person: Person) {
+  starts and receives Message(m) if m.from == person
+  role "You answer customers of {Config.SHOP}. Use the tools for anything about orders. Be short."
+
+  allow send(to, _) if to == person
+  forbid refund(_, price) if price > Config.MAX_REFUND
+
+  tool my_orders() -> List<Orders> "The orders of this customer" {
+    return Orders.all.filter(o => o.owner == person)
+  }
+
+  tool place_order(item: Text, price: Int) -> Text "Places an order. Ask the customer first." {
+    let number = Orders.size + 1
+    Orders.add(person, number, item, price, "placed")
+    return "Order {number} is placed"
+  }
+
+  tool refund(number: Int, price: Int) -> Text "Gives the price of an order back" {
+    return "The refund of {price} for order {number} is on its way"
+  }
+
+  // The form of the answer is checked before the program sees it.
+  on Message(m) if m.text.lower.trim == "sort my orders" as sorting {
+    let mine = Orders.all.filter(o => o.owner == person)
+    let lines = mine.map(o => "{o.number}: {o.item}")
+    let sorted = think<List<Int>>(Context(
+      "Give the order numbers, the largest item first.", "{lines}"
+    ))?
+    send(person, "Largest first: {sorted}")
+  }
+
+  reply tools [my_orders, place_order, refund]
+}

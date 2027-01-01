@@ -130,8 +130,10 @@ impl Engine {
         let newest = self.newest();
         self.write("an AI answer", |desk| {
             if let Some(used) = thought.usage {
+                let cost = def
+                    .as_ref()
+                    .and_then(|m| desk.settings.cost(m, used.input, used.output));
                 let model = def.map(|m| m.name).unwrap_or_default();
-                let cost = desk.settings.cost(&model, used.input, used.output);
                 desk.tx
                     .prepare_cached(
                         "INSERT INTO usage (think, model, at, input, output, cost)

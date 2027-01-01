@@ -76,7 +76,22 @@ fn incoming(r: &Row) -> Result<Incoming, rusqlite::Error> {
     })
 }
 
+impl WebChat {
+    /// What an agent is writing to this person right now.
+    pub fn live(&self, person: &str) -> Option<String> {
+        self.live.of(person)
+    }
+}
+
 impl Chat for WebChat {
+    fn live(&self, to: &str, answer: i64, text: Option<&str>) {
+        self.live.show(to, answer, text);
+    }
+
+    fn live_end(&self, answer: i64) {
+        self.live.end(answer);
+    }
+
     /// `raw` is the ID of a saved message. Who sent it was settled when it was saved.
     fn receive(&self, raw: &str) -> Option<Incoming> {
         lock(&self.reader)
@@ -98,6 +113,7 @@ impl Chat for WebChat {
             return failed("Nobody in this chat can have that name".into(), true);
         }
         let key = request.key.clone();
+        let to = letter.to.clone();
         let saved = self.write("a delivery", move |tx| {
             let person = enter(tx, &letter.to, false)?;
             tx.prepare_cached(
@@ -108,7 +124,10 @@ impl Chat for WebChat {
             Ok(())
         });
         match saved {
-            Ok(()) => SendResult::Done,
+            Ok(()) => {
+                self.live.arrived(&to);
+                SendResult::Done
+            }
             Err(No::Wrong(why) | No::Clash(why)) => failed(why, false),
             // It may have failed after the disk had it. The same key makes a retry safe.
             Err(No::Broken(_)) => SendResult::Lost,

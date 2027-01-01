@@ -1,0 +1,15 @@
+# The settings of orders.kr. Keys never stand here: they come from the environment.
+model: Main
+chat_context: 30
+
+limits:
+  ai_tries: 3
+  ai_cost_per_day: 2
+
+# For one million tokens.
+prices:
+  Main: { input: 0.1, output: 0.5 }
+
+values:
+  SHOP: Corner Shop
+  MAX_REFUND: 50

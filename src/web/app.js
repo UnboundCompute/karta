@@ -3,6 +3,9 @@
 
 const $ = (id) => document.getElementById(id);
 const EVERY = 1000;
+// While an answer is being written, so that it grows in small steps.
+const EVERY_LIVE = 150;
+const EVERY_THINKING = 300;
 
 let token = document.querySelector("meta[name=karta-token]").content;
 let rev = "";
@@ -217,6 +220,14 @@ function drawMessages() {
   $("older").hidden = !more;
 }
 
+// What the agent is writing. A screen reader gets only the whole message.
+function drawLive(text) {
+  const stay = atEnd();
+  if ($("live").textContent !== text) $("live").textContent = text;
+  $("live").hidden = !text;
+  if (stay) toEnd();
+}
+
 // Takes messages that have arrived out of the outbox.
 function arrived(found) {
   const clients = new Set(found.map((m) => m.client));
@@ -345,6 +356,10 @@ async function round() {
       if (stay) toEnd();
       else if (fresh.some((m) => !m.mine)) $("newest").hidden = false;
     }
+    // A message that has just arrived may be the whole of what was shown.
+    drawLive(fresh.some((m) => !m.mine) ? "" : answer.live ?? "");
+  } else if (id !== chosen) {
+    drawLive("");
   }
   if (!loaded) await load();
   await markSeen();
@@ -369,7 +384,8 @@ async function poll() {
   }
   busy = false;
   flush();
-  timer = setTimeout(poll, soon || wanted ? 0 : EVERY);
+  const pause = !$("live").hidden ? EVERY_LIVE : person()?.thinking ? EVERY_THINKING : EVERY;
+  timer = setTimeout(poll, soon || wanted ? 0 : pause);
 }
 
 // Sends what waits, in the order it was typed.

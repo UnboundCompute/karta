@@ -126,14 +126,13 @@ impl Providers {
         Ok(Self(models))
     }
 
-    fn of(&self, request: &ModelRequest) -> Result<&dyn Model, Thought> {
+    fn of(&self, request: &ModelRequest) -> Result<&dyn Model, String> {
         // Work that began with an older program may belong to a kind of agent that is gone.
         self.0.get(&request.agent).map(|m| &**m).ok_or_else(|| {
-            let why = format!(
+            format!(
                 "No agent of the program uses the model `{}` any more",
                 request.model
-            );
-            ModelResult::Failed(why).into()
+            )
         })
     }
 }
@@ -153,12 +152,15 @@ pub fn used(program: &Program, settings: &Settings) -> Vec<ModelDef> {
 
 impl Model for Providers {
     fn think(&self, request: &ModelRequest) -> Thought {
-        self.of(request).map_or_else(|no| no, |m| m.think(request))
+        self.of(request)
+            .map_or_else(|why| ModelResult::Failed(why).into(), |m| m.think(request))
     }
 
     fn think_live(&self, request: &ModelRequest, live: Live) -> Thought {
-        self.of(request)
-            .map_or_else(|no| no, |m| m.think_live(request, live))
+        self.of(request).map_or_else(
+            |why| ModelResult::Failed(why).into(),
+            |m| m.think_live(request, live),
+        )
     }
 }
 

@@ -12,6 +12,7 @@
 
 mod engine;
 mod group;
+mod live;
 mod names;
 mod pages;
 
@@ -87,6 +88,7 @@ pub struct WebChat {
     /// only what is saved.
     reader: Mutex<Connection>,
     jobs: Mutex<VecDeque<Job>>,
+    live: live::Live,
     hook: Option<Hook>,
     /// Is there something to hand over, and should handing over end?
     open: Mutex<(bool, bool)>,
@@ -150,6 +152,7 @@ impl WebChat {
             conn: Mutex::new(conn),
             reader: Mutex::new(crate::store::read_only(path)?),
             jobs: Mutex::default(),
+            live: live::Live::default(),
             hook,
             open: Mutex::new((true, false)),
             changed: Condvar::new(),

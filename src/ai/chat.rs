@@ -52,7 +52,8 @@ pub fn history(desk: &Desk, of: &History) -> Res<String> {
     let mut lines = Vec::new();
     for row in rows {
         let (mine, text) = row?;
-        let who = if mine { "You" } else { of.person };
+        // Not "You:", because somebody may be called that.
+        let who = if mine { "Your answer" } else { of.person };
         lines.push(format!("{who}: {}", text.trim().replace('\n', "\n  ")));
     }
     lines.reverse();

@@ -3,6 +3,7 @@
 //! Settings are no part of the compiled program: changing the file changes no hash, so open
 //! work goes on with the code it started with and with the new settings.
 
+mod parts;
 mod read;
 mod words;
 mod yaml;
@@ -130,7 +131,7 @@ pub struct Settings {
     /// Connections to the chat page at the same time, and how long each may take.
     pub web_connections: usize,
     pub web_timeout: Duration,
-    /// By the name of the model at its provider.
+    /// By the name of the model at its provider, or by its name in the program.
     pub prices: BTreeMap<String, Price>,
     /// Each person's IDs, by service.
     pub people: BTreeMap<String, BTreeMap<String, Vec<String>>>,
@@ -200,8 +201,25 @@ impl Settings {
     }
 
     /// The price of a model, if the writer gave one.
-    pub fn cost(&self, model: &str, input: i64, output: i64) -> Option<i64> {
-        Some(self.prices.get(model)?.cost(input, output))
+    pub fn cost(&self, model: &ModelDef, input: i64, output: i64) -> Option<i64> {
+        Some(self.price(model)?.cost(input, output))
+    }
+
+    fn price(&self, model: &ModelDef) -> Option<&Price> {
+        let prices = &self.prices;
+        prices.get(&model.model).or_else(|| prices.get(&model.name))
+    }
+
+    /// A model that counts towards a limit of money, but has no price.
+    fn unpriced(&self, program: &Program) -> Option<ModelDef> {
+        let common = self.common.limits.ai_cost_per_day;
+        let agents = program
+            .agents
+            .iter()
+            .filter(|a| common.or(self.limits(&a.name).ai_cost_per_day).is_some());
+        agents
+            .filter_map(|a| self.model_of(program, &a.name))
+            .find(|m| self.price(m).is_none())
     }
 
     /// Who has this ID in a service.
@@ -272,6 +290,8 @@ pub(crate) fn model_def(provider: Provider, name: &str, key: Option<String>) -> 
 pub(crate) enum Mention {
     Agent(String),
     Model(String),
+    /// A limit of money, which needs the price of every model that is used.
+    Cost,
 }
 
 impl Settings {
@@ -290,6 +310,17 @@ impl Settings {
                         "Write a model as `openai/gpt-6-luna`, or the name of one in the program",
                     )
                 }
+                Mention::Cost => match self.unpriced(program) {
+                    Some(m) => Diag::new(
+                        *span,
+                        format!("This limit needs the price of `{}`", m.model),
+                    )
+                    .hint(format!(
+                        "Add `{}:` below `prices`, with `input` and `output` for a million tokens",
+                        m.model
+                    )),
+                    None => continue,
+                },
                 _ => continue,
             };
             errors.push(error);

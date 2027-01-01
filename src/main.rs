@@ -19,6 +19,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+mod print;
+
 const USAGE: &str = "Usage:
   karta check FILE              find mistakes, and list the rules
   karta run FILE [--db PATH]    talk to the program here, one message a line
@@ -32,7 +34,7 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         ["check", file] => check_file(Path::new(file)),
         ["run", rest @ ..] => run_options(rest).and_then(run),
-        ["reports", "--db", db] => reports(Path::new(db)),
+        ["reports", "--db", db] => print::reports(Path::new(db)),
         ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
             Ok(())
@@ -237,7 +239,7 @@ fn run(options: Run) -> Result<(), String> {
         }
     };
     let conn = store::read_only(&db).map_err(|e| e.to_string())?;
-    print_usage(&conn, started).map_err(|e| e.to_string())?;
+    print::usage(&conn, started).map_err(|e| e.to_string())?;
     stopped.map_err(|e| format!("Stopped, because {e}"))?;
     if let Some(t) = next {
         println!(
@@ -327,62 +329,4 @@ fn run_web(
         Ok(result) => result,
         Err(_) => Err(store::EngineError::Other("the chat broke".into())),
     }))
-}
-
-fn print_usage(conn: &store::Connection, since: i64) -> Result<(), store::EngineError> {
-    let mut stmt = conn.prepare(
-        "SELECT model, COUNT(*), SUM(input), SUM(output) FROM usage WHERE at >= ?1
-         GROUP BY model ORDER BY model",
-    )?;
-    let mut rows = stmt.query([since])?;
-    let mut any = false;
-    while let Some(r) = rows.next()? {
-        any = true;
-        let (model, calls): (String, i64) = (r.get(0)?, r.get(1)?);
-        let (input, output): (i64, i64) = (r.get(2)?, r.get(3)?);
-        let plural = if calls == 1 { "" } else { "s" };
-        println!(
-            "Model {} used {input} tokens in and {output} out, in {calls} call{plural}.",
-            clean(&model)
-        );
-    }
-    if !any {
-        println!("No AI tokens were counted.");
-    }
-    Ok(())
-}
-
-fn reports(db: &Path) -> Result<(), String> {
-    let fail = |e: &dyn std::fmt::Display| format!("Cannot read {}: {e}", db.display());
-    if !db.is_file() {
-        return Err(format!("There is no file {}", db.display()));
-    }
-    let conn = store::read_only(db).map_err(|e| fail(&e))?;
-    let mut stmt = conn
-        .prepare("SELECT at, agent, text FROM reports WHERE NOT log ORDER BY id")
-        .map_err(|e| fail(&e))?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(|e| fail(&e))?;
-    let mut any = false;
-    for row in rows {
-        let (at, agent, text) = row.map_err(|e| fail(&e))?;
-        any = true;
-        let agent = if agent.is_empty() {
-            String::new()
-        } else {
-            format!("{agent}: ")
-        };
-        println!("{}  {}{}", show_time(at), clean(&agent), clean(&text));
-    }
-    if !any {
-        println!("Nothing was reported.");
-    }
-    Ok(())
 }
