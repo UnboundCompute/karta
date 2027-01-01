@@ -1,7 +1,7 @@
 //! Pictures and other files for the AI. Their bytes are saved once, and a value only points
 //! at them, so work that waits stays small and sees the same bytes after a restart.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::{Connection, params};
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::Attached;
 use crate::program::hash;
 use crate::prompt;
+use crate::settings::Settings;
 use crate::store::EngineError;
 
 /// More than any service takes in one call.
@@ -23,14 +24,26 @@ pub struct FileRef {
     pub hash: String,
 }
 
-/// Reads a file of the project. The error is for the writer.
-pub fn read_file(folder: &Path, path: &str, image: bool) -> Result<Attached, String> {
+/// The real path of a file of the project, and what it holds.
+pub fn read_bytes(folder: &Path, path: &str) -> Result<(PathBuf, Vec<u8>), String> {
     let real = prompt::find(folder, path)?;
     let missing = |_| format!("There is no file `{path}` that can be read");
     if std::fs::metadata(&real).map_err(missing)?.len() > MAX_BYTES {
         return Err(format!("The file `{path}` is larger than 30 MB"));
     }
     let bytes = std::fs::read(&real).map_err(missing)?;
+    Ok((real, bytes))
+}
+
+/// Reads a file of the project. The error is for the writer.
+pub fn read_file(settings: &Settings, path: &str, image: bool) -> Result<Attached, String> {
+    let (real, bytes) = match read_bytes(&settings.folder, path) {
+        Ok(found) => found,
+        Err(why) => match settings.files.get(path) {
+            Some(bytes) => (path.into(), bytes.clone()),
+            None => return Err(why),
+        },
+    };
     let media = match media(&bytes) {
         Some(media) if image && !media.starts_with("image/") => {
             return Err(format!("`{path}` is not a picture. Use `File(...)` for it"));

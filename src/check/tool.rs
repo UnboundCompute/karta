@@ -252,7 +252,14 @@ impl<'a> Checker<'a> {
     pub(super) fn file_value(&mut self, span: Span, name: &str, args: &[Arg]) -> Type {
         self.changes(span, "read a file");
         match self.plain(args).as_slice() {
-            [path] => self.want(path, &Type::Text, "The path of a file"),
+            [path] => {
+                if let ExprKind::Text(pieces) = &path.kind
+                    && let [Piece::Plain(text)] = pieces.as_slice()
+                {
+                    self.project.names(text);
+                }
+                self.want(path, &Type::Text, "The path of a file");
+            }
             _ => {
                 let hint = format!("Write `{name}(\"photos/chair.png\")`, for example");
                 self.wrong_hint(span, format!("`{name}` takes one path"), hint);

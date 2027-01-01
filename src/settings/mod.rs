@@ -13,6 +13,7 @@ pub use read::read;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::diag::{Diag, Source, Span};
@@ -140,6 +141,8 @@ pub struct Settings {
     pub values: BTreeMap<String, Value>,
     /// Where files that the program names are looked for.
     pub folder: PathBuf,
+    /// Files that came with the program in a built file, used when the folder has none.
+    pub files: Arc<BTreeMap<String, Vec<u8>>>,
     /// The file itself and where it names things of the program, for errors.
     text: String,
     mentions: Vec<(Mention, Span)>,
@@ -159,6 +162,7 @@ impl Default for Settings {
             groups: BTreeMap::new(),
             values: BTreeMap::new(),
             folder: PathBuf::from("."),
+            files: Arc::default(),
             text: String::new(),
             mentions: Vec::new(),
         }
@@ -168,28 +172,29 @@ impl Default for Settings {
 impl Settings {
     /// Reads the file in this folder, if there is one. The error is ready to be shown.
     pub fn load(folder: &Path) -> Result<Settings, String> {
+        Self::load_or(folder, None)
+    }
+
+    /// The same, with the text that holds if the folder has no such file.
+    pub fn load_or(folder: &Path, inside: Option<&str>) -> Result<Settings, String> {
         let path = folder.join(FILE);
         let shown = path.display().to_string();
-        let empty = || Settings {
-            folder: folder.into(),
-            ..Settings::default()
+        let Some(text) = text_of(&path)?.or_else(|| inside.map(String::from)) else {
+            return Ok(Settings {
+                folder: folder.into(),
+                ..Settings::default()
+            });
         };
-        let info = match std::fs::metadata(&path) {
-            Ok(info) => info,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty()),
-            Err(e) => return Err(format!("Cannot read {shown}: {e}")),
-        };
-        if info.len() > MAX_BYTES {
-            return Err(format!("{shown} is larger than 1 MB"));
-        }
-        let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
-        let text =
-            String::from_utf8(bytes).map_err(|_| format!("{shown} is not plain UTF-8 text"))?;
         let source = Source { name: shown, text };
         let mut settings = read(&source.text).map_err(|errors| source.render_all(&errors))?;
         settings.folder = folder.into();
         settings.text = source.text;
         Ok(settings)
+    }
+
+    /// The file as it is written. Empty if there is none.
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// What holds for an agent, by the name of its kind.
@@ -226,6 +231,21 @@ impl Settings {
     pub fn type_of(&self, name: &str) -> Option<Type> {
         self.values.get(name).map(type_of)
     }
+}
+
+fn text_of(path: &Path) -> Result<Option<String>, String> {
+    let shown = path.display();
+    let info = match std::fs::metadata(path) {
+        Ok(info) => info,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Cannot read {shown}: {e}")),
+    };
+    if info.len() > MAX_BYTES {
+        return Err(format!("{shown} is larger than 1 MB"));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not plain UTF-8 text"))?;
+    Ok(Some(text))
 }
 
 /// The type of a value that came from the file.

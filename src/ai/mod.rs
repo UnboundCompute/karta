@@ -12,7 +12,7 @@ mod store;
 
 pub(crate) use calls::rounds;
 pub use chat::{History, heard, history, said};
-pub use files::{FileRef, attached, keep, read_file};
+pub use files::{FileRef, attached, keep, read_bytes, read_file};
 pub use give::{give, number};
 pub use question::{Piece, Question};
 pub use served::{Served, inputs};

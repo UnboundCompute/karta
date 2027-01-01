@@ -2,10 +2,11 @@
 
 #![forbid(unsafe_code)]
 
+mod files;
 mod listen;
 
 use karta::adapters::{Chat, Clock, ConsoleChat, SystemClock};
-use karta::diag::{Source, clean};
+use karta::diag::clean;
 use karta::engine::{self, Options};
 use karta::model::{self, Providers};
 use karta::program::Program;
@@ -14,7 +15,7 @@ use karta::records::shape::Loss;
 use karta::settings::Settings;
 use karta::value::show_time;
 use karta::web::About;
-use karta::{check, outside, store, webchat};
+use karta::{outside, store, webchat};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -27,6 +28,7 @@ const USAGE: &str = "Usage:
   karta run FILE --web [--port N] [--people \"Name, Name\"] [--db PATH]
                                 talk to it on a page in the browser
   karta run FILE [--port N]     a program with webhooks also listens on a port
+  karta build FILE -o NAME      make one file to run, with the program inside
   karta migrate FILE [--db PATH]
                                 change saved records that do not fit FILE any more
   karta reports --db PATH       show what went wrong or was reported";
@@ -34,17 +36,10 @@ const USAGE: &str = "Usage:
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match args.as_slice() {
-        ["check", file] => check_file(Path::new(file)),
-        ["run", rest @ ..] => run_options(rest).and_then(run),
-        ["migrate", file] => change_over(Path::new(file), None),
-        ["migrate", file, "--db", db] => change_over(Path::new(file), Some(Path::new(db))),
-        ["reports", "--db", db] => print::reports(Path::new(db)),
-        ["help" | "--help" | "-h"] => {
-            println!("{USAGE}");
-            Ok(())
-        }
-        _ => Err(USAGE.into()),
+    let result = match files::inside() {
+        Ok(None) => command(&args),
+        Ok(Some(built)) => built_command(&args, built),
+        Err(why) => Err(why),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -55,31 +50,44 @@ fn main() -> ExitCode {
     }
 }
 
-/// The program and the settings next to it.
-fn load(path: &Path) -> Result<(Program, Settings), String> {
-    let shown = path.display();
-    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not plain UTF-8 text"))?;
-    let source = Source {
-        name: shown.to_string(),
-        text,
-    };
-    let folder = match path.parent() {
-        Some(p) if p != Path::new("") => p,
-        _ => Path::new("."),
-    };
-    let settings = Settings::load(folder)?;
-    let program = check::compile_with(&source, folder, &settings).map_err(|errors| {
-        let n = errors.len();
-        let plural = if n == 1 { "" } else { "s" };
-        format!("{}\n{n} mistake{plural} found", source.render_all(&errors))
-    })?;
-    settings.check(&program)?;
-    Ok((program, settings))
+fn command(args: &[&str]) -> Result<(), String> {
+    match args {
+        ["check", file] => check_file(Path::new(file)),
+        ["run", rest @ ..] => {
+            let options = run_options(rest, None)?;
+            let loaded = files::load(&options.file)?;
+            run(options, loaded)
+        }
+        ["build", file, "-o", name] | ["build", "-o", name, file] => {
+            files::build(Path::new(file), Path::new(name))
+        }
+        ["migrate", file] => change_over(Path::new(file), None),
+        ["migrate", file, "--db", db] => change_over(Path::new(file), Some(Path::new(db))),
+        ["reports", "--db", db] => print::reports(Path::new(db)),
+        ["help" | "--help" | "-h"] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+/// A file made by `karta build` does one thing: it runs the program inside.
+fn built_command(args: &[&str], built: files::Built) -> Result<(), String> {
+    let usage = "Options: [--db PATH] [--web [--people \"Name, Name\"]] [--port N]";
+    let usage = || format!("This file runs {}.\n{usage}", built.name);
+    if let ["help" | "--help" | "-h"] = args {
+        println!("{}", usage());
+        return Ok(());
+    }
+    let file = PathBuf::from(&built.name);
+    let options =
+        run_options(args, Some(file)).map_err(|why| if why == USAGE { usage() } else { why })?;
+    run(options, built.load()?)
 }
 
 fn check_file(path: &Path) -> Result<(), String> {
-    let (program, _) = load(path)?;
+    let (program, _) = files::load(path)?;
     println!("{} is correct.", path.display());
     let first = |text: &str| {
         let line = text.lines().next().unwrap_or("").trim_end();
@@ -113,7 +121,7 @@ fn database(program: &Path) -> PathBuf {
 }
 
 fn change_over(file: &Path, db: Option<&Path>) -> Result<(), String> {
-    let (program, _) = load(file)?;
+    let (program, _) = files::load(file)?;
     let db = db.map_or_else(|| database(file), Path::to_path_buf);
     let shown = db.display();
     if !db.is_file() {
@@ -151,8 +159,9 @@ struct Web {
     people: Option<Vec<String>>,
 }
 
-fn run_options(args: &[&str]) -> Result<Run, String> {
-    let (mut file, mut db, mut port, mut people) = (None, None, None, None);
+/// The program may be known already. Then none can be named.
+fn run_options(args: &[&str], mut file: Option<PathBuf>) -> Result<Run, String> {
+    let (mut db, mut port, mut people) = (None, None, None);
     let mut is_web = false;
     let mut args = args.iter().copied();
     while let Some(arg) = args.next() {
@@ -201,9 +210,8 @@ fn run_options(args: &[&str]) -> Result<Run, String> {
     })
 }
 
-fn run(options: Run) -> Result<(), String> {
+fn run(options: Run, (program, settings): (Program, Settings)) -> Result<(), String> {
     let path = &options.file;
-    let (program, settings) = load(path)?;
     let settings = Arc::new(settings);
     let way = listen::way(&program, options.web.is_some())?;
     if options.port.is_some() && options.web.is_none() && program.outside.hooks.is_empty() {
