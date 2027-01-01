@@ -4,7 +4,7 @@ use chat { Message, send }
 
 model Main = openai("gpt-6-luna")
 
-agent Viewer(person: Person) {
+agent Viewer(person: Person) uses model Main {
   starts and receives Message(m) if m.from == person
   allow send(to, _) if to == person
 
