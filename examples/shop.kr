@@ -1,0 +1,29 @@
+// A small shop assistant. Every customer has a chat of their own.
+use chat { Message, send }
+keep history 30.days
+
+model Main = claude("claude-opus-5-6", max_tokens: 2000, timeout: 60.seconds)
+
+agent Shop(customer: Person) uses model Main {
+  starts and receives Message(m) if m.from == customer
+  role file("prompts/shop.txt", customer: customer)
+  data Chat(line: Text) writer Shop keep 30.days
+
+  // It can only write to the customer it talks with, and not too often.
+  allow send(to, _) if to == customer
+  forbid send if count(send, in: 1.hour) >= 30
+
+  // Exact words do not need an AI.
+  case Message(m) if m.text.is("stop") { cancel all  handled }
+  case Message(m) if m.text.is("hours") {
+    send(customer, "We are open every day from 10 in the morning to 8 in the evening.")
+    handled
+  }
+
+  on Message(m) as reply {
+    Chat.add("Customer: {m.text}")
+    let answer = think<Text>(Context(role, Chat.all))?
+    send(customer, answer)?
+    Chat.add("Shop: {answer}")
+  }
+}
