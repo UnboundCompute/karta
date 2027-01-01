@@ -37,7 +37,11 @@ pub fn read_time(text: &str) -> Option<i64> {
                 4 => n / 100 * 60 + n % 100,
                 _ => return None,
             };
-            if sign == "-" { -minutes * 60 } else { minutes * 60 }
+            if sign == "-" {
+                -minutes * 60
+            } else {
+                minutes * 60
+            }
         }
     };
     // Counted from March, so that the leap day comes last.

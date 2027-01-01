@@ -150,7 +150,11 @@ fn quoted<'q>(desk: &Desk, e: &Event, open: &'q [Asked]) -> Res<Option<&'q Asked
     }
     for q in open {
         let sent = desk.sent_as(q.id, &e.sender)?;
-        if sent.as_ref().and_then(id_in).is_some_and(|id| ids.contains(&id)) {
+        if sent
+            .as_ref()
+            .and_then(id_in)
+            .is_some_and(|id| ids.contains(&id))
+        {
             return Ok(Some(q));
         }
     }
@@ -165,7 +169,10 @@ fn id_in(v: &Value) -> Option<&str> {
             Value::Text(id) => Some(id),
             v => id_in(v),
         },
-        Value::Record(all) => all.iter().find(|(n, _)| n == "id").and_then(|(_, v)| id_in(v)),
+        Value::Record(all) => all
+            .iter()
+            .find(|(n, _)| n == "id")
+            .and_then(|(_, v)| id_in(v)),
         _ => None,
     }
 }

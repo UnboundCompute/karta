@@ -106,7 +106,7 @@ pub fn clear(conn: &Connection) -> Res<()> {
                SELECT 1 FROM karta_thinks t WHERE t.state IN ('asked','tools') AND t.event = -work)
              -- What is sent goes into the chat, and is marked there.
              AND NOT EXISTS (
-               SELECT 1 FROM karta_actions a WHERE a.state IN ('held','asked','sending','recovering')
+               SELECT 1 FROM karta_actions a WHERE a.state IN ('held','kept','asked','sending','recovering')
                  AND (a.work = karta_private.work OR a.event = -karta_private.work))"
         ),
         [],

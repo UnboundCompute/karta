@@ -136,11 +136,15 @@ impl<'a> Turn<'a> {
             &inputs,
             None,
         )?;
+        // A message of a case waits until the case has worked, unless the code needs to know
+        // what became of it.
+        let flow = f.flow_id();
+        let waits = flow.is_some() && action == "send" && !read;
         let tx = self.desk.tx;
         tx.prepare_cached(
             "INSERT INTO karta_actions (key, agent, work, turn, event, by_case, action, inputs, bytes,
-                                  read, state)
-             VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'asked')",
+                                  read, state, flow)
+             VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         )?
         .execute(params![
             who.agent,
@@ -151,7 +155,9 @@ impl<'a> Turn<'a> {
             action,
             saved,
             bytes,
-            read
+            read,
+            if waits { "kept" } else { "asked" },
+            flow
         ])?;
         let id = tx.last_insert_rowid();
         if outside {

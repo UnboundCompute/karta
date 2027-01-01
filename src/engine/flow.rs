@@ -38,6 +38,9 @@ impl Engine {
         };
         let bytes = w.frame.len();
         let mut frame = Frame::read(&w.frame)?;
+        if flow.state == "reverted" {
+            return self.tell_next(&w, frame);
+        }
         let newest = self.newest();
         // Only code in the middle of a turn, and a tool that runs, end with the old program.
         let (program, hash) = match frame.is_at_top() {
@@ -64,6 +67,9 @@ impl Engine {
                 Ok(())
             })?;
         }
+        if let Some(log) = frame.log_mut() {
+            log.finals = !plan.transaction;
+        }
         let open = frame.open().map(|o| o.turn);
         let before = frame.clone();
         let result = self.write("a turn", |desk| -> Result<(), Fault> {
@@ -82,9 +88,15 @@ impl Engine {
             let step = frame.step().to_string();
             turn.rest(&mut frame, &end)?;
             let over = matches!(end, End::Done | End::Cancelled);
-            if end == End::Again && !plan.transaction && !frame.is_called() {
+            if !plan.transaction
+                && !plan.steps.is_empty()
+                && step.is_empty()
+                && end != End::Moved
+                && !frame.is_called()
+            {
                 // The steps so far are final.
                 desk.forget(w.id)?;
+                desk.let_go(flow.id, None)?;
             }
             let saved = match over {
                 true => None,
@@ -92,14 +104,18 @@ impl Engine {
             };
             self.pause_work(desk, w.id, &end, saved)?;
             let touched = std::mem::take(&mut turn.touched);
-            if over {
+            if end == End::Cancelled {
+                let taken = desk.take_back_all(w.agent, w.id)?;
+                self.settle_all(desk, w.agent, taken.stopped)?;
+                for left in taken.left {
+                    desk.report(w.agent, &left)?;
+                }
+                desk.mark_flow(flow.id, "cancelled", &step, None)?;
+            } else if over {
                 desk.forget(w.id)?;
+                desk.let_go(flow.id, None)?;
                 let passed = frame.log().is_some_and(|l| l.passed);
-                let state = match end {
-                    End::Cancelled => "cancelled",
-                    _ if passed => "passed",
-                    _ => "done",
-                };
+                let state = if passed { "passed" } else { "done" };
                 desk.mark_flow(flow.id, state, "", None)?;
                 if passed {
                     pass_on(desk, flow.event, place + 1)?;
@@ -117,9 +133,13 @@ impl Engine {
         match result {
             Ok(()) => Ok(()),
             Err(Fault::Engine(e)) => Err(e),
-            Err(Fault::Error(why)) => self.write("a failed flow", |desk| {
-                self.fail_flow(desk, &w, &flow, plan, before, &why)
-            }),
+            Err(Fault::Error(why)) => {
+                // Where it stood when it failed.
+                let step = frame.step().to_string();
+                self.write("a failed flow", |desk| {
+                    self.fail_flow(desk, &w, &flow, plan, (before.clone(), &step), &why)
+                })
+            }
         }
     }
 
@@ -130,15 +150,14 @@ impl Engine {
         w: &FlowWork,
         flow: &Flow,
         plan: &Plan,
-        mut frame: Frame,
+        (mut frame, step): (Frame, &str),
         why: &str,
     ) -> Res<()> {
-        let step = frame.step().to_string();
         desk.drop_thinks(w.id)?;
         desk.close_questions(w.id, None)?;
         let taken = desk.take_back_all(w.agent, w.id)?;
         self.settle_all(desk, w.agent, taken.stopped)?;
-        desk.clear_answers(flow.id, (!plan.transaction).then_some(&*step))?;
+        desk.clear_answers(flow.id, (!plan.transaction).then_some(step))?;
         frame.start_over();
         desk.tx
             .prepare_cached(
@@ -150,7 +169,7 @@ impl Engine {
             true => "reverted",
             false => "failed",
         };
-        desk.mark_flow(flow.id, state, &step, Some(why))?;
+        desk.mark_flow(flow.id, state, step, Some(why))?;
         desk.settle(w.agent, &w.name)?;
         let at = match step.is_empty() {
             true => String::new(),
@@ -171,6 +190,9 @@ impl Engine {
         )?;
         for left in taken.left {
             desk.report(w.agent, &left)?;
+        }
+        if plan.transaction {
+            self.tell_all(desk, w.agent, w.id, flow.id, frame)?;
         }
         Ok(())
     }

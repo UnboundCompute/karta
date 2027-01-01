@@ -32,7 +32,12 @@ impl Engine {
             let mut about = String::new();
             for (i, q) in open.iter().enumerate() {
                 // What is private for the one who asked is private here too.
-                private::hand_on(desk.tx, q.work, -e.seq, &format!("{}\n{}", q.purpose, q.text))?;
+                private::hand_on(
+                    desk.tx,
+                    q.work,
+                    -e.seq,
+                    &format!("{}\n{}", q.purpose, q.text),
+                )?;
                 about.push_str(&describe(i, q));
             }
             let chat = history(

@@ -75,7 +75,7 @@ pub(super) fn ended(event: &str) -> String {
              AND t.state IN ('asked','tools'))
          AND NOT EXISTS (SELECT 1 FROM karta_actions a
              LEFT JOIN karta_action_code o ON o.action = a.id WHERE a.event = {event}
-             AND (a.state IN ('held','asked','sending','recovering')
+             AND (a.state IN ('held','kept','asked','sending','recovering')
                OR o.undo IN ('after','asked','sending','recovering')))"
     )
 }

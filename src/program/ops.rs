@@ -115,6 +115,8 @@ pub enum Op {
     Words(Box<Asking>),
     /// Takes those words, and gives `Done(answer)` or `Failed(why)`.
     AskPerson(Box<Asking>),
+    /// Takes a reason and a person, and goes back to what this person has answered last.
+    FailAsk,
     Wait,
     /// Begins a step, or jumps over it if its value is saved and still fits.
     Step(Box<StepOp>),

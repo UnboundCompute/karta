@@ -39,9 +39,11 @@ impl Turn<'_> {
             f.push(answered(String::new()));
             return Ok(None);
         }
+        let again = f.reason_to_ask().filter(|_| a.answer.is_some());
         if a.exact {
             let shown = lines.iter().map(|(_, v)| v.show());
-            let all: Vec<String> = [purpose].into_iter().chain(shown).collect();
+            let first = again.into_iter().chain([purpose]);
+            let all: Vec<String> = first.chain(shown).collect();
             f.push(answered(all.join("\n")));
             return Ok(None);
         }
@@ -61,9 +63,17 @@ impl Turn<'_> {
             }
         }
         for (name, v) in &lines {
-            let is_name = name.chars().all(|c| c.is_alphanumeric() || "_.".contains(c));
+            let is_name = name
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_. ".contains(c));
             let name = if is_name { name } else { "A fact" };
             question = question.fact(name, &v.show());
+        }
+        if let Some(why) = again {
+            question = question.fact(
+                "They answered this already, and must be asked again because",
+                &why,
+            );
         }
         if !items.is_empty() {
             question = question.fact("The list under your text", &numbered(&items));
@@ -80,11 +90,49 @@ impl Turn<'_> {
         Ok(Some(self.desk.ask(asker, &question)?))
     }
 
+    /// Asks for the words that say that nothing came of what a person was told before.
+    pub fn words_of_failure(&mut self, person: &str, last: &str) -> Res<Option<i64>> {
+        let purpose = "what the last message below was about could not be completed, and it was \
+                       taken back, so they should not rely on it. Do not ask anything";
+        let mut f = Frame::default();
+        let values = [
+            Value::Person(person.into()),
+            Value::text(purpose),
+            Value::Context(vec![Value::text(last)]),
+        ];
+        for (slot, v) in values.into_iter().enumerate() {
+            f.set(slot, v);
+        }
+        let asking = Asking {
+            who: 0,
+            whom: String::new(),
+            purpose: 1,
+            facts: 2,
+            names: vec!["The last message".into()],
+            exact: false,
+            tries: None,
+            items: false,
+            answer: None,
+            send: None,
+        };
+        self.words(&mut f, &asking)
+    }
+
+    /// Sends a message that belongs to no running code.
+    pub fn send_plain(&mut self, names: Option<&[String]>, args: Vec<Value>) -> Res<()> {
+        self.act(&mut Frame::default(), "send", names, args, false)?;
+        Ok(())
+    }
+
     /// What the AI is told to write.
     fn task(&mut self, a: &Asking, people: &[String], purpose: &str) -> Res<String> {
         let who = self.who()?;
         let mut all = String::new();
-        if self.program.agent(who.kind).is_some_and(|p| p.role.is_some()) {
+        if self
+            .program
+            .agent(who.kind)
+            .is_some_and(|p| p.role.is_some())
+        {
             // A function does not know the key of its agent, so it is read from the file.
             let (key, start): (String, String) = self
                 .desk
@@ -151,7 +199,10 @@ impl Turn<'_> {
         let text = match words {
             Value::Variant(n, Some(v)) if n == "Answer" => v.show(),
             other => {
-                let why = format!("There is no text for the question: an AI call {}", other.ending());
+                let why = format!(
+                    "There is no text for the question: an AI call {}",
+                    other.ending()
+                );
                 return Ok(known(f, "Failed", Value::Text(why)));
             }
         };
@@ -201,6 +252,7 @@ impl Turn<'_> {
             send: a.send.clone(),
             parts: Vec::new(),
             tries,
+            changes: f.changes,
             at: self.desk.now,
         };
         let id = self.desk.save_question(&question)?;
@@ -209,12 +261,18 @@ impl Turn<'_> {
         for person in &people {
             let (action, blocked) = self.send_question(f, &question, person, &question.text)?;
             self.changed(f, Undo::Act(action));
-            self.desk.sent_question(id, person, action, blocked.is_some())?;
+            self.desk
+                .sent_question(id, person, action, blocked.is_some())?;
+            if let Some(flow) = f.flow_id() {
+                // What this person should know before the question goes first.
+                self.desk.let_go(flow, Some(person))?;
+            }
             match blocked {
                 Some(v) => why = Some(v),
                 None => sent = true,
             }
         }
+        f.asked(id);
         match why {
             Some(v) if !sent => {
                 let why = format!("The question {}", v.ending());
@@ -246,7 +304,9 @@ impl crate::work::Desk<'_> {
     /// It reached nobody, and its work knows that already.
     fn lost_question(&self, id: i64) -> Res<()> {
         self.tx
-            .prepare_cached("UPDATE karta_questions SET state = 'failed', ended = ?2 WHERE id = ?1")?
+            .prepare_cached(
+                "UPDATE karta_questions SET state = 'failed', ended = ?2 WHERE id = ?1",
+            )?
             .execute(params![id, self.now])?;
         Ok(())
     }

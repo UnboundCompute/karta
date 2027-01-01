@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS karta_questions (
   parts TEXT NOT NULL DEFAULT '[]',
   -- how many more times it may be asked
   tries INTEGER,
+  -- how many changes its case had made before
+  changes INTEGER NOT NULL DEFAULT 0,
   -- open, answered, failed or closed
   state TEXT NOT NULL DEFAULT 'open',
   answer TEXT, who TEXT, at INTEGER NOT NULL, ended INTEGER);
@@ -58,7 +60,19 @@ pub struct Asked {
     pub send: Option<(Vec<String>, Vec<Value>)>,
     pub parts: Vec<(usize, Value)>,
     pub tries: Option<i64>,
+    /// How many changes its case had made before it was asked.
+    pub changes: i64,
     pub at: i64,
+}
+
+/// A question that was answered, as the place that a case can go back to.
+pub struct Before {
+    pub question: i64,
+    pub step: String,
+    pub n: u32,
+    pub changes: i64,
+    /// Where its answer stands among all that the flow has saved.
+    answer: i64,
 }
 
 impl Asked {
@@ -72,7 +86,8 @@ impl Asked {
 }
 
 const ALL: &str = "SELECT q.id, q.agent, q.work, q.flow, q.step, q.n, q.purpose, q.text, q.shape,
-                          q.items, q.exact, q.send, q.parts, q.tries, q.at FROM karta_questions q";
+                          q.items, q.exact, q.send, q.parts, q.tries, q.at, q.changes
+                   FROM karta_questions q";
 
 fn read(r: &Row) -> rusqlite::Result<(Asked, String, Option<String>, String)> {
     let flow: Option<i64> = r.get(3)?;
@@ -93,6 +108,7 @@ fn read(r: &Row) -> rusqlite::Result<(Asked, String, Option<String>, String)> {
         parts: Vec::new(),
         tries: r.get(13)?,
         at: r.get(14)?,
+        changes: r.get(15)?,
     };
     Ok((asked, r.get(8)?, r.get(11)?, r.get(12)?))
 }
@@ -133,6 +149,46 @@ impl Desk<'_> {
         Ok(self.questions(sql, params![flow, step, n])?.pop())
     }
 
+    /// The last thing that this person has answered to a flow, if it still counts.
+    pub(crate) fn last_answer(&self, flow: i64, person: &str) -> Res<Option<Before>> {
+        Ok(self
+            .tx
+            .prepare_cached(
+                r#"SELECT q.id, q.step, q.n, q.changes, w.id FROM karta_questions q
+                   JOIN karta_asked a ON a.question = q.id AND a.person = ?2
+                   JOIN karta_answers w ON w.flow = q.flow AND w.step = q.step AND w.kind = 'ask'
+                     AND w.n = q.n
+                   WHERE q.flow = ?1 AND q.state = 'answered'
+                     AND w.value LIKE '{"Variant":["Done"%' ORDER BY q.id DESC LIMIT 1"#,
+            )?
+            .query_row(params![flow, person], |r| {
+                Ok(Before {
+                    question: r.get(0)?,
+                    step: r.get(1)?,
+                    n: r.get(2)?,
+                    changes: r.get(3)?,
+                    answer: r.get(4)?,
+                })
+            })
+            .optional()?)
+    }
+
+    /// Forgets this answer and what came after it, in all steps or only in one. An action
+    /// that could not be undone stays, so that it is never done twice.
+    pub(crate) fn clear_from(&self, flow: i64, q: &Before, only: Option<&str>) -> Res<()> {
+        self.tx
+            .prepare_cached(&format!(
+                "DELETE FROM karta_answers WHERE flow = ?1 AND {} AND (
+                   (id >= ?2 AND (?3 IS NULL OR step = ?3))
+                   -- It will need new words, too
+                   OR id = (SELECT MAX(id) FROM karta_answers WHERE flow = ?1 AND step = ?4
+                            AND kind LIKE 'words for %' AND id < ?2))",
+                super::flows::TAKEN_BACK
+            ))?
+            .execute(params![flow, q.answer, only, q.step])?;
+        Ok(())
+    }
+
     pub(crate) fn people_of(&self, question: i64) -> Res<Vec<String>> {
         let mut stmt = self.tx.prepare_cached(
             "SELECT person FROM karta_asked WHERE question = ?1 AND NOT lost ORDER BY person",
@@ -162,8 +218,8 @@ impl Desk<'_> {
         self.tx
             .prepare_cached(
                 "INSERT INTO karta_questions (agent, work, flow, step, n, purpose, text, shape,
-                                              items, exact, send, tries, at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                              items, exact, send, tries, at, changes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             )?
             .execute(params![
                 q.agent,
@@ -178,18 +234,13 @@ impl Desk<'_> {
                 q.exact,
                 q.send.as_ref().map(json),
                 q.tries,
-                self.now
+                self.now,
+                q.changes
             ])?;
         Ok(self.tx.last_insert_rowid())
     }
 
-    pub(crate) fn sent_question(
-        &self,
-        id: i64,
-        person: &str,
-        action: i64,
-        lost: bool,
-    ) -> Res<()> {
+    pub(crate) fn sent_question(&self, id: i64, person: &str, action: i64, lost: bool) -> Res<()> {
         self.tx
             .prepare_cached(
                 "INSERT OR REPLACE INTO karta_asked (question, person, action, lost)
@@ -252,7 +303,9 @@ impl Desk<'_> {
                 let mut frame = Frame::read(&saved)?;
                 frame.look_again();
                 self.tx
-                    .prepare_cached("UPDATE karta_work SET state = 'woken', frame = ?2 WHERE id = ?1")?
+                    .prepare_cached(
+                        "UPDATE karta_work SET state = 'woken', frame = ?2 WHERE id = ?1",
+                    )?
                     .execute(params![q.work, json(&frame)])?;
             }
         } else if state == "asking" {

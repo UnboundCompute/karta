@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS karta_actions (
   by_case INTEGER NOT NULL, action TEXT NOT NULL, inputs TEXT NOT NULL, bytes BLOB NOT NULL,
   -- does its work use the result
   read INTEGER NOT NULL,
-  -- held, asked, sending, recovering, or ended: done, failed, unknown, blocked, cancelled
+  -- kept until its case has worked, held, asked, sending, recovering, or ended: done, failed, unknown, blocked, cancelled
   state TEXT NOT NULL, result TEXT,
   attempts INTEGER NOT NULL DEFAULT 0, until INTEGER, next INTEGER,
   -- never send again, because its work was cancelled
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 10] = [
+const ADDED: [(&str, &str, &str); 11] = [
     ("karta_events", "frame", "TEXT"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
@@ -137,6 +137,7 @@ const ADDED: [(&str, &str, &str); 10] = [
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
     ("karta_work", "flow", "INTEGER"),
+    ("karta_actions", "flow", "INTEGER"),
     // The AI call that says what the message belongs to, and the questions it was given.
     ("karta_events", "think", "INTEGER"),
     ("karta_events", "choice", "TEXT"),

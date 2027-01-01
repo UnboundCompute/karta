@@ -304,8 +304,16 @@ impl Checker<'_> {
     }
 
     pub(super) fn fail_ask(&mut self, span: Span, why: &Expr, who: &Expr) {
-        let _ = who;
-        self.fail(why);
-        self.wrong(span, "`fail ... ask ...` is not supported yet");
+        if self.flow.case.is_none() {
+            self.wrong_hint(
+                span,
+                "`fail ... ask ...` can only be used in a case",
+                "Write `fail \"why\"` here",
+            );
+        }
+        let t = self.value(why);
+        self.showable(&t, why.span);
+        self.want(who, &Type::Person, "What stands after `ask`");
+        self.op(Op::FailAsk);
     }
 }

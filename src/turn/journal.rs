@@ -13,7 +13,7 @@ use crate::ai::Shape;
 use crate::program::{Asking, FIRST_SLOT, KEY_SLOT, Op, START_SLOT, StepOp};
 use crate::store::Fault;
 use crate::value::Value;
-use crate::work::Entry;
+use crate::work::{Before, Entry};
 
 /// The mark around the reason of a failure. No program can write this name.
 const FAILED: &str = "!";
@@ -39,6 +39,18 @@ pub struct Log {
     /// It ended with `continue`, so the message goes on to others.
     #[serde(default)]
     pub passed: bool,
+    /// Steps that are finished stay, because of `transaction off`.
+    #[serde(default)]
+    pub finals: bool,
+    /// The place of a question that must be asked again, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    again: Option<(String, u32, String)>,
+    /// What had been read in this step before each of its questions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    marks: BTreeMap<i64, Vec<String>>,
+    /// To whom it must still say that nothing came of it, with the last message to them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub telling: Vec<(String, i64)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -95,6 +107,9 @@ impl Frame {
     pub fn start_over(&mut self) {
         if let Some(log) = &mut self.flow {
             log.reads.clear();
+            log.marks.clear();
+            log.again = None;
+            log.telling.clear();
             log.pending = None;
         }
         self.reads.clear();
@@ -112,6 +127,43 @@ impl Frame {
         match &log.pending {
             Some(p) => &p.step,
             None => &log.step,
+        }
+    }
+
+    /// The flow that it belongs to.
+    pub(super) fn flow_id(&self) -> Option<i64> {
+        self.flow.as_ref().map(|l| l.flow).or(self.branch_of)
+    }
+
+    pub fn log_mut(&mut self) -> Option<&mut Log> {
+        self.flow.as_deref_mut()
+    }
+
+    /// Why the question that comes next is asked again.
+    pub(super) fn reason_to_ask(&self) -> Option<String> {
+        let log = self.flow.as_ref()?;
+        let (step, n, why) = log.again.as_ref()?;
+        let now = log.counts.get(&format!("{step}/ask")).copied();
+        (*step == log.step && now.unwrap_or(0) == *n).then(|| why.clone())
+    }
+
+    /// The question is out now.
+    pub(super) fn asked(&mut self, question: i64) {
+        if let Some(log) = &mut self.flow {
+            log.again = None;
+            let read = log.reads.keys().cloned().collect();
+            log.marks.insert(question, read);
+        }
+    }
+
+    /// Goes back to the moment before a question was asked.
+    pub(super) fn ask_again(&mut self, q: &Before, why: String) {
+        if let Some(log) = &mut self.flow {
+            // Without the marks, its step is over and has to read all anew.
+            let known = log.marks.remove(&q.question).unwrap_or_default();
+            log.reads.retain(|k, _| known.contains(k));
+            log.marks.clear();
+            log.again = Some((q.step.clone(), q.n, why));
         }
     }
 
@@ -261,7 +313,12 @@ impl<'a> Turn<'a> {
             Some(v) => fits_answer(&v, shape),
             None => false,
         };
-        let open = || Ok(self.desk.question_at(&place)?.is_some_and(|q| q.shape == *shape));
+        let open = || {
+            Ok(self
+                .desk
+                .question_at(&place)?
+                .is_some_and(|q| q.shape == *shape))
+        };
         if !known && !open().map_err(Fault::Engine)? {
             return Ok(false);
         }
@@ -403,6 +460,7 @@ fn end_log(f: &mut Frame) {
     if let Some(log) = &mut f.flow {
         let begin = format!("{}/", log.step);
         log.reads.retain(|k, _| !k.starts_with(&begin));
+        log.marks.clear();
         log.step.clear();
     }
 }

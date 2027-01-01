@@ -19,5 +19,5 @@ pub use give::{give, number};
 pub use question::{Piece, Question};
 pub use served::{Served, inputs};
 pub use shape::{Shape, object};
-pub use when::read_time;
 pub use store::{Asker, SCHEMA, spent};
+pub use when::read_time;

@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS karta_answers (
 /// A flow can only go on, or be stopped, in these.
 pub const LIVE: &str = "('open','paused','gone')";
 
+/// What a step may do again: all but an action that was done and could not be undone.
+pub(super) const TAKEN_BACK: &str = "(action IS NULL OR action IN (
+    SELECT a.id FROM karta_actions a LEFT JOIN karta_action_code c ON c.action = a.id
+    WHERE a.state IN ('cancelled','blocked','failed') OR a.action = 'send'
+      OR c.undo IN ('after','asked','sending','recovering','done')))";
+
 /// One thing that a step has done.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -185,6 +191,50 @@ impl Desk<'_> {
         Ok(flow)
     }
 
+    /// Sends the messages that waited for this flow, all of them or those to one person.
+    pub(crate) fn let_go(&self, flow: i64, person: Option<&str>) -> Res<()> {
+        for (id, _) in self.messages(flow, person, "('kept')")? {
+            self.tx
+                .prepare_cached("UPDATE karta_actions SET state = 'asked' WHERE id = ?1")?
+                .execute([id])?;
+        }
+        Ok(())
+    }
+
+    /// The messages of a flow in some states, with their inputs.
+    pub(crate) fn messages(
+        &self,
+        flow: i64,
+        person: Option<&str>,
+        states: &str,
+    ) -> Res<Vec<(i64, Vec<(String, Value)>)>> {
+        let rows: Vec<(i64, String)> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT id, inputs FROM karta_actions
+                 WHERE flow = ?1 AND action = 'send' AND state IN {states} ORDER BY id"
+            ))?
+            .query_map([flow], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut all = Vec::new();
+        for (id, inputs) in rows {
+            let inputs: Vec<(String, Value)> = unjson(&inputs)?;
+            let to = |v: &Value| matches!(v, Value::Person(p) if person.is_none_or(|w| w == p));
+            if inputs.first().is_some_and(|(_, v)| to(v)) {
+                all.push((id, inputs));
+            }
+        }
+        Ok(all)
+    }
+
+    pub(crate) fn sent_inputs(&self, action: i64) -> Res<Vec<(String, Value)>> {
+        let saved: String = self
+            .tx
+            .prepare_cached("SELECT inputs FROM karta_actions WHERE id = ?1")?
+            .query_row([action], |r| r.get(0))?;
+        unjson(&saved)
+    }
+
     pub fn mark_flow(&self, id: i64, state: &str, step: &str, error: Option<&str>) -> Res<()> {
         self.tx
             .prepare_cached(
@@ -198,14 +248,11 @@ impl Desk<'_> {
     /// and so does an action that could not be undone: it is never done twice.
     pub fn clear_answers(&self, flow: i64, step: Option<&str>) -> Res<()> {
         self.tx
-            .prepare_cached(
+            .prepare_cached(&format!(
                 r#"DELETE FROM karta_answers
-                 WHERE flow = ?1 AND (?2 IS NULL OR step = ?2) AND NOT (kind = 'ask' AND value LIKE '{"Variant":["Done"%')
-                   AND (action IS NULL OR action IN (
-                     SELECT a.id FROM karta_actions a LEFT JOIN karta_action_code c ON c.action = a.id
-                     WHERE a.state IN ('cancelled','blocked','failed') OR a.action = 'send'
-                       OR c.undo IN ('after','asked','sending','recovering','done')))"#,
-            )?
+                 WHERE flow = ?1 AND (?2 IS NULL OR step = ?2) AND {TAKEN_BACK}
+                   AND NOT (kind = 'ask' AND value LIKE '{{"Variant":["Done"%')"#
+            ))?
             .execute(params![flow, step])?;
         Ok(())
     }

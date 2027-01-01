@@ -35,6 +35,7 @@ impl<'a> Turn<'a> {
             }
             // If it fails, all that it has changed is taken back.
             frame.keep = true;
+            frame.branch_of = f.flow_id();
             let frame = self.save(&frame)?;
             self.spend(64 + frame.len() / 16)?;
             tx.prepare_cached(

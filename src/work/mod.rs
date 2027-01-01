@@ -19,7 +19,7 @@ use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
 
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
-pub use questions::{Asked, SCHEMA as QUESTIONS};
+pub use questions::{Asked, Before, SCHEMA as QUESTIONS};
 
 type Res<T> = Result<T, EngineError>;
 

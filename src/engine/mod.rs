@@ -22,6 +22,7 @@ mod serve;
 mod sort;
 mod think;
 mod timers;
+mod told;
 mod work;
 
 pub use handle::{Door, Handle};

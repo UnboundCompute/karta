@@ -11,6 +11,7 @@ impl Desk<'_> {
     /// its name.
     pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<()> {
         self.close_questions(id, None)?;
+        self.stop_flow(id)?;
         let undo = if spare.running == Some(id) {
             None
         } else {
@@ -42,8 +43,34 @@ impl Desk<'_> {
             .execute([id])?;
         self.drop_thinks(id)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
-                   WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
+                   WHERE work = ?1 AND state IN ('asked','held','kept','sending','recovering')";
         self.stop_actions(sql, id, spare)
+    }
+
+    /// A case that is stopped takes back what it has done. Without a transaction that is only
+    /// its unfinished step, as no more is noted.
+    fn stop_flow(&self, work: i64) -> Res<()> {
+        let flow: Option<(i64, i64, String)> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT id, agent, step FROM karta_flows WHERE work = ?1 AND state IN {}",
+                super::LIVE
+            ))?
+            .query_row([work], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let Some((flow, agent, step)) = flow else {
+            return Ok(());
+        };
+        // First, so that work that it has started and that stops it finds it stopped.
+        self.mark_flow(flow, "cancelled", &step, None)?;
+        let taken = self.take_back_all(agent, work)?;
+        for name in taken.stopped {
+            self.settle(agent, &name)?;
+        }
+        for left in taken.left {
+            self.report(agent, &left)?;
+        }
+        Ok(())
     }
 
     /// Nobody waits for the AI calls of this work any more.
@@ -83,7 +110,7 @@ impl Desk<'_> {
                 continue;
             }
             match a.state.as_str() {
-                "asked" | "held" => self.end_action(a.id, "cancelled", None, "")?,
+                "asked" | "held" | "kept" => self.end_action(a.id, "cancelled", None, "")?,
                 // It may already have happened. It is not sent again, so the truth can only
                 // come from an attempt that is still out.
                 "sending" => {
@@ -148,7 +175,7 @@ impl Desk<'_> {
             }
         }
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
-                   WHERE agent = ?1 AND state IN ('asked','held','sending','recovering')";
+                   WHERE agent = ?1 AND state IN ('asked','held','kept','sending','recovering')";
         self.stop_actions(sql, agent, spare)?;
         Ok(names)
     }

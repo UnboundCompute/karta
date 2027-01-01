@@ -36,6 +36,9 @@ pub struct Frame {
     /// Set for a case that can wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) flow: Option<Box<Log>>,
+    /// The flow whose end its messages wait for, if it is only a branch of its work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) branch_of: Option<i64>,
 }
 
 /// One call, with its place in its own code.
@@ -121,6 +124,12 @@ impl Frame {
     /// Gives a paused frame the value it waits for.
     pub fn push(&mut self, v: Value) {
         self.now.stack.push(v);
+    }
+    /// The value that came while it waited, for a case that has ended.
+    pub fn take_top(&mut self) -> Option<Value> {
+        let v = self.now.stack.pop();
+        self.to_top();
+        v
     }
     pub(super) fn pop(&mut self) -> Result<Value, Fault> {
         let missing = || Fault::Error("The program is damaged: a value is missing".into());

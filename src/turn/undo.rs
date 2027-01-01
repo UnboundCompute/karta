@@ -62,6 +62,11 @@ impl Desk<'_> {
         self.back(agent, owner, 0, true)
     }
 
+    /// The same from change number `from` on.
+    pub fn take_back_from(&self, agent: i64, owner: i64, from: i64) -> Res<Taken> {
+        self.back(agent, owner, from, true)
+    }
+
     fn back(&self, agent: i64, owner: i64, from: i64, sent: bool) -> Res<Taken> {
         let mut rows = Vec::new();
         let mut others = Vec::new();
@@ -109,7 +114,7 @@ impl Desk<'_> {
             .prepare_cached("SELECT state, action FROM karta_actions WHERE id = ?1")?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         match state.as_str() {
-            "asked" | "held" => self.end_action(id, "cancelled", None, "")?,
+            "asked" | "held" | "kept" => self.end_action(id, "cancelled", None, "")?,
             // A message cannot be taken back, and everybody knows that.
             "done" | "sending" | "recovering" if sent && action != "send" => {
                 if let Err(why) = self.undo_action(id)? {

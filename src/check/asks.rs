@@ -138,8 +138,12 @@ impl Checker<'_> {
         let by_code = answer.as_ref().is_none_or(|(s, _)| s.is_plain());
         if no_model && !(asking.exact && by_code) {
             let hint = match asking.exact {
-                true => "Add `uses model Main` after the agent's key, or ask for a Text, Int or Bool",
-                false => "Add `uses model Main` after the agent's key, or `exact: true` to send the text as it is",
+                true => {
+                    "Add `uses model Main` after the agent's key, or ask for a Text, Int or Bool"
+                }
+                false => {
+                    "Add `uses model Main` after the agent's key, or `exact: true` to send the text as it is"
+                }
             };
             self.wrong_hint(
                 span,
