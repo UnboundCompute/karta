@@ -59,9 +59,10 @@ impl Parser {
         self.need(",")?;
         let text = self.deeper(|p| p.expr())?;
         self.told.push((to.name.text.clone(), "Message".into()));
-        // A text needs no `?`, so one behind it is meant for the answer.
+        // The last `?` is meant for the answer, also behind a name. `(f()?)` is another one.
+        let last = &self.tokens[self.at.saturating_sub(1)].tok;
         let (text, tried) = match text.kind {
-            ExprKind::Try(inner) if matches!(inner.kind, ExprKind::Text(_)) => (*inner, true),
+            ExprKind::Try(inner) if matches!(last, Tok::Sym("?")) => (*inner, true),
             _ => (text, false),
         };
         let d = to.key.depth.max(text.depth);
