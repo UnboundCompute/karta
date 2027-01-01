@@ -2,13 +2,28 @@
 
 use super::code::{Flow, Outer};
 use super::fns::FnInfo;
+use super::whole::Whole;
 use super::{Checker, Param, Place};
 use crate::ast::*;
 use crate::diag::Span;
-use crate::program::*;
+use crate::program::{self, *};
 use crate::value::Type;
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
+    /// The code of each `every` is work of its own, after all work that `do` can start.
+    pub(super) fn timed(&mut self, w: &Whole<'a>, def: &mut AgentDef) {
+        for (key, e) in &w.every {
+            self.key_as(key);
+            let mut work = self.work(&e.work);
+            name(&mut work.name, &def.works);
+            def.every.push(Every {
+                work: def.works.len(),
+                when: e.when.clone(),
+            });
+            def.works.push(work);
+        }
+    }
+
     pub(super) fn wait_event(&mut self, span: Span, w: &WaitEvent) {
         self.pauses(span, "wait");
         let name = &w.pattern.event;
@@ -89,5 +104,15 @@ impl Checker<'_> {
         self.fns[func].code = std::mem::replace(&mut self.code, outer.code);
         self.calls_fn(span, func);
         (func, outer.captured)
+    }
+}
+
+/// What is saved about it goes by its name, so two with the same words need a number.
+fn name(name: &mut String, others: &[program::Work]) {
+    let first = name.clone();
+    let mut n = 1;
+    while others.iter().any(|w| w.name == *name) {
+        n += 1;
+        *name = format!("{first} #{n}");
     }
 }

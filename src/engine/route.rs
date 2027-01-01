@@ -111,19 +111,8 @@ impl Engine {
             (Some((id, _, starter)), RouteKind::StartsOn) => Found::Repeat(id, starter),
             (Some((id, ..)), _) => Found::Agent(id, false),
             (None, _) => {
-                desk.tx
-                    .prepare_cached(
-                        "INSERT INTO karta_agents (kind, key, start, starter, at)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                    )?
-                    .execute(params![
-                        def.name,
-                        json(&key),
-                        json(&e.payload),
-                        e.sender,
-                        desk.now
-                    ])?;
-                Found::Agent(desk.tx.last_insert_rowid(), true)
+                let agent = desk.make_agent(def, &key, &e.payload, &e.sender)?;
+                Found::Agent(agent, true)
             }
         })
     }

@@ -115,6 +115,26 @@ pub struct AgentDef {
     pub works: Vec<Work>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Tool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub every: Vec<Every>,
+}
+
+/// The name of the agent that holds what stands at the top of a program.
+pub const HIDDEN: &str = "";
+
+/// `works[work]` runs each time that it is due.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Every {
+    pub work: usize,
+    pub when: When,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum When {
+    /// Every so many milliseconds.
+    Each(i64),
+    /// At this minute of these days, where Monday is 0. No days means all.
+    At { days: Vec<u8>, minute: u16 },
 }
 
 /// Something the AI may call.

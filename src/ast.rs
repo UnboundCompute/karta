@@ -13,6 +13,7 @@ pub use data::*;
 pub use outside::*;
 
 use crate::diag::Span;
+use crate::program::When;
 use rust_decimal::Decimal;
 
 #[derive(Clone, Debug, Default)]
@@ -130,6 +131,14 @@ pub struct Items {
     pub reply: Option<On>,
     /// Every event that a `wait` in it names.
     pub waits: Vec<EventPattern>,
+    pub every: Vec<Timed>,
+}
+
+/// `every 1.hour { }` or `every day at "09:00" { }`. Its code is work that nobody can name.
+#[derive(Debug)]
+pub struct Timed {
+    pub when: When,
+    pub work: Work,
 }
 
 #[derive(Debug)]

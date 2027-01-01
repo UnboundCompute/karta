@@ -247,6 +247,8 @@ impl Engine {
                 params![hash, program.to_json()],
             )
             .map_err(EngineError::from)?;
+            desk.make_hidden(&program)?;
+            desk.plan(&program)?;
             Ok(())
         });
         match done {

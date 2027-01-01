@@ -37,6 +37,10 @@ impl Engine {
                 desk.settle(agent, &name)
             })?;
         }
+        if self.next_every()?.is_some_and(|next| next <= now) {
+            let (hash, program) = self.newest.borrow().clone();
+            busy |= self.write("an `every`", |desk| desk.run_every(&program, &hash))?;
+        }
         let held: Option<(i64, String, String)> = self
             .conn
             .prepare_cached(
@@ -129,10 +133,18 @@ impl Engine {
         Ok(true)
     }
 
+    fn next_every(&self) -> Res<Option<i64>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT MIN(next) FROM karta_every")?
+            .query_row([], |r| r.get(0))?)
+    }
+
     pub(super) fn next_time(&self) -> Res<Option<i64>> {
         Ok(self.conn.query_row(
             "SELECT MIN(t) FROM (
                SELECT MIN(until) AS t FROM karta_work WHERE state = 'waiting'
+               UNION ALL SELECT MIN(next) FROM karta_every
                UNION ALL SELECT MIN(next) FROM karta_actions WHERE state = 'recovering'
                UNION ALL SELECT MIN(undo_next) FROM karta_action_code WHERE undo = 'recovering'
                UNION ALL SELECT MIN(at) + ?1 FROM karta_events WHERE stage = 'held')",

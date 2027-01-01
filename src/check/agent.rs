@@ -83,6 +83,7 @@ impl<'a> Checker<'a> {
             ons: Vec::new(),
             works: Vec::new(),
             tools: w.tools.iter().map(|(_, t)| self.tool_def(t)).collect(),
+            every: Vec::new(),
         };
         for (key, r) in &w.rules {
             self.key_as(key);
@@ -100,6 +101,7 @@ impl<'a> Checker<'a> {
             self.key_as(key);
             def.works.push(self.work(w));
         }
+        self.timed(w, &mut def);
         self.agent = None;
         self.home.clear();
         def
@@ -226,7 +228,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn work(&mut self, w: &ast::Work) -> program::Work {
+    pub(super) fn work(&mut self, w: &ast::Work) -> program::Work {
         let types: Vec<Type> = self
             .agent
             .iter()

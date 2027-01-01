@@ -18,6 +18,8 @@ tokio-postgres-rustls = { version = "0.14", default-features = false, features =
 # The TLS that ureq uses too, and the usual list of trusted certificates.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 webpki-roots = "1"
+# Time zones, for `every day at`. Brings the list of zones along, as not every system has one.
+jiff = { version = "1.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
 saphyr-parser = "0.5.0"

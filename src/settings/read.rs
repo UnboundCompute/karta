@@ -304,13 +304,12 @@ impl Reader {
 
     fn zone(&mut self, node: &Node) -> Option<String> {
         let text = self.text(node, "`time_zone: Europe/Berlin`")?;
-        let good = |c: char| c.is_ascii_alphanumeric() || "/_+-".contains(c);
-        if text == "UTC" || (text.contains('/') && text.chars().all(good)) {
+        if crate::zone::find(text).is_some() {
             return Some(text.into());
         }
         self.wrong(
             node.span,
-            "This is not the name of a time zone",
+            "There is no time zone with this name",
             "Write it like `Europe/Berlin` or `UTC`",
         )
     }

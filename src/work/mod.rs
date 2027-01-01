@@ -2,8 +2,10 @@
 //!
 //! Everything here runs inside a transaction that the caller commits.
 
+mod agents;
 mod cancel;
 mod cleanup;
+pub mod every;
 mod undo;
 pub mod wait;
 
@@ -11,7 +13,7 @@ use std::sync::atomic::AtomicBool;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::program::Program;
+use crate::program::{HIDDEN, Program};
 use crate::records::outside::Outsides;
 use crate::settings::Settings;
 use crate::store::{EngineError, json, unjson, write_report};
@@ -85,6 +87,8 @@ impl Desk<'_> {
             .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         Ok(match row {
+            // What stands at the top of a program has no agent to name.
+            Some((kind, _)) if kind == HIDDEN => String::new(),
             Some((kind, key)) => format!("{kind}({})", unjson::<Value>(&key)?.show()),
             None => String::new(),
         })

@@ -96,6 +96,10 @@ impl Parser {
                 let p = self.part()?;
                 file.parts.push(p);
             }
+            Some("every") => {
+                let e = self.every()?;
+                self.hidden(file, span).every.push(e);
+            }
             Some("allow") => {
                 return self.error(
                     Diag::new(span, "`allow` can only be written inside an agent")
@@ -104,7 +108,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `tool`, `action`, `event`, `mcp`, `forbid`, `part` or `agent`",
+                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `tool`, `action`, `event`, `mcp`, `forbid`, `every`, `part` or `agent`",
                 );
             }
         }
