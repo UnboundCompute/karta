@@ -5,6 +5,7 @@
 //! handler cannot keep a "stop" from being seen.
 
 mod act;
+mod change;
 mod data;
 mod frame;
 mod run;

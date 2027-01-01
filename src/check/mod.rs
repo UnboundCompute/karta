@@ -9,6 +9,7 @@ mod call;
 mod code;
 mod data;
 mod expr;
+mod fields;
 mod filter;
 mod matching;
 mod methods;
