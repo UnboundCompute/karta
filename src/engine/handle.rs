@@ -13,6 +13,7 @@ use crate::adapters::{Happened, Incoming};
 use crate::outside::mcp::Servers;
 use crate::program::Program;
 use crate::store::EngineError;
+use crate::work::Change;
 
 /// Talks to a running engine. Dropping it stops the engine.
 pub struct Handle {
@@ -20,6 +21,8 @@ pub struct Handle {
     pub(super) stop: Arc<AtomicBool>,
     pub(super) thread: Option<JoinHandle<Res<()>>>,
     pub(super) servers: Arc<Servers>,
+    /// What this program changes for cases that were open when it started, one line each.
+    pub changed: Vec<String>,
 }
 
 /// A way in for events from other threads. It does not keep the engine running.
@@ -59,6 +62,15 @@ impl Handle {
     /// tries until it has an answer. The inner error says why it cannot be undone.
     pub fn undo(&self, action: i64) -> Res<Result<(), String>> {
         self.ask(|tx| Msg::Undo(action, tx))
+    }
+    /// Pauses, resumes, retries or cancels a flow. Returns once that is saved. The inner error
+    /// says why it cannot be.
+    pub fn change_flow(&self, flow: i64, change: Change) -> Res<Result<(), String>> {
+        self.ask(|tx| Msg::Flow(flow, change, tx))
+    }
+    /// Answers an open question by its number, in the place of the person who was asked.
+    pub fn answer(&self, question: i64, text: &str) -> Res<Result<(), String>> {
+        self.ask(|tx| Msg::Answer(question, text.into(), tx))
     }
     /// Saves an event and returns once it is saved. False means that it was saved before.
     pub fn event(&self, e: Incoming) -> Res<bool> {

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ast::{ArmBody, Block, Expr, ExprKind, Fun, Stmt, StmtKind};
+use crate::ast::{ArmBody, Block, Expr, ExprKind, Fun, StepDoes, Stmt, StmtKind};
 use crate::diag::Span;
 use crate::import::{self, Loaded};
 use crate::lexer::{Piece, Tok, Token, lex};
@@ -102,6 +102,15 @@ impl<'a> Flow<'a> {
         Node::new(text + &self.place(at), kids)
     }
 
+    /// The same for code that can end with a `cleanup`.
+    pub fn work(&mut self, text: String, at: usize, body: &Block, cleanup: Option<&Block>) -> Node {
+        let mut node = self.home(text, at, body);
+        if let Some(block) = cleanup {
+            node.kids.push(Node::new("cleanup", self.block(block)));
+        }
+        node
+    }
+
     /// The text up to the block that follows, on one line and without comments.
     pub fn head(&self, span: Span) -> String {
         let text = &self.loaded.source.text[span.start..span.end];
@@ -178,7 +187,24 @@ impl<'a> Flow<'a> {
             }
             StmtKind::Expr(value) => self.value(s, value, false),
             StmtKind::Return(Some(value)) => self.value(s, value, true),
-            StmtKind::Wait(_) => {
+            StmtKind::Step(step) => {
+                let mut nodes = match &step.does {
+                    StepDoes::Value(_) => vec![Node::leaf(self.whole(step.head))],
+                    StepDoes::Block(b) => vec![Node::new(self.whole(step.head), self.block(b))],
+                };
+                if let Some(b) = &step.other {
+                    nodes.push(Node::new("else", self.block(b)));
+                }
+                if let Some((name, b)) = &step.except {
+                    let name = name.as_ref().map_or("", |n| n.text.as_str());
+                    nodes.push(Node::new(
+                        format!("except {name}").trim_end(),
+                        self.block(b),
+                    ));
+                }
+                nodes
+            }
+            StmtKind::Wait(_) | StmtKind::WaitEvent(_) => {
                 let text = self.whole(s.span);
                 let place = self.place(s.span.start);
                 let timer = format!("{text}, in {}{place}", self.home);

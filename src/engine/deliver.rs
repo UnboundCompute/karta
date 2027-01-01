@@ -22,6 +22,10 @@ impl Engine {
             if e.handled {
                 return end_event(desk, e.seq, "handled");
             }
+            if let Some(work) = desk.wake_for(agent, &kind, &e.kind, &e.payload)? {
+                desk.ask_taken(e.seq, work)?;
+                return end_event(desk, e.seq, "delivered");
+            }
             let who = Who {
                 agent,
                 kind: &kind,

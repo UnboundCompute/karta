@@ -1,0 +1,97 @@
+//! What a case does, kept as data: for going on with it, and for drawing it.
+
+use serde::{Deserialize, Serialize};
+
+use super::Code;
+use crate::value::Type;
+
+/// A case that can take days. Each time it runs, it runs from its top.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Plan {
+    /// What the case is called in saved flows: how it matches, never where it stands.
+    pub name: String,
+    /// The whole case as it is written, without comments and line breaks.
+    #[serde(default)]
+    pub text: String,
+    pub when: Takes,
+    /// The `if` of the case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cond: Option<Code>,
+    /// Runs once the case has ended, in whatever way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Code>,
+    /// False for `transaction off`.
+    pub transaction: bool,
+    pub steps: Vec<StepPlan>,
+}
+
+/// Which messages a case takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Takes {
+    /// The message says just this.
+    Exact(Vec<String>),
+    /// Its condition decides.
+    If,
+    /// The AI decides if this is what the message means.
+    Meaning(String),
+}
+
+/// One step, as it can be shown to a person.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StepPlan {
+    pub name: String,
+    /// The line as it is written.
+    pub text: String,
+    /// The condition as it is written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// It has an `else`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub other: bool,
+    /// It has an `except`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub except: bool,
+    /// Whom it asks, as written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<String>,
+    /// The actions it can do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StepOp {
+    pub name: String,
+    /// What a saved value must be.
+    pub ty: Type,
+    pub slot: usize,
+    /// The values from outside the step that it has set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<(String, usize, Type)>,
+    /// Where the code goes on after the step.
+    pub to: usize,
+}
+
+/// Something that is told to a person or asked of them. The numbers are slots.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asking {
+    /// A person, or a list of them, of whom the first answer counts.
+    pub who: usize,
+    /// The same as it is written.
+    pub whom: String,
+    pub purpose: usize,
+    /// A `Context` with the facts.
+    pub facts: usize,
+    /// How the facts are written in the code.
+    pub names: Vec<String>,
+    /// The purpose is the text itself.
+    pub exact: bool,
+    pub tries: Option<usize>,
+    /// The last fact is a list, and the answer is one value for each thing in it.
+    pub items: bool,
+    /// The form of the answer. `None` if nothing is asked.
+    pub answer: Option<crate::ai::Shape>,
+    /// The inputs of `send` if it is an action of the program, with the values of those
+    /// after the text.
+    pub send: Option<(Vec<String>, Vec<crate::value::Value>)>,
+}

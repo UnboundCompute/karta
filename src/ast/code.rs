@@ -15,6 +15,24 @@ pub struct Stmt {
 }
 
 #[derive(Debug)]
+pub struct StepDecl {
+    pub name: Name,
+    pub cond: Option<Expr>,
+    pub does: StepDoes,
+    /// Runs when the condition does not hold, and when the step fails without an `except`.
+    pub other: Option<Block>,
+    pub except: Option<(Option<Name>, Block)>,
+    /// From `step` to where its block begins, or the whole line.
+    pub head: Span,
+}
+
+#[derive(Debug)]
+pub enum StepDoes {
+    Value(Expr),
+    Block(Block),
+}
+
+#[derive(Debug)]
 pub enum StmtKind {
     Let {
         name: Name,
@@ -59,6 +77,21 @@ pub enum StmtKind {
         except: Block,
     },
     Wait(Expr),
+    /// `step NAME = ...` or `step NAME if COND { ... } else { ... }`
+    Step(Box<StepDecl>),
+    /// `transaction off`
+    TransactionOff,
+    /// `fail "why" ask PERSON`
+    FailAsk(Expr, Expr),
+    WaitEvent(WaitEvent),
+    /// `tell Agent(key), Event(...)`, or without an event `start Agent(key)`.
+    Tell {
+        agent: Name,
+        key: Expr,
+        event: Option<(Name, Vec<Arg>)>,
+    },
+    /// Only found where it must not stand. See `Parser::work_block`.
+    Cleanup(Block),
     CancelAll,
     CancelName(Name),
     CancelSelf,
@@ -136,8 +169,14 @@ pub enum ExprKind {
     Not(Box<Expr>),
     Neg(Box<Expr>),
     Try(Box<Expr>),
+    /// `ask<T>(PERSON, "purpose", facts...)`
+    Ask(TypeName, Vec<Arg>),
+    /// `any of GROUP`
+    AnyOf(Box<Expr>),
     Think(TypeName, Vec<Arg>),
     Match(Box<Expr>, Vec<Arm>),
+    /// `ask Agent(key), "..."`.
+    AskAgent(Name, Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug)]
@@ -164,4 +203,12 @@ pub enum Pattern {
     Text(String, Span),
     /// A variant such as `Done(r)`. The inner patterns may be left out.
     Variant(Name, Vec<Pattern>),
+}
+
+/// `wait Message(m) if ... for 2.days`.
+#[derive(Debug)]
+pub struct WaitEvent {
+    pub pattern: EventPattern,
+    pub cond: Option<Expr>,
+    pub time: Option<Expr>,
 }

@@ -1,0 +1,66 @@
+//! Forms of an answer in plain words, and the answers that need no AI to be read.
+
+use super::Shape;
+use crate::value::Value;
+
+impl Shape {
+    /// What a person is asked for.
+    pub fn describe(&self) -> String {
+        let fields = |all: &[(String, Shape)]| {
+            let one = |(n, s): &(String, Shape)| format!("{n} ({})", s.describe());
+            all.iter().map(one).collect::<Vec<_>>().join(", ")
+        };
+        match self {
+            Shape::Text => "a text".into(),
+            Shape::Int => "a whole number".into(),
+            Shape::Decimal => "a number".into(),
+            Shape::Bool => "yes or no".into(),
+            Shape::Time => "a date and a time".into(),
+            Shape::Id | Shape::Row { .. } => "an id".into(),
+            Shape::Person => "the name of a person".into(),
+            Shape::List(of) => format!("one or more of these: {}", of.describe()),
+            Shape::Option(of) => format!("{}, or nothing", of.describe()),
+            Shape::Record(all) => fields(all),
+            Shape::Variant(all) => {
+                let one = |(n, s): &(String, Option<Shape>)| match s {
+                    Some(s) => format!("{n} with {}", s.describe()),
+                    None => n.clone(),
+                };
+                let names: Vec<String> = all.iter().map(one).collect();
+                format!("one of: {}", names.join(", "))
+            }
+        }
+    }
+
+    /// Can code read an answer that is written as expected.
+    pub fn is_plain(&self) -> bool {
+        match self {
+            Shape::Text | Shape::Int | Shape::Decimal | Shape::Bool => true,
+            Shape::Variant(all) => all.iter().all(|(_, s)| s.is_none()),
+            _ => false,
+        }
+    }
+
+    /// Reads an answer of a person without an AI, if it is nothing but the value.
+    pub fn read_plain(&self, text: &str) -> Option<Value> {
+        let text = text.trim();
+        let word = text.trim_end_matches(['.', '!']);
+        match self {
+            _ if text.is_empty() => None,
+            Shape::Text => Some(Value::text(text)),
+            Shape::Int => word.parse().ok().map(Value::Int),
+            Shape::Decimal => text.parse().ok().map(Value::Decimal),
+            Shape::Bool => match word.to_lowercase().as_str() {
+                "yes" | "y" | "true" => Some(Value::Bool(true)),
+                "no" | "n" | "false" => Some(Value::Bool(false)),
+                _ => None,
+            },
+            Shape::Variant(all) => {
+                let fits = |n: &str| n.to_lowercase() == word.to_lowercase();
+                let (name, _) = all.iter().find(|(n, s)| s.is_none() && fits(n))?;
+                Some(Value::variant(name, None))
+            }
+            _ => None,
+        }
+    }
+}

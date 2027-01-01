@@ -1,0 +1,29 @@
+// Agents that work together, and a rule about data that Karta watches.
+event Sold(what: Text, pieces: Int)
+data Item(name: Text, left: Int = 10)
+
+whenever Item as i if i.left < 3 { report("Only {i.left} of {i.name} left") }
+
+agent Shop(customer: Person) {
+  on Message(m) if m.text.starts_with("buy ") {
+    tell Store("main"), Sold(what: m.text.replace("buy ", ""), pieces: 4)
+    send(customer, "It is on its way.")
+  }
+  on Message(m) {
+    match ask Store("main"), m.text {
+      Done(answer) => send(customer, answer)
+      Failed(why) => send(customer, "The store does not answer: {why}")
+    }
+  }
+}
+
+agent Store(name: Text) {
+  on Sold(s) as selling queue {
+    let item = match Item.where(i => i.name == s.what).first {
+      Some(i) => i
+      None => Item.add(name: s.what)
+    }
+    item.change(left: item.left - s.pieces)
+  }
+  on Message(m) { send(m.from, "We have {Item.size} kinds of things.") }
+}

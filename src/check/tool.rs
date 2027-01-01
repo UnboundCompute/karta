@@ -35,12 +35,12 @@ impl<'a> Checker<'a> {
     }
 
     /// What the AI must write to give this type.
-    fn shape(&mut self, ty: &Type, span: Span) -> Shape {
+    pub(super) fn shape(&mut self, ty: &Type, span: Span) -> Shape {
         match Shape::of(ty, &self.data) {
             Ok(shape) => shape,
             Err(Type::Any) => Shape::Text,
             Err(part) => {
-                let hint = "It can give Text, Int, Decimal, Bool, Person, Id, saved records, and lists, options and types of them";
+                let hint = "It can give Text, Int, Decimal, Bool, Time, Person, Id, saved records, and lists, options and types of them";
                 self.wrong_hint(span, format!("The AI cannot give {}", a(&part)), hint);
                 Shape::Text
             }

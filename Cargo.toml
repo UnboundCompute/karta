@@ -20,6 +20,8 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", 
 webpki-roots = "1"
 # The same list as whole certificates, which ureq needs when others are added to it.
 webpki-root-certs = "1"
+# Time zones, for `every day at`. Brings the list of zones along, as not every system has one.
+jiff = { version = "1.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
 saphyr-parser = "0.5.0"

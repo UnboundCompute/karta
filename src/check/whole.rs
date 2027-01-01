@@ -3,7 +3,7 @@
 use super::Checker;
 use crate::ast::{self, *};
 use crate::diag::Span;
-use crate::program::{self, Code, FIRST_SLOT, KEY_SLOT, Op};
+use crate::program::{self, Code, FIRST_SLOT, HIDDEN, KEY_SLOT, Op};
 use crate::value::Type;
 
 /// Items with the name that the agent's key has where they were written.
@@ -21,6 +21,9 @@ pub(super) struct Whole<'a> {
     pub works: Of<'a, ast::Work>,
     pub fns: Of<'a, ast::Fun>,
     pub tools: Of<'a, ast::Tool>,
+    pub waits: Of<'a, EventPattern>,
+    pub every: Of<'a, ast::Timed>,
+    pub whenever: Of<'a, ast::Whenever>,
 }
 
 impl<'a> Whole<'a> {
@@ -37,11 +40,17 @@ impl<'a> Whole<'a> {
         all(key, &items.works, &mut self.works);
         all(key, &items.fns, &mut self.fns);
         all(key, &items.tools, &mut self.tools);
+        all(key, &items.waits, &mut self.waits);
+        all(key, &items.every, &mut self.every);
+        all(key, &items.whenever, &mut self.whenever);
     }
 
     pub fn patterns(&self) -> impl Iterator<Item = &'a EventPattern> {
         let cases = self.cases.iter().map(|(_, c)| &c.pattern);
-        cases.chain(self.ons.iter().map(|(_, o)| &o.pattern))
+        let waits = self.waits.iter().map(|(_, p)| *p);
+        cases
+            .chain(self.ons.iter().map(|(_, o)| &o.pattern))
+            .chain(waits)
     }
 
     /// Without a `receives` line, an agent for a person gets that person's messages.
@@ -93,6 +102,9 @@ impl<'a> Checker<'a> {
             works: Vec::new(),
             fns: Vec::new(),
             tools: Vec::new(),
+            waits: Vec::new(),
+            every: Vec::new(),
+            whenever: Vec::new(),
         };
         let mut reply = Vec::new();
         reply.extend(a.items.reply.as_ref().map(|r| (a.key.0.text.as_str(), r)));
@@ -164,7 +176,20 @@ impl<'a> Checker<'a> {
         for p in w.patterns() {
             let e = &p.event;
             let taken = |(_, r): &(_, &ast::Route)| r.pattern.event.text == e.text;
-            if self.event(e) && !w.routes.iter().any(taken) && !(message && e.text == "Message") {
+            if !self.event(e)
+                || w.routes.iter().any(taken)
+                || (message && e.text == "Message")
+                || self.is_told(&w.decl.name.text, &e.text)
+            {
+                continue;
+            }
+            if w.decl.name.text == HIDDEN {
+                self.wrong_hint(
+                    e.span,
+                    "No event comes to what stands at the top of a program",
+                    "Move this into the agent that receives the event",
+                );
+            } else {
                 self.wrong_hint(
                     e.span,
                     format!("`{}` does not receive `{}`", w.decl.name.text, e.text),

@@ -1,0 +1,26 @@
+// What happens when a case fails. No model is needed here.
+agent Hall(guest: Person) {
+  data Seat(number: Int, by: Person) writer Hall
+
+  // All or nothing: if the case fails, the seats are free again and the guest is told.
+  case exact "two" {
+    step first = ask<Int>(guest, "The first seat?", exact: true)
+    step take  { Seat.add(first, guest) send(guest, "Seat {first} is yours") }
+    step second = ask<Int>(guest, "And the second?", exact: true)
+    step both {
+      // Puts the question before it again, with the reason.
+      if second == first { fail "that is the seat you have" ask guest }
+      Seat.add(second, guest)
+      send(guest, "And seat {second}")
+    }
+  }
+
+  // Each step counts by itself, and its messages go out right after it.
+  case exact "one" {
+    transaction off
+    step number = ask<Int>(guest, "Which seat?", exact: true)
+    step take { Seat.add(number, guest) send(guest, "Seat {number} is yours") }
+    step last { if number > 100 { fail "there is no seat {number}" } }
+  }
+  on Message(m) { send(guest, "You have {Seat.where(s => s.by == guest).size} seats") }
+}

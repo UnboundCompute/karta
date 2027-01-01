@@ -5,6 +5,7 @@
 //! message. A program with any error is thrown away whole.
 
 mod agent;
+mod asks;
 mod assign;
 mod call;
 mod called;
@@ -27,10 +28,14 @@ mod reach;
 mod records;
 mod rules;
 mod signature;
+mod steps;
 mod stmt;
+mod tell;
+mod time;
 mod tool;
 mod types;
 mod uses;
+mod whenever;
 mod whole;
 mod words;
 
@@ -124,6 +129,7 @@ fn compile_here(
         flow: Flow::default(),
         outer: Vec::new(),
         known: outside::Known::default(),
+        peers: Vec::new(),
     };
     let mut program = c.file(&loaded.file);
     program.name.clone_from(&source.name);
@@ -146,6 +152,8 @@ enum Place {
     Plain(&'static str),
     /// The condition of an `on`. May read data.
     Condition,
+    /// The condition of a `whenever`: data, and nothing that changes by itself.
+    Watch,
     Case,
     Work,
     /// The body of a function. What it does is checked where it is called.
@@ -204,6 +212,7 @@ struct Checker<'a> {
     /// Code around the body of a `parallel for` that is being built.
     outer: Vec<Outer>,
     known: outside::Known,
+    peers: Vec<tell::Peer>,
 }
 
 impl<'a> Checker<'a> {
@@ -290,6 +299,7 @@ impl<'a> Checker<'a> {
             );
         }
         let agents: Vec<Whole> = file.agents.iter().map(|a| self.whole(file, a)).collect();
+        self.peers = tell::peers(file, &agents);
         for w in &agents {
             self.unique(w.data.iter().map(|(_, d)| &d.name));
             for (_, d) in &w.data {
@@ -329,7 +339,7 @@ impl<'a> Checker<'a> {
         }
         self.overlaps(&agents);
         self.check_calls();
-        Program {
+        let mut program = Program {
             format: FORMAT,
             name: self.source.name.clone(),
             models,
@@ -347,7 +357,9 @@ impl<'a> Checker<'a> {
                     code: f.code,
                 })
                 .collect(),
-        }
+        };
+        self.watched(file, &mut program);
+        program
     }
 
     /// The line of a place in its own file.

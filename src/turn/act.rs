@@ -97,7 +97,12 @@ impl<'a> Turn<'a> {
         // Karta gets the records as the person for whom this runs may see them.
         if let (None, [Value::Person(to), text]) = (names, args.as_mut_slice()) {
             let v = std::mem::replace(text, Value::Unit);
-            *text = Value::Text(match self.open_for(f, v, Some(to))? {
+            // An agent that gets an answer works for the same person as this one.
+            let person = match self.desk.is_agent(to) {
+                true => self.viewer()?,
+                false => Some(to.clone()),
+            };
+            *text = Value::Text(match self.open_for(f, v, person.as_deref())? {
                 // The parts of one text.
                 Value::Context(parts) => parts.iter().map(Value::show).collect(),
                 v => v.show(),
@@ -136,11 +141,15 @@ impl<'a> Turn<'a> {
             &inputs,
             None,
         )?;
+        // A message of a case waits until the case has worked, unless the code needs to know
+        // what became of it.
+        let flow = f.flow_id();
+        let waits = flow.is_some() && action == "send" && !read;
         let tx = self.desk.tx;
         tx.prepare_cached(
             "INSERT INTO karta_actions (key, agent, work, turn, event, by_case, action, inputs, bytes,
-                                  read, state)
-             VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'asked')",
+                                  read, state, flow)
+             VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         )?
         .execute(params![
             who.agent,
@@ -151,7 +160,9 @@ impl<'a> Turn<'a> {
             action,
             saved,
             bytes,
-            read
+            read,
+            if waits { "kept" } else { "asked" },
+            flow
         ])?;
         let id = tx.last_insert_rowid();
         if outside {

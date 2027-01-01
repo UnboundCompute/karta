@@ -63,9 +63,10 @@ impl Checker<'_> {
             };
             self.known.deeds.push((d.name.text.clone(), deed));
         }
-        for h in &o.hooks {
-            let fields = self.typed(&h.fields);
-            self.known.events.push((h.name.text.clone(), fields));
+        let hooks = o.hooks.iter().map(|h| (&h.name, &h.fields));
+        for (name, fields) in hooks.chain(o.told.iter().map(|t| (&t.name, &t.fields))) {
+            let fields = self.typed(fields);
+            self.known.events.push((name.text.clone(), fields));
         }
         self.known.servers = o.servers.iter().map(|s| s.name.text.clone()).collect();
     }

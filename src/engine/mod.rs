@@ -12,14 +12,18 @@
 
 mod deliver;
 mod events;
+mod flow;
+mod flow_end;
 mod group;
 mod handle;
 mod outside;
 mod route;
 mod send;
 mod serve;
+mod sort;
 mod think;
 mod timers;
+mod told;
 mod work;
 
 pub use handle::{Door, Handle};
@@ -43,7 +47,7 @@ use crate::records::shape;
 use crate::settings::Settings;
 use crate::store;
 use crate::store::{EngineError, Fault, unjson};
-use crate::work::Programs;
+use crate::work::{Change, Programs};
 use group::Group;
 
 type Res<T> = Result<T, EngineError>;
@@ -87,6 +91,9 @@ enum Msg {
     /// The action, or the action that is undone with a minus, and which attempt it was.
     Sent(i64, i64, Ran),
     Undo(i64, Sender<Result<(), String>>),
+    Flow(i64, Change, Sender<Result<(), String>>),
+    /// A question, and the words that answer it.
+    Answer(i64, String, Sender<Result<(), String>>),
     Thought(i64, Thought),
     Report(String),
     Replace(Box<Program>, Sender<Result<(), String>>),
@@ -146,6 +153,8 @@ struct Engine {
     back: Sender<Msg>,
     /// The work that ran last, so that all work gets its turn.
     last_work: Cell<i64>,
+    /// What the newest program changes for open cases, in lines to show.
+    changed: RefCell<Vec<String>>,
     group: RefCell<Group>,
     /// Messages that wait for a group that can take them.
     later: RefCell<VecDeque<Msg>>,
@@ -180,6 +189,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         thinks: RefCell::default(),
         back: to.clone(),
         last_work: Cell::new(0),
+        changed: RefCell::default(),
         group: RefCell::default(),
         later: RefCell::default(),
         behind: Cell::new(false),
@@ -192,6 +202,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     engine.recover()?;
     engine.step_outside()?;
     engine.save()?;
+    let changed = engine.changed.take();
     let thread = std::thread::Builder::new()
         .name("karta engine".into())
         // Conditions inside conditions use the stack, up to a limit set by the parser.
@@ -203,6 +214,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         stop,
         thread: Some(thread),
         servers,
+        changed,
     })
 }
 
@@ -228,7 +240,7 @@ impl Engine {
     fn install(&self, program: Program) -> Res<Result<(), String>> {
         self.save()?;
         let hash = program.hash();
-        let done = self.write("the program", |desk| -> Result<(), Refused> {
+        let done = self.write_only("the program", |desk| -> Result<(), Refused> {
             let tx = desk.tx;
             let lost = match shape::prepare(tx, &program, desk.now) {
                 Ok(lost) => lost,
@@ -248,6 +260,8 @@ impl Engine {
                 params![hash, program.to_json()],
             )
             .map_err(EngineError::from)?;
+            desk.make_hidden(&program)?;
+            desk.plan(&program)?;
             Ok(())
         });
         match done {
@@ -266,7 +280,9 @@ impl Engine {
             .borrow_mut()
             .insert(hash.clone(), program.clone());
         self.servers.open(&program);
-        *self.newest.borrow_mut() = (hash, program);
+        *self.newest.borrow_mut() = (hash.clone(), program.clone());
+        *self.changed.borrow_mut() = self.refit_flows()?;
+        self.write_only("what holds now", |desk| desk.watch_all(&program, &hash))?;
         Ok(Ok(()))
     }
 
@@ -281,6 +297,10 @@ impl Engine {
             for id in ids {
                 self.lose(desk, id, desk.now, "karta stopped while it was running")?;
             }
+            desk.tx.execute(
+                "UPDATE karta_asks SET look = 1 WHERE to_agent IS NOT NULL",
+                [],
+            )?;
             desk.tx.execute(
                 "UPDATE karta_action_code SET undo = 'recovering', undo_next = ?1
                  WHERE undo IN ('sending','recovering')",

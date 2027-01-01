@@ -1,6 +1,7 @@
 //! What the compiler refuses, and how it says so.
 
 mod any_input;
+mod cases;
 mod code;
 #[path = "../common/mod.rs"]
 mod common;
@@ -10,6 +11,7 @@ mod models;
 mod outside;
 mod roles;
 mod texts;
+mod time;
 mod tools;
 mod unsupported;
 

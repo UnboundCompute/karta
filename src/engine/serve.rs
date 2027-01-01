@@ -91,6 +91,7 @@ impl Engine {
         busy |= repeat(STEPS, PART, || self.step_timers())?;
         busy |= self.step_moved_case()?;
         busy |= repeat(STEPS, PART, || self.step_work())?;
+        busy |= repeat(STEPS, PART, || self.step_asks())?;
         let Some(more) = self.take_in(from, waiting)? else {
             return Ok(None);
         };
@@ -153,6 +154,14 @@ impl Engine {
             }
             Msg::Undo(id, tx) => {
                 let result = self.write("asking for an undo", |desk| desk.undo_action(id))?;
+                self.after(After::Undoing(tx, result));
+            }
+            Msg::Flow(id, change, tx) => {
+                let result = self.change_flow(id, &change)?;
+                self.after(After::Undoing(tx, result));
+            }
+            Msg::Answer(id, text, tx) => {
+                let result = self.write("an answer", |desk| desk.answer_question(id, &text))?;
                 self.after(After::Undoing(tx, result));
             }
             Msg::Replace(program, tx) => {

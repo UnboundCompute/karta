@@ -67,3 +67,59 @@ Timers
 "#;
     assert_eq!(drawn, wanted, "{drawn}");
 }
+
+#[test]
+fn a_case_is_drawn_step_by_step() {
+    let source = Source {
+        name: "s.kr".into(),
+        text: r#"agent Shop(customer: Person) {
+  data Sale(what: Text) writer Shop
+  case exact "buy" {
+    step what = ask<Text>(customer, "What?", exact: true)
+    step save { Sale.add(what) } else { send(customer, "no") } except e { report("{e}") }
+    step agree { wait Message(m) if m.text == "go" for 1.hour }
+    cleanup { report("over") }
+  }
+}
+every day at "09:00" { report("Good morning") }
+"#
+        .into(),
+    };
+    let drawn = draw(&source, &Project::at(Path::new(".")));
+    let wanted = r#"s.kr
+
+Events
+  └─ Message from chat
+
+Agent Shop(customer: Person)  [1]
+=================================
+
+Who it is for
+  └─ each Person has one, started by a message
+
+When Message arrives, in this order
+  └─ case exact "buy"  [3]
+     ├─ step what = ask<Text>(customer, "What?", exact: true)
+     ├─ step save
+     │  └─ Sale.add(what)
+     ├─ else
+     │  └─ send(customer, "no")
+     ├─ except e
+     │  └─ report("{e}")
+     ├─ step agree
+     │  └─ wait Message(m) if m.text == "go" for 1.hour
+     └─ cleanup
+        └─ report("over")
+
+Timers
+  └─ wait Message(m) if m.text == "go" for 1.hour, in case exact "buy"  [6]
+
+Whole program
+=============
+
+Work
+  └─ every day at "09:00"  [10]
+     └─ report("Good morning")
+"#;
+    assert_eq!(drawn, wanted, "{drawn}");
+}

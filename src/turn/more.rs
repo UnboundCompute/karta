@@ -3,6 +3,7 @@
 use super::frame::Frame;
 use super::methods::as_list;
 use super::parts::{append, cost, index, put, sort_by};
+use super::time::came;
 use super::{Res, Turn, error, weigh};
 use crate::program::Op;
 use crate::value::Value;
@@ -10,6 +11,11 @@ use crate::value::Value;
 impl<'a> Turn<'a> {
     pub(super) fn more(&mut self, f: &mut Frame, op: &Op) -> Res<()> {
         match op {
+            Op::Came(event) => {
+                let v = came(event, f.pop()?)?;
+                f.push(v);
+            }
+            Op::Tell { agent, event } => self.tell(f, agent, event.as_deref())?,
             Op::Map(n) => {
                 let mut all = f.pop_many(n * 2)?.into_iter();
                 let mut map: Vec<(Value, Value)> = Vec::with_capacity(*n);

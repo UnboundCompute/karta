@@ -10,6 +10,8 @@ impl Desk<'_> {
     /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
     /// its name.
     pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<()> {
+        self.close_questions(id, None)?;
+        self.stop_flow(id)?;
         let undo = if spare.running == Some(id) {
             None
         } else {
@@ -28,6 +30,15 @@ impl Desk<'_> {
             }
             self.cancel_work(child, spare)?;
         }
+        // Work that never began has nothing to clean up.
+        let begun: Option<bool> = self
+            .tx
+            .prepare_cached("SELECT frame IS NOT NULL FROM karta_work WHERE id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?;
+        if begun == Some(true) {
+            self.clean_up(id)?;
+        }
         if let Some((agent, from)) = undo {
             self.take_back(agent, id, from)?;
         }
@@ -40,9 +51,37 @@ impl Desk<'_> {
             )?
             .execute([id])?;
         self.drop_thinks(id)?;
+        self.drop_wait(id)?;
+        self.drop_ask(id)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
-                   WHERE work = ?1 AND state IN ('asked','held','sending','recovering')";
+                   WHERE work = ?1 AND state IN ('asked','held','kept','sending','recovering')";
         self.stop_actions(sql, id, spare)
+    }
+
+    /// A case that is stopped takes back what it has done. Without a transaction that is only
+    /// its unfinished step, as no more is noted.
+    fn stop_flow(&self, work: i64) -> Res<()> {
+        let flow: Option<(i64, i64, String)> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT id, agent, step FROM karta_flows WHERE work = ?1 AND state IN {}",
+                super::LIVE
+            ))?
+            .query_row([work], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let Some((flow, agent, step)) = flow else {
+            return Ok(());
+        };
+        // First, so that work that it has started and that stops it finds it stopped.
+        self.mark_flow(flow, "cancelled", &step, None)?;
+        let taken = self.take_back_all(agent, work)?;
+        for name in taken.stopped {
+            self.settle(agent, &name)?;
+        }
+        for left in taken.left {
+            self.report(agent, &left)?;
+        }
+        Ok(())
     }
 
     /// Nobody waits for the AI calls of this work any more.
@@ -82,7 +121,7 @@ impl Desk<'_> {
                 continue;
             }
             match a.state.as_str() {
-                "asked" | "held" => self.end_action(a.id, "cancelled", None, "")?,
+                "asked" | "held" | "kept" => self.end_action(a.id, "cancelled", None, "")?,
                 // It may already have happened. It is not sent again, so the truth can only
                 // come from an attempt that is still out.
                 "sending" => {
@@ -146,8 +185,9 @@ impl Desk<'_> {
                 self.report(agent, &text)?;
             }
         }
+        self.look_at_asks(agent)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
-                   WHERE agent = ?1 AND state IN ('asked','held','sending','recovering')";
+                   WHERE agent = ?1 AND state IN ('asked','held','kept','sending','recovering')";
         self.stop_actions(sql, agent, spare)?;
         Ok(names)
     }
@@ -160,7 +200,7 @@ impl Desk<'_> {
             .prepare_cached(&format!(
                 "SELECT w.id, w.agent, w.name FROM karta_work w
                  JOIN karta_events e ON e.seq = w.event
-                 WHERE e.sender = ?1 AND w.id IS NOT ?2
+                 WHERE e.sender = ?1 AND w.id IS NOT ?2 AND w.cleanup IS NOT 1
                    AND (w.state IN {ACTIVE} OR w.state = 'queued')"
             ))?
             .query_map(params![person, me], |r| {
@@ -188,10 +228,12 @@ impl Desk<'_> {
             .tx
             .prepare_cached(&format!(
                 "SELECT id, name, turn, by_case, event FROM karta_work
-                 WHERE agent = ?1 AND (?2 IS NULL OR base = ?2)
-                   AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))"
+                 WHERE agent = ?1 AND (?2 IS NULL OR base = ?2) AND cleanup IS NOT 1
+                   AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))
+                   -- A case that cancels the rest goes on itself
+                   AND (flow IS NULL OR id IS NOT ?3)"
             ))?
-            .query_map(params![agent, base], |r| {
+            .query_map(params![agent, base, spare.running], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?
             .collect::<Result<_, _>>()?;

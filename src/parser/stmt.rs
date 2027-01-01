@@ -46,6 +46,9 @@ impl Parser {
             let d = e.depth;
             return done(self, StmtKind::Expr(e), d);
         };
+        if let Some(found) = self.case_stmt(&word, span) {
+            return found;
+        }
         match word.as_str() {
             "let" | "var" => {
                 self.next();
@@ -114,32 +117,7 @@ impl Parser {
                 done(self, StmtKind::Return(value), d)
             }
             "while" | "break" | "continue" | "fail" | "try" => self.flow(&word, span),
-            "wait" => {
-                self.next();
-                if !self.is_word("for") {
-                    let span = self.span();
-                    return self.error(
-                        Diag::new(
-                            span,
-                            "Waiting for an event or a result is not supported yet",
-                        )
-                        .hint("Only a plain pause works, such as `wait for 3.seconds`"),
-                    );
-                }
-                self.next();
-                let e = self.expr()?;
-                if matches!(&e.kind, ExprKind::Call(..)) {
-                    return self.error(
-                        Diag::new(
-                            e.span,
-                            "Waiting for an event or a result is not supported yet",
-                        )
-                        .hint("Only a plain pause works, such as `wait for 3.seconds`"),
-                    );
-                }
-                let d = e.depth;
-                done(self, StmtKind::Wait(e), d)
-            }
+            "wait" => self.wait(span),
             "cancel" => {
                 self.next();
                 if self.eat_word("all") {
@@ -158,6 +136,14 @@ impl Parser {
                     return done(self, StmtKind::CancelName(n), 0);
                 }
                 done(self, StmtKind::CancelSelf, 0)
+            }
+            "start" => self.tell(span, false),
+            "tell" => self.tell(span, true),
+            "cleanup" => {
+                self.next();
+                let body = self.block()?;
+                let d = body.depth + 1;
+                done(self, StmtKind::Cleanup(body), d)
             }
             "handled" => {
                 self.next();

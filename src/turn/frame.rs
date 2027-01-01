@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::catch::Mark;
+use super::log::Log;
 use super::slice::Open;
 use crate::program::{Code, FIRST_SLOT, KEY_SLOT, Program, START_SLOT};
 use crate::store::{EngineError, Fault, unjson};
@@ -32,6 +33,12 @@ pub struct Frame {
     /// Set while it is moved aside in the middle of a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) turn: Option<Open>,
+    /// Set for a case that can wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) flow: Option<Box<Log>>,
+    /// The flow whose end its messages wait for, if it is only a branch of its work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) branch_of: Option<i64>,
 }
 
 /// One call, with its place in its own code.
@@ -118,6 +125,12 @@ impl Frame {
     pub fn push(&mut self, v: Value) {
         self.now.stack.push(v);
     }
+    /// The value that came while it waited, for a case that has ended.
+    pub fn take_top(&mut self) -> Option<Value> {
+        let v = self.now.stack.pop();
+        self.to_top();
+        v
+    }
     pub(super) fn pop(&mut self) -> Result<Value, Fault> {
         let missing = || Fault::Error("The program is damaged: a value is missing".into());
         self.now.stack.pop().ok_or_else(missing)
@@ -152,5 +165,17 @@ impl WorkRef {
                 }
             })
             .ok_or_else(|| EngineError::Other("saved work has lost its code".into()))
+    }
+
+    pub fn cleanup<'p>(&self, program: &'p Program, kind: &str, of_case: bool) -> Option<&'p Code> {
+        let agent = program.agent(kind)?;
+        if of_case {
+            let plan = agent.cases.get(self.place)?.plan.as_ref()?;
+            return plan.cleanup.as_ref();
+        }
+        match self.is_on {
+            true => agent.ons.get(self.place)?.cleanup.as_ref(),
+            false => agent.works.get(self.place)?.cleanup.as_ref(),
+        }
     }
 }

@@ -35,6 +35,12 @@ impl Parser {
                     );
                 }
                 let why = self.expr()?;
+                if self.is_word("ask") && !self.token().fresh {
+                    self.next();
+                    let who = self.expr()?;
+                    let d = why.depth.max(who.depth);
+                    return self.stmt_of(StmtKind::FailAsk(why, who), span, d);
+                }
                 let d = why.depth;
                 self.stmt_of(StmtKind::Fail(why), span, d)
             }

@@ -10,6 +10,7 @@ use std::path::Path;
 use crate::ast::{Agent, File, Fun, Items};
 use crate::diag::{Source, clean};
 use crate::import::{self, Loaded};
+use crate::program::HIDDEN;
 use crate::project::Project;
 use flow::{Flow, Node};
 
@@ -100,7 +101,11 @@ fn agent(out: &mut String, flow: &mut Flow, a: &Agent, file: &File) {
     let model = model.map_or(String::new(), |m| format!(" uses model {}", m.text));
     let (key, ty) = (&a.key.0.text, &a.key.1.name.text);
     let place = flow.place(a.name.span.start);
-    let title = format!("Agent {}({key}: {ty}){model}{place}", a.name.text);
+    let title = match a.name.text == HIDDEN {
+        // It holds the `every` and `whenever` that stand outside of agents.
+        true => "Whole program".to_string(),
+        false => format!("Agent {}({key}: {ty}){model}{place}", a.name.text),
+    };
     let _ = writeln!(out, "\n{title}\n{}", "=".repeat(title.chars().count()));
 
     // Its own items, and then those of its parts in their order.
@@ -136,10 +141,15 @@ fn agent(out: &mut String, flow: &mut Flow, a: &Agent, file: &File) {
         );
     }
     let mut works = Vec::new();
+    let every = all().flat_map(|i| i.every.iter().map(|t| &t.work));
+    for w in every.chain(all().flat_map(|i| i.whenever.iter().map(|w| &w.work))) {
+        let text = flow.head(w.name.span);
+        works.push(flow.work(text, w.name.span.start, &w.body, w.cleanup.as_ref()));
+    }
     for w in all().flat_map(|i| &i.works) {
         let inputs: Vec<&str> = w.params.iter().map(|(n, _)| n.text.as_str()).collect();
         let text = format!("work {}({})", w.name.text, inputs.join(", "));
-        works.push(flow.home(text, w.name.span.start, &w.body));
+        works.push(flow.work(text, w.name.span.start, &w.body, w.cleanup.as_ref()));
     }
     section(out, "Work", &works);
     let tools = all().flat_map(|i| i.tools.iter().map(|t| &t.fun));
@@ -162,14 +172,14 @@ fn takers(flow: &mut Flow, items: &[&Items]) -> Vec<(String, Vec<Node>)> {
         let text = flow.head(c.span);
         add(
             &c.pattern.event.text,
-            flow.home(text, c.span.start, &c.body),
+            flow.work(text, c.span.start, &c.body, c.cleanup.as_ref()),
         );
     }
     for o in items.iter().flat_map(|i| &i.ons) {
         let text = flow.head(o.span);
         add(
             &o.pattern.event.text,
-            flow.home(text, o.span.start, &o.body),
+            flow.work(text, o.span.start, &o.body, o.cleanup.as_ref()),
         );
     }
     for r in items.iter().filter_map(|i| i.reply.as_ref()) {

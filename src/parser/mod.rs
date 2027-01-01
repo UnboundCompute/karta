@@ -5,6 +5,7 @@
 //! statement or declaration and goes on, so one run shows several errors.
 
 mod agent;
+mod case;
 mod data;
 mod decl;
 mod expr;
@@ -12,6 +13,8 @@ mod flow;
 mod matching;
 mod outside;
 mod stmt;
+mod tell;
+mod time;
 mod tool;
 mod types;
 mod words;
@@ -37,9 +40,12 @@ pub fn parse(text: &str, from: usize) -> (File, Vec<Diag>) {
         errors,
         depth: 0,
         discreet: false,
+        waits: Vec::new(),
+        told: Vec::new(),
         text_len: text.len(),
     };
-    let file = p.file();
+    let mut file = p.file();
+    file.told = p.told;
     let mut errors = p.errors;
     errors.sort_by_key(|e| e.span.start);
     errors.dedup_by_key(|e| e.span.start);
@@ -59,6 +65,10 @@ struct Parser {
     /// While reading a model. Somebody may have pasted a key there, so errors do not repeat
     /// what they found.
     discreet: bool,
+    /// Events that the code of this agent waits for.
+    waits: Vec<EventPattern>,
+    /// Names of agents, each with an event that some code tells it.
+    told: Vec<(String, String)>,
     text_len: usize,
 }
 

@@ -55,7 +55,12 @@ impl<'a> Turn<'a> {
     }
 
     pub(super) fn open_try(&self, f: &mut Frame, to: usize, inner: usize) {
-        let (depth, changes) = (f.now.stack.len(), f.changes);
+        self.open_try_at(f, to, inner, f.changes);
+    }
+
+    /// A case that runs again was inside this `try` before, with an earlier change.
+    pub(super) fn open_try_at(&self, f: &mut Frame, to: usize, inner: usize, changes: i64) {
+        let depth = f.now.stack.len();
         f.now.tries.push(Mark {
             to,
             inner,
@@ -73,7 +78,9 @@ impl<'a> Turn<'a> {
                 if let Some(hands) = &mut self.outside {
                     hands.said = false;
                 }
-                self.go_back(f, m.changes)?;
+                if f.flow.is_none() || !self.was_caught(f) {
+                    self.go_back(f, m.changes)?;
+                }
                 f.now.stack.truncate(m.depth);
                 f.now.locals.truncate(m.inner);
                 f.now.pc = m.to;

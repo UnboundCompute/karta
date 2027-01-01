@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS karta_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, sender TEXT NOT NULL, payload TEXT NOT NULL,
   at INTEGER NOT NULL,
-  -- new, cases, moved, deliver, held or done
+  -- told until the turn that tells it has ended, new, cases, stray, moved, deliver, held or done
   stage TEXT NOT NULL, outcome TEXT,
   agent INTEGER, program TEXT, step INTEGER NOT NULL DEFAULT 0,
   tries INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0,
@@ -33,8 +33,8 @@ CREATE TABLE IF NOT EXISTS karta_work (
   -- the name that queues, and the same without its key
   name TEXT NOT NULL, base TEXT NOT NULL,
   is_on INTEGER NOT NULL, place INTEGER NOT NULL, policy TEXT NOT NULL, program TEXT NOT NULL,
-  -- queued, held, ready, moved, thinking, acting, branching, recovering, waiting, woken, or
-  -- ended: done, failed, cancelled, dropped, merged
+  -- queued, held, ready, moved, thinking, acting, branching, recovering, waiting, asking, woken,
+  -- or ended: done, failed, cancelled, dropped, merged
   state TEXT NOT NULL,
   event INTEGER, turn INTEGER NOT NULL, by_case INTEGER NOT NULL,
   inputs TEXT NOT NULL, frame TEXT,
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS karta_actions (
   by_case INTEGER NOT NULL, action TEXT NOT NULL, inputs TEXT NOT NULL, bytes BLOB NOT NULL,
   -- does its work use the result
   read INTEGER NOT NULL,
-  -- held, asked, sending, recovering, or ended: done, failed, unknown, blocked, cancelled
+  -- kept until its case has worked, held, asked, sending, recovering, or ended: done, failed, unknown, blocked, cancelled
   state TEXT NOT NULL, result TEXT,
   attempts INTEGER NOT NULL DEFAULT 0, until INTEGER, next INTEGER,
   -- never send again, because its work was cancelled
@@ -128,14 +128,27 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 7] = [
+const ADDED: [(&str, &str, &str); 16] = [
     ("karta_events", "frame", "TEXT"),
+    // the agent that another one told this, in which turn, and how many questions led to it
+    ("karta_events", "target", "TEXT"),
+    ("karta_events", "turn", "INTEGER"),
+    ("karta_events", "depth", "INTEGER"),
     ("karta_work", "parent", "INTEGER"),
     ("karta_work", "branch", "INTEGER"),
     ("karta_work", "result", "TEXT"),
+    // 1 for a row that is a `cleanup`, 2 for work whose `cleanup` has a row
+    ("karta_work", "cleanup", "INTEGER"),
+    // when work that no event started was seen to be over
+    ("karta_work", "over", "INTEGER"),
     ("karta_thinks", "agent", "INTEGER"),
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
+    ("karta_work", "flow", "INTEGER"),
+    ("karta_actions", "flow", "INTEGER"),
+    // The AI call that says what the message belongs to, and the questions it was given.
+    ("karta_events", "think", "INTEGER"),
+    ("karta_events", "choice", "TEXT"),
 ];
 
 /// Indexes that use the added columns.
@@ -143,6 +156,8 @@ const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS karta_work_moved ON karta_work(agent) WHERE state = 'moved';
 CREATE INDEX IF NOT EXISTS karta_events_moved ON karta_events(agent) WHERE stage = 'moved';
 CREATE INDEX IF NOT EXISTS karta_thinks_event ON karta_thinks(event);
+CREATE INDEX IF NOT EXISTS karta_work_over ON karta_work(over) WHERE over IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_work_alone ON karta_work(id) WHERE event IS NULL AND over IS NULL;
 CREATE INDEX IF NOT EXISTS karta_work_parent ON karta_work(parent, state)
   WHERE parent IS NOT NULL;
 ";
@@ -183,6 +198,12 @@ pub fn prepare(tx: &Connection) -> Result<(), EngineError> {
     }
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(crate::ai::SCHEMA)?;
+    tx.execute_batch(crate::work::SCHEMA)?;
+    tx.execute_batch(crate::work::QUESTIONS)?;
+    tx.execute_batch(crate::work::wait::SCHEMA)?;
+    tx.execute_batch(crate::work::asks::SCHEMA)?;
+    tx.execute_batch(crate::work::every::SCHEMA)?;
+    tx.execute_batch(crate::work::whenever::SCHEMA)?;
     add_columns(tx)?;
     tx.execute_batch(INDEXES)?;
     crate::records::upgrade::move_records(tx)?;

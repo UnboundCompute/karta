@@ -101,6 +101,21 @@ impl Checker<'_> {
                 self.want(e, &Type::Duration, "The time to wait");
                 self.op(Op::Wait);
             }
+            StmtKind::Step(step) => self.step(step),
+            StmtKind::TransactionOff => self.transaction_off(s.span),
+            StmtKind::FailAsk(why, who) => {
+                self.fail_ask(s.span, why, who);
+                return true;
+            }
+            StmtKind::WaitEvent(w) => self.wait_event(s.span, w),
+            StmtKind::Tell { agent, key, event } => self.tell(s.span, agent, key, event.as_ref()),
+            StmtKind::Cleanup(_) => {
+                self.wrong_hint(
+                    s.span,
+                    "`cleanup` cannot stand here",
+                    "Write it once, as the last thing inside an `on`, a `work`, or a case such as `case if ...`",
+                );
+            }
             StmtKind::CancelAll => {
                 self.notes(CHANGE);
                 self.op(Op::CancelAll);
@@ -180,6 +195,14 @@ impl Checker<'_> {
                 self.action(&name, f, args, false)
             }
             ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, false),
+            ExprKind::AskAgent(..) => {
+                self.expr(e);
+                self.wrong_hint(
+                    e.span,
+                    "Nothing looks at the answer",
+                    "Add `?` to fail without one, use `match`, or write `tell` if you need none",
+                )
+            }
             ExprKind::Think(..) => {
                 self.expr(e);
                 self.wrong_hint(

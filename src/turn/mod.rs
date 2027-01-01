@@ -4,6 +4,7 @@
 //! undoes the whole turn. Code that runs for long is moved aside, see `slice`.
 
 mod act;
+mod again;
 mod ask;
 mod branch;
 mod calls;
@@ -11,17 +12,25 @@ mod catch;
 mod change;
 mod data;
 mod each;
+mod fits;
 mod frame;
+mod journal;
+mod kept;
+mod log;
 mod methods;
 mod more;
 mod parts;
+mod person;
 mod run;
 mod sight;
 mod slice;
+mod tell;
+mod time;
 mod undo;
 mod values;
 
 pub use frame::{Frame, WorkRef};
+pub use log::Log;
 pub use undo::{Taken, Undo};
 
 use std::collections::HashMap;
@@ -77,9 +86,12 @@ pub enum End {
     Think(i64),
     /// The work waits for this action.
     Act(i64),
+    /// The work waits for the answer to this question.
+    Ask(i64),
     /// The result is known at once, because the action was blocked.
     Again,
-    Wait(i64),
+    /// Until this much time is over, or until something comes.
+    Wait(Option<i64>),
     /// The code cancelled the work it is in.
     Cancelled,
     /// It has run long enough for now, and its turn goes on later.

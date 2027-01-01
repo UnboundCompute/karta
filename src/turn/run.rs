@@ -3,6 +3,7 @@
 use super::ask::Written;
 use super::frame::Frame;
 use super::methods::{as_list, method};
+use super::time::time;
 use super::undo::Undo;
 use super::values::{NOT_A_LIST, TOO_LARGE, binary, join, matches};
 use super::{End, Res, Turn, error, weigh};
@@ -16,6 +17,7 @@ impl<'a> Turn<'a> {
         loop {
             match self.go(main, f) {
                 Err(Fault::Error(why)) => {
+                    self.keep_failure(f, &why)?;
                     if let Some(end) = self.caught(f, why)? {
                         return Ok(end);
                     }
@@ -28,6 +30,9 @@ impl<'a> Turn<'a> {
     fn go(&mut self, main: &Code, f: &mut Frame) -> Res<End> {
         let mut code = self.code(f, main)?;
         loop {
+            if f.flow.is_some() {
+                self.keep_result(f)?;
+            }
             self.spend(1)?;
             if self.clock.late && !self.clock.inside {
                 return Ok(End::Moved);
@@ -40,6 +45,9 @@ impl<'a> Turn<'a> {
                 continue;
             };
             f.now.pc += 1;
+            if f.flow.is_some() && self.replayed(f, op)? {
+                continue;
+            }
             match op {
                 Op::Const(v) => {
                     let v = self.checked(v.clone())?;
@@ -276,15 +284,26 @@ impl<'a> Turn<'a> {
                         return Ok(End::Think(id));
                     }
                 }
-                Op::Wait => match f.pop()? {
-                    Value::Duration(ms) if ms >= 0 => return Ok(End::Wait(ms)),
-                    _ => return error("The time to wait must not be negative"),
-                },
+                Op::Words(a) => {
+                    if let Some(id) = self.words(f, a)? {
+                        return Ok(End::Think(id));
+                    }
+                }
+                Op::AskPerson(a) => return self.ask_person(f, a),
+                Op::Wait => return Ok(End::Wait(Some(time(f.pop()?)?))),
+                Op::WaitEvent { event, cond, timed } => {
+                    return self.wait_event(f, event, cond.as_ref(), *timed);
+                }
+                Op::AskAgent(agent) => {
+                    if let Some(end) = self.ask_agent(f, agent)? {
+                        return Ok(end);
+                    }
+                }
                 Op::CancelAll => {
                     let who = self.who()?;
                     let names = self.desk.cancel_all(who.agent, who.work, self.spare()?)?;
                     self.touched.extend(names);
-                    if who.work.is_some() {
+                    if who.work.is_some() && f.flow.is_none() {
                         return Ok(End::Cancelled);
                     }
                 }
@@ -311,6 +330,18 @@ impl<'a> Turn<'a> {
                     let text = self.open(f, v)?.show();
                     self.desk.report(self.who()?.agent, &text)?;
                     f.push(Value::Unit);
+                }
+                Op::StepEnd { slot, last, sets } => {
+                    self.end_step(f, *slot, sets)?;
+                    if *last {
+                        return Ok(End::Again);
+                    }
+                }
+                Op::FailAsk => return self.fail_ask(f),
+                Op::Pass => {
+                    if let Some(log) = &mut f.flow {
+                        log.passed = true;
+                    }
                 }
                 Op::Do { work, inputs } => {
                     let inputs = f.pop_many(*inputs)?;

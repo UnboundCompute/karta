@@ -155,9 +155,11 @@ impl File {
         self.fns.extend(other.fns);
         self.tools.extend(other.tools);
         self.parts.extend(other.parts);
+        self.told.extend(other.told);
         let outside = other.outside;
         self.outside.actions.extend(outside.actions);
         self.outside.hooks.extend(outside.hooks);
+        self.outside.told.extend(outside.told);
         self.outside.servers.extend(outside.servers);
     }
 }

@@ -167,7 +167,9 @@ impl Turn<'_> {
                 &inputs,
                 None,
             )?;
-            question.live = why.is_none().then(|| name.clone());
+            // An agent waits for the whole answer.
+            let shown = why.is_none() && !self.desk.is_agent(name);
+            question.live = shown.then(|| name.clone());
         }
         self.ask(&question)
     }

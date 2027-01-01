@@ -5,19 +5,14 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("judge", "Judges, AI questions used in a case, are"),
     ("goal", "Goals are"),
     ("budget", "Budgets are"),
-    ("whenever", "`whenever` rules are"),
-    ("every", "`every` rules are"),
     ("adapter", "Adapters written in Karta are"),
     ("trusted", "Trust labels are"),
     ("deadline", "Deadlines are"),
     ("box", "Boxes are"),
     ("compute", "`compute` is"),
     ("decide", "`decide` is"),
-    ("cleanup", "`cleanup` is"),
     ("release", "Releasing labels with `release` is"),
     ("endorse", "Raising trust with `endorse` is"),
-    ("start", "Starting other agents is"),
-    ("tell", "Sending events to other agents is"),
     ("end", "Ending an agent with `end` is"),
     ("close", "Closing goals is"),
     ("later", "`later` is"),
@@ -45,7 +40,7 @@ pub fn reserved(word: &str) -> bool {
         "report", "think", "role", "starts", "receives", "count", "now", "file", "true", "false",
         "and", "or", "not", "in", "is", "Context", "Some", "None", "all", "part", "parts",
         "import", "type", "fn", "parallel", "while", "break", "continue", "fail", "try", "except",
-        "action", "event", "mcp",
+        "action", "event", "mcp", "cleanup", "every", "whenever", "start", "tell",
     ];
     WORDS.contains(&word)
         || UNSUPPORTED

@@ -50,6 +50,7 @@ impl Parser {
     /// What stands between the braces of an agent or a part.
     pub(super) fn items(&mut self, parts: &mut Vec<Name>) -> Items {
         let mut items = Items::default();
+        self.waits.clear();
         while !self.is("}") && !self.at_end() && self.errors.len() < MAX_ERRORS {
             let from = self.at;
             if self.item(&mut items, parts).is_err() {
@@ -58,6 +59,7 @@ impl Parser {
         }
         // The items are kept even if the brace is missing, so they are still checked.
         let _ = self.need("}");
+        items.waits = std::mem::take(&mut self.waits);
         items
     }
 
@@ -101,16 +103,7 @@ impl Parser {
             }
             Some("case") => {
                 self.next();
-                let pattern = self.event_pattern()?;
-                let cond = self.condition()?;
-                let span = span.to(self.last_span());
-                let body = self.block()?;
-                agent.cases.push(Case {
-                    pattern,
-                    cond,
-                    body,
-                    span,
-                });
+                agent.cases.push(self.case(span)?);
             }
             Some("on") => {
                 self.next();
@@ -143,13 +136,14 @@ impl Parser {
                     cond = self.condition()?;
                 }
                 let span = span.to(self.last_span());
-                let body = self.block()?;
+                let (body, cleanup) = self.work_block()?;
                 agent.ons.push(On {
                     pattern,
                     cond,
                     name,
                     policy,
                     body,
+                    cleanup,
                     span,
                 });
             }
@@ -157,8 +151,13 @@ impl Parser {
                 self.next();
                 let name = self.name("a name for this work")?;
                 let params = self.params()?;
-                let body = self.block()?;
-                agent.works.push(Work { name, params, body });
+                let (body, cleanup) = self.work_block()?;
+                agent.works.push(Work {
+                    name,
+                    params,
+                    body,
+                    cleanup,
+                });
             }
             Some("fn") => {
                 let f = self.fun()?;
@@ -169,6 +168,14 @@ impl Parser {
                 agent.tools.push(tool);
             }
             Some("reply") => self.reply(agent)?,
+            Some("every") => {
+                let e = self.every()?;
+                agent.every.push(e);
+            }
+            Some("whenever") => {
+                let w = self.whenever()?;
+                agent.whenever.push(w);
+            }
             Some("parts") => {
                 self.next();
                 loop {
@@ -186,7 +193,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `fn`, `tool`, `reply` or `parts`",
+                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `every`, `whenever`, `fn`, `tool`, `reply` or `parts`",
                 );
             }
         }
@@ -216,7 +223,7 @@ impl Parser {
         Ok(params)
     }
 
-    fn event_pattern(&mut self) -> Res<EventPattern> {
+    pub(super) fn event_pattern(&mut self) -> Res<EventPattern> {
         let event = self.name("an event, such as `Message(m)`")?;
         self.need("(")?;
         let n = self.name("a name for the event, or `_`")?;

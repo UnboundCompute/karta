@@ -97,6 +97,11 @@ impl Checker<'_> {
     pub(super) fn leave_loop(&mut self, span: Span, again: bool) {
         let word = if again { "continue" } else { "break" };
         let Some(l) = self.flow.loops.last() else {
+            if again && self.flow.case.is_some() {
+                self.op(Op::Pass);
+                self.op(Op::Return);
+                return;
+            }
             self.wrong(span, format!("`{word}` can only be used in a loop"));
             return;
         };

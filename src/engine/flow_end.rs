@@ -1,0 +1,172 @@
+//! Tells people that nothing came of a case: those who had a message from it before it was
+//! taken back. The work of the case does this after its end, one person after another.
+
+use rusqlite::params;
+
+use super::flow::{FlowWork, find};
+use super::{Engine, Res};
+use crate::store::{Fault, json, next_turn};
+use crate::turn::{Frame, Turn, Who};
+use crate::value::Value;
+use crate::work::{Change, Desk};
+
+/// For an agent without a model, and for an AI that gives no answer.
+const PLAIN: &str = "This could not be completed, so please disregard the last messages about it.";
+
+/// A message that has gone out, or may have.
+const OUT: &str = "('sending','recovering','done','unknown')";
+
+impl Engine {
+    /// Begins to tell everybody who had a message from this flow.
+    pub(super) fn tell_all(
+        &self,
+        desk: &Desk,
+        agent: i64,
+        work: i64,
+        flow: i64,
+        mut frame: Frame,
+    ) -> Res<()> {
+        let mut people: Vec<(String, i64)> = Vec::new();
+        for (id, inputs) in desk.messages(flow, None, OUT)? {
+            let Some((_, Value::Person(person))) = inputs.into_iter().next() else {
+                continue;
+            };
+            people.retain(|(p, _)| *p != person);
+            people.push((person, id));
+        }
+        if let Some(log) = frame.log_mut() {
+            log.telling = people;
+        }
+        self.tell(desk, agent, work, frame)
+    }
+
+    /// What somebody does to a flow by hand.
+    pub(super) fn change_flow(&self, id: i64, change: &Change) -> Res<Result<(), String>> {
+        self.write("a change of a flow", |desk| {
+            if *change != Change::Cancel {
+                return desk.change_flow(id, change);
+            }
+            let (flow, frame) = match desk.cancel_flow(id)? {
+                Ok(found) => found,
+                Err(why) => return Ok(Err(why)),
+            };
+            let (program, kind) = (self.newest(), self.kind(flow.agent)?);
+            // Without a transaction, what was said stays true.
+            if find(&program, &kind, &flow.name).is_none_or(|(_, _, plan)| plan.transaction) {
+                self.tell_all(desk, flow.agent, flow.work, id, frame)?;
+            }
+            Ok(Ok(()))
+        })
+    }
+
+    /// The words for the first person are there.
+    pub(super) fn tell_next(&self, w: &FlowWork, mut frame: Frame) -> Res<()> {
+        let words = match frame.take_top() {
+            Some(Value::Variant(name, Some(v))) if name == "Answer" => v.show(),
+            _ => PLAIN.to_string(),
+        };
+        self.write("a word after a failure", |desk| {
+            let first = frame.log_mut().filter(|l| !l.telling.is_empty());
+            if let Some((_, message)) = first.map(|l| l.telling.remove(0)) {
+                self.tell_one(desk, w.agent, message, &words)?;
+            }
+            self.tell(desk, w.agent, w.id, frame.clone())
+        })
+    }
+
+    /// Asks the AI for the next words, or ends.
+    fn tell(&self, desk: &Desk, agent: i64, work: i64, mut frame: Frame) -> Res<()> {
+        let mut think = None;
+        while let Some((person, message)) = frame.log().and_then(|l| l.telling.first().cloned()) {
+            think = self.words_after(desk, agent, work, &person, message)?;
+            if think.is_some() {
+                break;
+            }
+            self.tell_one(desk, agent, message, PLAIN)?;
+            if let Some(log) = frame.log_mut() {
+                log.telling.remove(0);
+            }
+        }
+        let state = if think.is_some() {
+            "thinking"
+        } else {
+            "failed"
+        };
+        desk.tx
+            .prepare_cached(
+                "UPDATE karta_work SET state = ?2, think = ?3, frame = ?4 WHERE id = ?1",
+            )?
+            .execute(params![work, state, think, json(&frame)])?;
+        // Its `cleanup` comes after the last word.
+        let sql = "SELECT name FROM karta_work WHERE id = ?1";
+        let name: String = desk
+            .tx
+            .prepare_cached(sql)?
+            .query_row([work], |r| r.get(0))?;
+        desk.settle(agent, &name)
+    }
+
+    fn words_after(
+        &self,
+        desk: &Desk,
+        agent: i64,
+        work: i64,
+        person: &str,
+        message: i64,
+    ) -> Res<Option<i64>> {
+        let (program, kind) = (self.newest(), self.kind(agent)?);
+        if program.agent(&kind).is_none_or(|a| a.model.is_none()) {
+            return Ok(None);
+        }
+        let who = Who {
+            agent,
+            kind: &kind,
+            work: Some(work),
+            event: None,
+            turn: next_turn(desk.tx)?,
+        };
+        let text = match desk.sent_inputs(message)?.get(1) {
+            Some((_, v)) => v.show(),
+            None => String::new(),
+        };
+        let mut turn = Turn::new(desk, &program, &program, Some(who));
+        match turn.words_of_failure(person, &text) {
+            Ok(think) => Ok(think),
+            Err(Fault::Engine(e)) => Err(e),
+            Err(Fault::Error(why)) => {
+                desk.log(agent, &format!("No words for a failed case: {why}"))?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Sends the words in the same way as an earlier message to the same person.
+    fn tell_one(&self, desk: &Desk, agent: i64, message: i64, words: &str) -> Res<()> {
+        let (program, kind) = (self.newest(), self.kind(agent)?);
+        let who = Who {
+            agent,
+            kind: &kind,
+            work: None,
+            event: None,
+            turn: next_turn(desk.tx)?,
+        };
+        let (names, mut args): (Vec<_>, Vec<_>) = desk.sent_inputs(message)?.into_iter().unzip();
+        if let Some(text) = args.get_mut(1) {
+            *text = Value::text(words);
+        }
+        let own = program
+            .outside
+            .actions
+            .iter()
+            .any(|a| a.name == "send")
+            .then_some(&*names);
+        let mut turn = Turn::new(desk, &program, &program, Some(who));
+        match turn.send_plain(own, args) {
+            Ok(_) => Ok(()),
+            Err(Fault::Engine(e)) => Err(e),
+            Err(Fault::Error(why)) => {
+                desk.report(agent, &format!("Could not say that a case failed: {why}"))
+            }
+        }
+    }
+}

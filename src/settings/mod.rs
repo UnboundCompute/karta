@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::diag::{Diag, Source, Span};
-use crate::program::{ModelDef, Program, Provider};
+use crate::program::{HIDDEN, ModelDef, Program, Provider};
 use crate::trust::Trust;
 use crate::value::{Type, Value};
 
@@ -35,8 +35,9 @@ pub struct Limits {
     /// How long one turn may run, and how many steps it may take. `None` is no limit.
     pub turn_time: Option<Duration>,
     pub turn_steps: Option<u64>,
-    /// How long one attempt to send may take, and for how long a lost one is sent again.
-    pub send_timeout: i64,
+    /// How long one attempt of `send` may take. `None` leaves what the program says.
+    pub send_timeout: Option<i64>,
+    /// For how long an action whose result was lost is sent again.
     pub send_retry_for: i64,
     /// `None` leaves what the model in the program says.
     pub ai_timeout: Option<i64>,
@@ -52,7 +53,7 @@ impl Default for Limits {
         Limits {
             turn_time: None,
             turn_steps: None,
-            send_timeout: 10 * SECOND,
+            send_timeout: None,
             // Services forget the key of a send after a day.
             send_retry_for: 24 * HOUR - 10 * MINUTE,
             ai_timeout: None,
@@ -332,7 +333,8 @@ impl Settings {
         for (mention, span) in &self.mentions {
             let error = match mention {
                 Mention::Agent(name) if program.agent(name).is_none() => {
-                    let all: Vec<&str> = program.agents.iter().map(|a| &*a.name).collect();
+                    let all = program.agents.iter().map(|a| &*a.name);
+                    let all: Vec<&str> = all.filter(|a| *a != HIDDEN).collect();
                     Diag::new(*span, format!("The program has no agent `{name}`"))
                         .hint(format!("Its agents are {}", all.join(", ")))
                 }

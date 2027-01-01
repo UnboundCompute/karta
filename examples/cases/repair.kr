@@ -1,0 +1,28 @@
+// A case that works with another agent and waits for a message. No model is needed here.
+event Broken(what: Text)
+
+agent Shop(customer: Person) {
+  data Bench(place: Int) writer Shop
+
+  case exact "repair" {
+    step what  = ask<Text>(customer, "What is broken?", exact: true)
+    step place { Bench.add(1) tell Workshop("main"), Broken(what: what) }
+    step price = (ask Workshop("main"), what)?
+    step agree {
+      send(customer, "It costs {price}. Write go or stop.")
+      wait Message(m) if m.text in ["go", "stop"] for 2.days
+      if m.text == "stop" { fail "the price was too high" }
+    }
+    send(customer, "We repair it")
+
+    // Runs once the case has ended, in whatever way: done, taken back or cancelled.
+    cleanup { report("The repair for {customer} is over, {Bench.size} in the works") }
+  }
+  on Message(m) { send(customer, "Write repair if something is broken") }
+}
+
+agent Workshop(name: Text) {
+  data Job(what: Text) writer Workshop
+  on Broken(b) { Job.add(b.what) }
+  on Message(m) { send(m.from, "{20 + Job.size} euros") }
+}

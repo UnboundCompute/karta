@@ -12,6 +12,7 @@ use crate::records::book::Book;
 use crate::records::log::By;
 use crate::records::undo::{self, Whose};
 use crate::store::{EngineError, Fault, json, unjson};
+use crate::value::Value;
 use crate::work::{ACTIVE, Desk, Spare};
 
 type Res<T> = Result<T, EngineError>;
@@ -23,6 +24,8 @@ pub enum Undo {
     Row(i64),
     Act(i64),
     Work(i64),
+    /// Something that was told to another agent.
+    Event(i64),
 }
 
 /// What came of taking things back.
@@ -62,6 +65,11 @@ impl Desk<'_> {
         self.back(agent, owner, 0, true)
     }
 
+    /// The same from change number `from` on.
+    pub fn take_back_from(&self, agent: i64, owner: i64, from: i64) -> Res<Taken> {
+        self.back(agent, owner, from, true)
+    }
+
     fn back(&self, agent: i64, owner: i64, from: i64, sent: bool) -> Res<Taken> {
         let mut rows = Vec::new();
         let mut others = Vec::new();
@@ -78,6 +86,7 @@ impl Desk<'_> {
             match what {
                 Undo::Act(id) => self.back_act(id, sent, &mut taken)?,
                 Undo::Work(id) => self.back_work(id, sent, &mut taken)?,
+                Undo::Event(seq) => self.back_told(seq, sent, &mut taken)?,
                 Undo::Row(_) => {}
             }
         }
@@ -109,7 +118,7 @@ impl Desk<'_> {
             .prepare_cached("SELECT state, action FROM karta_actions WHERE id = ?1")?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         match state.as_str() {
-            "asked" | "held" => self.end_action(id, "cancelled", None, "")?,
+            "asked" | "held" | "kept" => self.end_action(id, "cancelled", None, "")?,
             // A message cannot be taken back, and everybody knows that.
             "done" | "sending" | "recovering" if sent && action != "send" => {
                 if let Err(why) = self.undo_action(id)? {
@@ -134,6 +143,28 @@ impl Desk<'_> {
         if let Some(name) = name {
             self.cancel_work(id, Spare::default())?;
             taken.stopped.push(name);
+        }
+        Ok(())
+    }
+
+    /// What the other agent has not seen yet, it never sees.
+    fn back_told(&self, seq: i64, seen: bool, taken: &mut Taken) -> Res<()> {
+        let sql = "DELETE FROM karta_events WHERE seq = ?1 AND stage IN ('new','told','held')";
+        if self.tx.prepare_cached(sql)?.execute([seq])? > 0 || !seen {
+            return Ok(());
+        }
+        let row: Option<(String, String)> = self
+            .tx
+            .prepare_cached("SELECT kind, target FROM karta_events WHERE seq = ?1")?
+            .query_row([seq], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if let Some((event, target)) = row {
+            let (kind, key): (String, Value) = unjson(&target)?;
+            let name = format!("`{kind}({})`", key.show());
+            taken.left.push(match event.is_empty() {
+                true => format!("{name} was already started"),
+                false => format!("{name} was already told `{event}`"),
+            });
         }
         Ok(())
     }

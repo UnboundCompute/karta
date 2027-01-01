@@ -111,7 +111,26 @@ pub enum Op {
     Service {
         back: bool,
     },
+    /// Gives the words of something that a person is told or asked, as the answer of an AI call.
+    Words(Box<Asking>),
+    /// Takes those words, and gives `Done(answer)` or `Failed(why)`.
+    AskPerson(Box<Asking>),
+    /// Takes a reason and a person, and goes back to what this person has answered last.
+    FailAsk,
     Wait,
+    /// Begins a step, or jumps over it if its value is saved and still fits.
+    Step(Box<StepOp>),
+    /// Saves the value on the stack as that of the step.
+    StepEnd {
+        slot: usize,
+        /// What was done so far is final: messages go out, and it is never taken back.
+        last: bool,
+        /// The values from outside the step that it has set, by name.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sets: Vec<(String, usize)>,
+    },
+    /// The message goes on to others, as if the case had not matched.
+    Pass,
     CancelAll,
     CancelName(String),
     CancelSelf,
@@ -168,6 +187,23 @@ pub enum Op {
         func: usize,
         captured: Vec<(usize, usize)>,
     },
+    /// Waits for an event that fits `fns[cond.0]`, which gets copies of local values. The
+    /// longest time is on the stack if `timed`. Puts the event there, or `None`.
+    WaitEvent {
+        event: String,
+        cond: Option<(usize, Vec<(usize, usize)>)>,
+        timed: bool,
+    },
+    /// Takes the event out of what `WaitEvent` gave, or fails.
+    Came(String),
+    /// Takes the key of an agent, and the event if there is one. Without one, the agent only
+    /// starts.
+    Tell {
+        agent: String,
+        event: Option<String>,
+    },
+    /// Takes the key of an agent and the question, and waits for how it ends.
+    AskAgent(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

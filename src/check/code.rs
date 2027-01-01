@@ -14,6 +14,8 @@ pub(super) struct Flow {
     pub gives: Gives,
     /// The function whose body this is.
     pub func: Option<usize>,
+    /// The case that can have steps, whose body this is.
+    pub case: Option<super::steps::Steps>,
 }
 
 pub(super) struct Loop {
@@ -101,6 +103,7 @@ impl Checker<'_> {
             | Op::Match { fail: t, .. }
             | Op::TryBegin { to: t, .. }
             | Op::Next { end: t, .. } => *t = to,
+            Op::Step(s) => s.to = to,
             other => unreachable!("not a jump: {other:?}"),
         }
     }

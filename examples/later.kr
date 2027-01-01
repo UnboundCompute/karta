@@ -1,0 +1,27 @@
+// Work that waits, that comes again, and that ends well. `time_zone` in config.yaml says
+// whose nine o'clock it is.
+data Guest(name: Text)
+
+every day at "09:00" { for g in Guest.all { g.remove() } }
+
+agent Table(guest: Person) {
+  on Message(m) if m.text == "book" as booking {
+    send(guest, "For which name? I keep the table for ten minutes.")
+    try {
+      wait Message(name) if name.text != "never mind" for 10.minutes
+      Guest.add(name: name.text)
+      send(guest, "Booked for {name.text}.")
+    } except e {
+      send(guest, "The table is free again.")
+      return
+    }
+    wait 1.day
+    send(guest, "How was it?")
+    cleanup { report("The booking of {guest} is over") }
+  }
+
+  on Message(m) if m.text == "never mind" {
+    cancel booking
+    send(guest, "All right.")
+  }
+}
