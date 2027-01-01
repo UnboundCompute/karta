@@ -90,11 +90,10 @@ impl<'a> Checker<'a> {
         }
         for (key, c) in &w.cases {
             self.key_as(key);
-            let case = match c.how {
-                ast::CaseKind::Event => self.case(c),
-                _ => self.long_case(c, &def.cases),
-            };
-            def.cases.push(case);
+            match c.how {
+                ast::CaseKind::Event => def.cases.push(self.case(c)),
+                _ => self.long_case(c, &mut def.cases),
+            }
         }
         for (i, (key, o)) in w.ons.iter().enumerate() {
             self.key_as(key);

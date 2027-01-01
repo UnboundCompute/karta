@@ -43,6 +43,9 @@ impl Parser {
         };
         let Some(word) = self.word().map(str::to_string) else {
             let e = self.expr()?;
+            if matches!(e.kind, ExprKind::Text(_)) {
+                return self.instruct(e, span);
+            }
             let d = e.depth;
             return done(self, StmtKind::Expr(e), d);
         };

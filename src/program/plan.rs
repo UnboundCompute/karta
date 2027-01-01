@@ -17,6 +17,15 @@ pub struct Plan {
     /// False for `transaction off`.
     pub transaction: bool,
     pub steps: Vec<StepPlan>,
+    /// The name of the case that this one stands in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
+    /// The steps of that case whose values it uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// It holds nothing but other cases.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_cases: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +36,29 @@ pub enum When {
     If,
     /// The AI decides if this is what the message means.
     Meaning(String),
+    /// Time does. It reminds the people that the case around it waits for.
+    Time,
+}
+
+/// Waits for the next message that belongs to its case, and gives its text.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Hearing {
+    /// The slot of the person.
+    pub who: usize,
+    /// What it is about, as it is written.
+    pub about: String,
+    /// An inner case ends the wait, and not the message itself.
+    pub inner: bool,
+}
+
+/// What a reminder says. The numbers are slots.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Reminding {
+    pub who: usize,
+    pub purpose: usize,
+    pub facts: usize,
+    /// No AI finds the words.
+    pub exact: bool,
 }
 
 /// One step, as it can be shown to a person.

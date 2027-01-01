@@ -10,7 +10,7 @@ use crate::lexer::{Piece, Tok};
 impl Parser {
     /// What follows `case`.
     pub(super) fn case(&mut self, span: Span) -> Res<Case> {
-        let (how, cond) = self.case_kind()?;
+        let how = self.case_kind()?;
         let pattern = match how {
             CaseKind::Event => self.event_pattern()?,
             // The message has this name in every case that is about messages.
@@ -25,29 +25,28 @@ impl Parser {
                 }),
             },
         };
-        let cond = match cond {
-            Some(c) => Some(c),
-            None => self.condition()?,
+        let who = match how {
+            CaseKind::Event => None,
+            _ if self.eat_word("for") => Some(self.expr()?),
+            _ => None,
         };
+        let cond = self.condition()?;
         let span = span.to(self.last_span());
         let body = self.block()?;
         Ok(Case {
             how,
             pattern,
+            who,
             cond,
             body,
             span,
         })
     }
 
-    fn case_kind(&mut self) -> Res<(CaseKind, Option<Expr>)> {
+    fn case_kind(&mut self) -> Res<CaseKind> {
         if matches!(self.token().tok, Tok::Text(_)) {
             let (text, _) = self.fixed("What a case is about")?;
-            let who = match self.eat_word("for") {
-                true => Some(self.expr()?),
-                false => None,
-            };
-            return Ok((CaseKind::Meaning { text, who }, None));
+            return Ok(CaseKind::Meaning(text));
         }
         if self.is_word("exact") && matches!(self.ahead(1).tok, Tok::Text(_)) {
             self.next();
@@ -55,13 +54,12 @@ impl Parser {
             while self.eat(",") {
                 words.push(self.fixed("What a message must say")?);
             }
-            return Ok((CaseKind::Exact(words), None));
+            return Ok(CaseKind::Exact(words));
         }
-        if self.is_word("if") {
-            let cond = self.condition()?;
-            return Ok((CaseKind::If, cond));
-        }
-        Ok((CaseKind::Event, None))
+        Ok(match self.is_word("if") || self.is_word("for") {
+            true => CaseKind::If,
+            false => CaseKind::Event,
+        })
     }
 
     /// A text without values in it.
@@ -87,6 +85,9 @@ impl Parser {
     /// `step NAME ...` and `transaction off`. `None` if this line is something else, since
     /// these words can also be names.
     pub(super) fn case_stmt(&mut self, word: &str, span: Span) -> Option<Res<(Stmt, usize)>> {
+        if let Some(found) = self.flow_stmt(word, span) {
+            return Some(found);
+        }
         let (next, fresh) = match &self.ahead(1).tok {
             Tok::Word(w) => (w.clone(), self.ahead(1).fresh),
             _ => return None,

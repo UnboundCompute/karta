@@ -115,6 +115,20 @@ pub enum Op {
     Words(Box<Asking>),
     /// Takes those words, and gives `Done(answer)` or `Failed(why)`.
     AskPerson(Box<Asking>),
+    /// Gives `Done(text)` or `Failed(why)`.
+    Hear(Box<Hearing>),
+    /// Notes whether the `until` of an instruction holds.
+    Until,
+    /// The chat up to now.
+    ChatNow,
+    /// Takes a time, after which the case closes.
+    Remember,
+    /// Takes some times and a text or `None`.
+    Remind(usize),
+    /// Finds out whom to remind of what. Gives false if nothing is waited for any more.
+    Reminding(Box<Reminding>),
+    /// The value of a step of the case around this one, or nothing if it has none yet.
+    Outer(String, Type),
     /// Takes a reason and a person, and goes back to what this person has answered last.
     FailAsk,
     Wait,

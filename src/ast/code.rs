@@ -26,6 +26,14 @@ pub struct StepDecl {
     pub head: Span,
 }
 
+/// What the AI is told to do in a case.
+#[derive(Debug)]
+pub struct Instruct {
+    pub text: Expr,
+    pub tools: Option<Expr>,
+    pub until: Option<Expr>,
+}
+
 #[derive(Debug)]
 pub enum StepDoes {
     Value(Expr),
@@ -81,6 +89,14 @@ pub enum StmtKind {
     Step(Box<StepDecl>),
     /// `transaction off`
     TransactionOff,
+    /// `remember 7.days`
+    Remember(Expr),
+    /// `remind 1.day, 3.days "what to say"`
+    Remind(Vec<Expr>, Option<Expr>),
+    /// `"text in quotes" tools [...] until COND`
+    Instruct(Box<Instruct>),
+    /// A case inside a case.
+    Inner(Box<Case>),
     /// `fail "why" ask PERSON`
     FailAsk(Expr, Expr),
     CancelAll,

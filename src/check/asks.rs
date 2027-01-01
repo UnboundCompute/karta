@@ -32,10 +32,21 @@ impl Checker<'_> {
     /// `say(PERSON, "purpose", facts...)`.
     pub(super) fn say(&mut self, span: Span, args: &[Arg]) -> Type {
         let asking = self.to_person(span, "say", args, None);
+        self.tell(asking);
+        Type::Unit
+    }
+
+    /// Finds the words and sends them.
+    pub(super) fn tell(&mut self, asking: Asking) {
         self.op(Op::Load(asking.who));
         let send = asking.send.clone();
         self.op(Op::Words(Box::new(asking)));
         self.op(Op::Try);
+        self.act_send(send);
+    }
+
+    /// Sends the text on the stack to the person under it.
+    pub(super) fn act_send(&mut self, send: Option<(Vec<String>, Vec<Value>)>) {
         let (inputs, more) = send.map_or((None, vec![]), |(names, more)| (Some(names), more));
         for v in more {
             self.op(Op::Const(v));
@@ -45,7 +56,6 @@ impl Checker<'_> {
             read: false,
             inputs,
         });
-        Type::Unit
     }
 
     pub(super) fn any_of(&mut self, span: Span) -> Type {
@@ -160,7 +170,7 @@ impl Checker<'_> {
 
     /// How a text is sent. Gives the inputs of `send` if it is an action of the program, with
     /// the values of those after the text.
-    fn sends(&mut self, span: Span, what: &str) -> Option<(Vec<String>, Vec<Value>)> {
+    pub(super) fn sends(&mut self, span: Span, what: &str) -> Option<(Vec<String>, Vec<Value>)> {
         let Some(deed) = self.deed("send") else {
             self.wrong_hint(
                 span,
