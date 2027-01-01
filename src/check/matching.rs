@@ -1,0 +1,228 @@
+//! `match`: its patterns, and if they cover every value.
+
+use super::words::{a, capital};
+use super::{Checker, Place};
+use crate::ast::*;
+use crate::diag::Span;
+use crate::program::*;
+use crate::value::{Type, Value};
+
+impl Checker<'_> {
+    pub(super) fn match_expr(
+        &mut self,
+        span: Span,
+        subject: &Expr,
+        arms: &[Arm],
+        read: bool,
+    ) -> Type {
+        let ty = self.value(subject);
+        let slot = self.slot();
+        self.op(Op::Store(slot));
+        let mut gives = Type::Never;
+        let mut ends = Vec::new();
+        let mut covered: Vec<&Pattern> = Vec::new();
+        for arm in arms {
+            if missing(&ty, &covered).is_none() {
+                self.wrong(
+                    arm.span,
+                    "This line can never match: the ones above cover everything",
+                );
+                break;
+            }
+            if arm.guard.is_none() {
+                covered.extend(&arm.patterns);
+            }
+            self.scopes.push(Vec::new());
+            let mut found = Vec::new();
+            let mut fail = None;
+            for (i, p) in arm.patterns.iter().enumerate() {
+                if let Some(f) = fail.take() {
+                    self.patch(f);
+                }
+                if arm.patterns.len() > 1 && binds(p) {
+                    self.wrong(arm.span, "Patterns joined with `or` cannot name parts");
+                }
+                let pattern = self.pattern(p, &ty);
+                fail = Some(self.op(Op::Match {
+                    slot,
+                    pattern,
+                    fail: 0,
+                }));
+                if i + 1 < arm.patterns.len() {
+                    found.push(self.op(Op::Jump(0)));
+                }
+            }
+            for f in found {
+                self.patch(f);
+            }
+            let guard = arm.guard.as_ref().map(|g| {
+                self.condition(Some(g));
+                self.op(Op::JumpIfFalse(0))
+            });
+            let (t, at) = match &arm.body {
+                ArmBody::Expr(e) if read => (self.expr(e), e.span),
+                ArmBody::Expr(e) => {
+                    let left = self.discard(e) == Type::Never;
+                    self.op(Op::Const(Value::Unit));
+                    (if left { Type::Never } else { Type::Unit }, e.span)
+                }
+                ArmBody::Block(b) => {
+                    if self.lambda > 0 || !matches!(self.place, Place::Case | Place::Work) {
+                        self.wrong(arm.span, "A condition cannot hold a block of code");
+                    }
+                    let left = self.block(b);
+                    self.op(Op::Const(Value::Unit));
+                    (if left { Type::Never } else { Type::Unit }, arm.span)
+                }
+            };
+            if t.fits(&gives) {
+                gives = gives.join(t);
+            } else {
+                self.wrong(
+                    at,
+                    format!(
+                        "This line gives {}, but the ones above give {}",
+                        a(&t),
+                        a(&gives)
+                    ),
+                );
+            }
+            ends.push(self.op(Op::Jump(0)));
+            if let Some(f) = fail {
+                self.patch(f);
+            }
+            if let Some(g) = guard {
+                self.patch(g);
+            }
+            self.scopes.pop();
+        }
+        if let Some(m) = missing(&ty, &covered) {
+            self.wrong_hint(
+                Span::new(span.start, subject.span.end),
+                format!("This `match` does not say what to do with `{m}`"),
+                "Add a line for it, or `_ => ...` for everything else",
+            );
+        }
+        self.op(Op::NoMatch);
+        for e in ends {
+            self.patch(e);
+        }
+        gives
+    }
+
+    fn pattern(&mut self, p: &Pattern, ty: &Type) -> Pat {
+        let fixed = |c: &mut Self, v: Value, t: Type, span: Span| {
+            if !t.fits(ty) {
+                c.wrong(
+                    span,
+                    format!("{} can never equal {}", capital(&a(ty)), a(&t)),
+                );
+            }
+            Pat::Equals(v)
+        };
+        match p {
+            Pattern::Any => Pat::Any,
+            Pattern::Bind(n) => Pat::Bind(self.declare(n, ty.clone(), false)),
+            Pattern::Int(n, s) => fixed(self, Value::Int(*n), Type::Int, *s),
+            Pattern::Bool(b, s) => fixed(self, Value::Bool(*b), Type::Bool, *s),
+            Pattern::Text(t, s) => fixed(self, Value::Text(t.clone()), Type::Text, *s),
+            Pattern::Variant(n, inner) => {
+                let known = ty.variants();
+                let found = known
+                    .iter()
+                    .flatten()
+                    .find(|(v, _)| *v == n.text)
+                    .map(|(_, t)| t.clone());
+                let payload = match (found, ty) {
+                    (Some(t), _) => t,
+                    (None, Type::Any) => Some(Type::Any),
+                    (None, _) => {
+                        let hint = match &known {
+                            Some(vs) => {
+                                let vs: Vec<&str> = vs.iter().map(|(v, _)| *v).collect();
+                                format!("It can be: {}", vs.join(", "))
+                            }
+                            None => "Use a name, a fixed value or `_`".into(),
+                        };
+                        self.wrong_hint(
+                            n.span,
+                            format!("{} can never be `{}`", capital(&a(ty)), n.text),
+                            hint,
+                        );
+                        Some(Type::Any)
+                    }
+                };
+                let inner = match (inner, payload) {
+                    (None, _) => None,
+                    (Some(p), Some(t)) => Some(Box::new(self.pattern(p, &t))),
+                    (Some(_), None) => {
+                        self.wrong(n.span, format!("`{}` holds nothing", n.text));
+                        None
+                    }
+                };
+                Pat::Variant(n.text.clone(), inner)
+            }
+        }
+    }
+}
+
+/// An example of what the patterns leave out, or `None` if they cover everything.
+fn missing(ty: &Type, patterns: &[&Pattern]) -> Option<String> {
+    if patterns
+        .iter()
+        .any(|p| matches!(p, Pattern::Any | Pattern::Bind(_)))
+    {
+        return None;
+    }
+    if let Some(variants) = ty.variants() {
+        for (name, payload) in variants {
+            let mut inner = Vec::new();
+            let mut whole = false;
+            let mut seen = false;
+            for p in patterns {
+                if let Pattern::Variant(n, i) = p
+                    && n.text == name
+                {
+                    seen = true;
+                    match i {
+                        Some(i) => inner.push(&**i),
+                        None => whole = true,
+                    }
+                }
+            }
+            if !seen {
+                return Some(match payload {
+                    Some(_) => format!("{name}(...)"),
+                    None => name.to_string(),
+                });
+            }
+            if let (false, Some(t)) = (whole, payload)
+                && let Some(m) = missing(&t, &inner)
+            {
+                return Some(format!("{name}({m})"));
+            }
+        }
+        return None;
+    }
+    if *ty == Type::Bool {
+        let has = |b| {
+            patterns
+                .iter()
+                .any(|p| matches!(p, Pattern::Bool(x, _) if *x == b))
+        };
+        return match (has(true), has(false)) {
+            (true, true) => None,
+            (true, _) => Some("false".into()),
+            _ => Some("true".into()),
+        };
+    }
+    Some("any other value".into())
+}
+
+fn binds(p: &Pattern) -> bool {
+    match p {
+        Pattern::Bind(_) => true,
+        Pattern::Variant(_, Some(p)) => binds(p),
+        _ => false,
+    }
+}
