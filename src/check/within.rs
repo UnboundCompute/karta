@@ -144,6 +144,7 @@ impl Checker<'_> {
             line: self.line(c.span.start),
             plan: Some(Plan {
                 name: format!("{name} > reminder"),
+                text: String::new(),
                 when: Takes::Time,
                 cond: None,
                 cleanup: None,

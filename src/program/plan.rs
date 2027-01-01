@@ -10,6 +10,9 @@ use crate::value::Type;
 pub struct Plan {
     /// What the case is called in saved flows: how it matches, never where it stands.
     pub name: String,
+    /// The whole case as it is written, without comments and line breaks.
+    #[serde(default)]
+    pub text: String,
     pub when: Takes,
     /// The `if` of the case.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -67,3 +67,29 @@ fn a_question_without_an_answer_says_why() {
     assert!(texts[1].contains("blocked by the rules"), "{texts:?}");
     assert!(texts[2].contains("This is question 101"), "{texts:?}");
 }
+
+#[test]
+fn a_case_tells_and_asks_an_agent_only_once() {
+    let program = format!(
+        "{}\n  case exact \"both\" {{
+    step told {{ tell Adder(\"a\"), Add(n: 1) }}
+    step sums = (ask Adder(\"a\"), \"how many\")?
+    step n = ask<Int>(person, \"{{sums}}. And you?\", exact: true)
+    send(person, \"{{sums}}, {{n}}\")
+  }}\n  on Message(m) if m.text == \"add\" {{{}",
+        PROGRAM
+            .split_once("  on Message(m) if m.text == \"add\" {")
+            .unwrap()
+            .0,
+        PROGRAM
+            .split_once("  on Message(m) if m.text == \"add\" {")
+            .unwrap()
+            .1,
+    );
+    let mut b = Bench::new("told by a case", &program);
+    b.tell("both");
+    assert_eq!(b.texts(), ["1 sums. And you?"]);
+    b.restart(&program);
+    b.tell("5");
+    assert_eq!(b.texts()[1..], ["1 sums, 5"]);
+}

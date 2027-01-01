@@ -59,3 +59,14 @@ fn a_question_goes_to_a_person_and_has_a_type_that_can_be_read() {
     let got = wrong("  case exact \"a\" { let x = ask<Int>(customer, \"how many\") }");
     assert!(got.contains("model"), "{got}");
 }
+
+#[test]
+fn a_cleanup_stands_at_the_end_of_a_case() {
+    let p = compile(&shop(
+        "  case exact \"a\" { send(customer, \"b\") cleanup { } }",
+    ));
+    let plan = p.agents[0].cases[0].plan.as_ref().unwrap();
+    assert!(plan.cleanup.is_some());
+    let got = wrong("  case exact \"a\" { cleanup { } send(customer, \"b\") }");
+    assert!(got.contains("`cleanup` cannot stand here"), "{got}");
+}

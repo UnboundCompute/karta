@@ -98,6 +98,7 @@ impl Checker<'_> {
             line: self.line(c.span.start),
             plan: Some(Plan {
                 name: name.clone(),
+                text: self.in_words(c.whole),
                 when,
                 cond,
                 cleanup,
@@ -143,6 +144,14 @@ impl Checker<'_> {
             name = name.trim().replace("  ", " ");
         }
         (when, name)
+    }
+
+    /// The text of the program, where only what means something counts.
+    fn in_words(&self, span: Span) -> String {
+        let text = &self.source.text[span.start..span.end];
+        let (tokens, _) = crate::lexer::lex(text, 0);
+        let words = tokens.iter().map(|t| &text[t.span.start..t.span.end]);
+        words.collect::<Vec<_>>().join(" ").trim_end().to_string()
     }
 
     /// The text of the program, in one line.
