@@ -15,6 +15,7 @@ mod lost;
 mod names;
 mod outside;
 mod rules;
+mod sorting;
 mod stopping;
 mod streams;
 mod time;

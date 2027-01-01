@@ -10,6 +10,7 @@ mod mistakes;
 mod models;
 mod outside;
 mod roles;
+mod sorting;
 mod texts;
 mod time;
 mod tools;

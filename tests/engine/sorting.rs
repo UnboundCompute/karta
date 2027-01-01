@@ -1,0 +1,133 @@
+//! Which question, case or `on` a message goes to, and the times of open cases.
+
+use crate::common::fakes::said;
+use crate::common::*;
+
+/// The newest answers of the AI are for this message only.
+fn answer(b: &Bench, message: &str, answers: &[&str]) {
+    b.model.say(answers);
+    b.tell(message);
+}
+
+fn states(b: &Bench) -> Vec<String> {
+    b.rows("SELECT name || ': ' || state FROM karta_flows ORDER BY id")
+}
+
+fn two_questions() -> String {
+    agent(
+        "  case exact \"oven\" {
+    step a = ask<Bool>(person, \"Is the oven off?\", exact: true)
+    step b { send(person, \"oven {a}\") }
+  }
+  case exact \"door\" {
+    step a = ask<Bool>(person, \"Is the door shut?\", exact: true)
+    step b { send(person, \"door {a}\") }
+  }
+  on Message(m) { send(person, \"nowhere\") }",
+    )
+}
+
+const YES_TO_BOTH: &str = r#"{"answer":{"q1":{"kind":"answer","value":true},
+    "q2":{"kind":"no"},"belongs":{"kind":"none"}}}"#;
+const THE_OVEN: &str = r#"{"answer":{"q1":{"kind":"no"},
+    "q2":{"kind":"answer","value":true},"belongs":{"kind":"none"}}}"#;
+
+#[test]
+fn a_bare_yes_is_never_put_to_one_of_two_questions() {
+    let b = Bench::new("bare_yes", &two_questions());
+    b.tell("oven");
+    b.tell("door");
+    // Even if the AI guesses.
+    answer(&b, "yes", &[YES_TO_BOTH]);
+    let texts = b.texts();
+    assert_eq!(texts.len(), 3);
+    assert!(texts[2].contains("Is the oven off?") && texts[2].contains("Is the door shut?"));
+    assert_eq!(states(&b), ["exact \"oven\": open", "exact \"door\": open"]);
+    answer(&b, "the oven, I mean", &[THE_OVEN]);
+    assert_eq!(b.texts()[3], "oven true");
+    assert_eq!(states(&b), ["exact \"oven\": done", "exact \"door\": open"]);
+}
+
+fn booking() -> String {
+    agent(
+        "  case exact \"stop\" { send(person, \"stopped\") }
+  case \"they want to book\" {
+    remember 7.days
+    remind 1.day, 2.days \"ask if they still want it\"
+    step day = ask<Text>(person, \"Which day?\", exact: true)
+    step last { send(person, \"Booked for {day}\") }
+    case \"they ask for the price\" { send(person, \"Ten\") }
+  }
+  case \"only for the staff\" for Staff { send(person, \"Hello staff\") }
+  on Message(m) { send(person, \"nowhere\") }",
+    )
+}
+
+#[test]
+fn with_nothing_to_sort_no_ai_is_asked() {
+    let b = Bench::new("no_sorting", &booking());
+    b.tell("Stop ");
+    assert_eq!(b.texts(), ["stopped"]);
+    assert!(b.model.asked().is_empty());
+}
+
+#[test]
+fn a_case_by_its_meaning_and_one_inside_it() {
+    let mut b = Bench::new("meanings", &booking());
+    answer(&b, "a table please", &[r#"{"answer":{"belongs":"c1"}}"#]);
+    assert_eq!(b.texts(), ["Which day?"]);
+    // Nobody who is not meant by the `for` sees that case, not even the AI.
+    let asked = said(&b.model.asked()[0]).join("\n");
+    assert!(!asked.contains("only for the staff"), "{asked}");
+    b.restart_after_a_crash(&booking());
+    let price = r#"{"answer":{"q1":{"kind":"no"},"belongs":"c2"}}"#;
+    answer(&b, "what does it cost", &[price]);
+    assert_eq!(b.texts()[1], "Ten");
+    let friday = r#"{"answer":{"q1":{"kind":"answer","value":"Friday"},"belongs":"none"}}"#;
+    answer(&b, "Friday", &[friday]);
+    assert_eq!(b.texts()[2], "Booked for Friday");
+}
+
+#[test]
+fn what_was_not_offered_cannot_be_chosen() {
+    let b = Bench::new("not_offered", &booking());
+    answer(&b, "hm", &[r#"{"answer":{"belongs":"c9"}}"#; 4]);
+    assert_eq!(b.texts(), ["nowhere"]);
+    assert!(states(&b).is_empty());
+}
+
+#[test]
+fn an_open_case_reminds_and_closes_in_time() {
+    const DAY: i64 = 86_400_000;
+    let b = Bench::new("closing", &booking());
+    answer(&b, "a table please", &[r#"{"answer":{"belongs":"c1"}}"#]);
+    b.model.say(&["Still there?"]);
+    b.advance(DAY);
+    b.idle();
+    assert_eq!(b.texts(), ["Which day?", "Still there?"]);
+    b.advance(6 * DAY);
+    b.idle();
+    assert_eq!(states(&b)[0], "they want to book: closed");
+}
+
+#[test]
+fn a_case_ends_with_the_one_around_it() {
+    let program = agent(
+        "  case exact \"out\" {
+    step a = ask<Int>(person, \"How many?\", exact: true)
+    step b { fail \"none left\" }
+    case exact \"in\" { step c = ask<Bool>(person, \"Sure?\", exact: true) }
+  }",
+    );
+    let b = Bench::new("around", &program);
+    b.tell("out");
+    b.tell("in");
+    let three = r#"{"answer":{"q1":{"kind":"no"},"q2":{"kind":"answer","value":3},
+        "belongs":{"kind":"none"}}}"#;
+    answer(&b, "3", &[three]);
+    let all = [
+        "exact \"out\": reverted",
+        "exact \"out\" > exact \"in\": cancelled",
+    ];
+    assert_eq!(states(&b), all);
+}
