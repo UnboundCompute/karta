@@ -19,6 +19,7 @@ pub mod project;
 pub mod prompt;
 pub mod secret;
 pub mod settings;
+pub mod show;
 pub mod value;
 
 pub mod engine;

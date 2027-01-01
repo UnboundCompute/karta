@@ -24,6 +24,7 @@ mod print;
 
 const USAGE: &str = "Usage:
   karta check FILE              find mistakes, and list the rules
+  karta show FILE               draw what comes in, who takes it, and what happens then
   karta run FILE [--db PATH]    talk to the program here, one message a line
   karta run FILE --web [--port N] [--people \"Name, Name\"] [--db PATH]
                                 talk to it on a page in the browser
@@ -53,6 +54,10 @@ fn main() -> ExitCode {
 fn command(args: &[&str]) -> Result<(), String> {
     match args {
         ["check", file] => check_file(Path::new(file)),
+        ["show", file] => {
+            print!("{}", files::show(Path::new(file))?);
+            Ok(())
+        }
         ["run", rest @ ..] => {
             let options = run_options(rest, None)?;
             let loaded = files::load(&options.file)?;

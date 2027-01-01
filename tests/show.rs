@@ -1,0 +1,69 @@
+//! What `karta show` draws.
+
+use std::path::Path;
+
+use karta::diag::Source;
+use karta::project::Project;
+use karta::show::draw;
+
+#[test]
+fn a_program_is_drawn_from_the_event_to_what_is_sent() {
+    let text = r#"
+use chat { Message, send }
+fn price(n: Int) -> Int { if n > 9 { return 1 } return 2 }
+fn tell_price(p: Person, n: Int) { send(p, "{price(n)}") }
+agent Shop(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  forbid send(to, _) if to != customer
+  case Message(m) if m.text.is("stop") { cancel all handled }
+  on Message(m) as sell {
+    let n = m.text.size // not shown
+    if n > 5 { tell_price(customer, n) } else if n > 3 { send(customer, "short") } else { do nudge(n) }
+  }
+  work nudge(n: Int) { wait for 2.days send(customer, "Still there?") }
+}"#;
+    let source = Source {
+        name: "shop.kr".into(),
+        text: text.into(),
+    };
+    let drawn = draw(&source, &Project::at(Path::new(".")));
+    let wanted = r#"shop.kr
+
+Events
+  └─ Message from chat
+
+Shared code
+  └─ fn tell_price(p, n)  [4]
+     └─ send(p, "{price(n)}")
+
+Agent Shop(customer: Person)  [5]
+=================================
+
+Who it is for
+  └─ starts and receives Message(m) if m.from == customer
+
+Rules
+  └─ forbid send(to, _) if to != customer
+
+When Message arrives, in this order
+  ├─ case Message(m) if m.text.is("stop")  [8]
+  │  ├─ cancel all
+  │  └─ handled
+  └─ on Message(m) as sell  [9]
+     ├─ if n > 5
+     │  └─ tell_price(customer, n)
+     ├─ else if n > 3
+     │  └─ send(customer, "short")
+     └─ else
+        └─ do nudge(n)
+
+Work
+  └─ work nudge(n)  [13]
+     ├─ wait for 2.days
+     └─ send(customer, "Still there?")
+
+Timers
+  └─ wait for 2.days, in work nudge(n)  [13]
+"#;
+    assert_eq!(drawn, wanted, "{drawn}");
+}

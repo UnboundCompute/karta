@@ -30,6 +30,11 @@ impl At {
         }
     }
 
+    /// The path of an imported file, and nothing for the file that was started.
+    pub fn name(&self) -> Option<&str> {
+        (self.start > 0).then_some(&self.source.name)
+    }
+
     pub fn line(&self, at: usize) -> usize {
         self.source.line_col(at.saturating_sub(self.start)).0
     }

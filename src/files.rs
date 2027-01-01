@@ -22,6 +22,15 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
     Ok((program, settings))
 }
 
+/// The program as a drawing. Mistakes are shown instead, as in `karta check`.
+pub fn show(path: &Path) -> Result<String, String> {
+    load(path)?;
+    Ok(karta::show::draw(
+        &source(path)?,
+        &Project::at(folder(path)),
+    ))
+}
+
 fn folder(path: &Path) -> &Path {
     match path.parent() {
         Some(p) if p != Path::new("") => p,
