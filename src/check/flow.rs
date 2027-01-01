@@ -163,11 +163,11 @@ impl Checker<'_> {
                         self.expr(e);
                         self.wrong_hint(
                             e.span,
-                            "This function does not say that it gives a value",
-                            "Write its type after the inputs: `fn name(...) -> Int`",
+                            "This code does not say that it gives a value",
+                            "Write its type after the inputs, such as `name(...) -> Int`",
                         );
                     }
-                    Some(e) => self.want(e, &ty, "What this function gives"),
+                    Some(e) => self.want(e, &ty, "What this gives"),
                     None => {
                         self.op(Op::Const(Value::Unit));
                         if !ty.fits(&Type::Unit) {
@@ -176,6 +176,15 @@ impl Checker<'_> {
                     }
                 }
                 self.flow.gives = Gives::This(ty);
+            }
+            Gives::Maybe(ty) => {
+                match value {
+                    Some(e) => self.want(e, &ty, "What this gives"),
+                    None => {
+                        self.op(Op::Const(Value::Unit));
+                    }
+                }
+                self.flow.gives = Gives::Maybe(ty);
             }
             Gives::Found(ty) => {
                 let t = match value {

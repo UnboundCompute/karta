@@ -32,7 +32,8 @@ impl Checker<'_> {
     }
 
     pub(super) fn event(&mut self, n: &Name) -> bool {
-        if self.used.contains(&n.text) && event_fields(&n.text).is_some() {
+        let ours = self.known.events.iter().any(|(e, _)| *e == n.text);
+        if ours || self.used.contains(&n.text) && event_fields(&n.text).is_some() {
             return true;
         }
         self.unknown(n.span, &n.text, "event");
@@ -118,13 +119,6 @@ impl Checker<'_> {
     pub(super) fn as_data(&self, e: &Expr) -> Option<usize> {
         match &e.kind {
             ExprKind::Name(n) if self.find_var(n).is_none() => self.find_data(n),
-            _ => None,
-        }
-    }
-
-    pub(super) fn as_action(&self, f: &Expr) -> Option<&'static str> {
-        match &f.kind {
-            ExprKind::Name(n) if n == "send" => Some("send"),
             _ => None,
         }
     }

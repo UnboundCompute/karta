@@ -21,6 +21,7 @@ mod values;
 pub use frame::{Frame, WorkRef};
 pub use undo::{OldRow, Undo};
 
+use crate::outside::{Hands, json as json_value};
 use crate::program::{Code, KEY_SLOT, Program, START_SLOT};
 use crate::store::Fault;
 use crate::value::Value;
@@ -100,6 +101,8 @@ pub struct Turn<'a> {
     /// Changes that are not in the file yet, with their numbers.
     notes: Vec<(i64, Undo)>,
     clock: slice::Clock,
+    /// Set for the code of an action, which runs outside a turn. Nothing else may reach out.
+    pub outside: Option<Box<Hands>>,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -119,6 +122,8 @@ fn weigh(v: &Value) -> (usize, usize) {
     match v {
         Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => (1 + s.len() / 16, 1),
         Value::Stream(q) => (4 + q.weight(), 2),
+        // Four levels of JSON take the room of one level of our own when saved.
+        Value::Json(j) => (json_value::parts(j), 1 + json_value::depth(j) / 4),
         Value::List(items) | Value::Context(items) => many(&mut items.iter()),
         Value::Record(fields) => many(&mut fields.iter().map(|(_, v)| v)),
         Value::Map(items) => many(&mut items.iter().flat_map(|(k, v)| [k, v])),
@@ -153,6 +158,7 @@ impl<'a> Turn<'a> {
                 Some(w) => desk.settings.limits(w.kind),
                 None => &desk.settings.common.limits,
             }),
+            outside: None,
         }
     }
 

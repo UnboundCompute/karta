@@ -9,6 +9,7 @@ mod decl;
 mod expr;
 mod flow;
 mod matching;
+mod outside;
 mod stmt;
 mod tool;
 mod types;

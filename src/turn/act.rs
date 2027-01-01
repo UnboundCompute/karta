@@ -2,13 +2,24 @@
 
 use rusqlite::params;
 
-use super::{Res, Turn, error};
+use super::{Res, Turn, error, weigh};
 use crate::adapters::Letter;
 use crate::gate;
 use crate::store::{Fault, json};
 use crate::value::Value;
 
+const MAX_INPUTS: usize = 2 << 20;
+
 impl<'a> Turn<'a> {
+    /// Reaches another service, from the code of an action.
+    pub(super) fn reach(&mut self, what: &str, names: &[String], args: Vec<Value>) -> Res<Value> {
+        let Some(hands) = &mut self.outside else {
+            return error(format!("`{what}` can only be used in an action"));
+        };
+        let v = hands.call(what, names.iter().cloned().zip(args).collect());
+        self.checked(v.or_else(error)?)
+    }
+
     pub(super) fn count(
         &mut self,
         action: &str,
@@ -60,22 +71,31 @@ impl<'a> Turn<'a> {
     pub(super) fn act(
         &mut self,
         action: &str,
+        names: Option<&[String]>,
         args: Vec<Value>,
         read: bool,
     ) -> Res<(i64, Option<Value>)> {
         let who = self.who()?;
-        let (to, text) = match args.as_slice() {
-            [Value::Person(to), Value::Text(text)] => (to.clone(), text.clone()),
+        let outside = names.is_some();
+        // Only the chat page gets a finished letter. All others make theirs when they run.
+        let bytes = match (names, args.as_slice()) {
+            (Some(_), _) => Vec::new(),
+            (None, [Value::Person(to), Value::Text(text)]) => serde_json::to_vec(&Letter {
+                to: to.clone(),
+                text: text.clone(),
+            })
+            .map_err(|e| Fault::Error(e.to_string()))?,
             _ => return error(format!("`{action}` was given something of the wrong kind")),
         };
-        self.spend(64 + text.len() / 16)?;
-        let bytes =
-            serde_json::to_vec(&Letter { to, text }).map_err(|e| Fault::Error(e.to_string()))?;
-        let inputs: Vec<(String, Value)> = ["to", "text"]
-            .map(String::from)
-            .into_iter()
-            .zip(args)
-            .collect();
+        let size: usize = args.iter().map(|v| weigh(v).0).sum();
+        self.spend(64 + size)?;
+        let chat = || vec!["to".to_string(), "text".to_string()];
+        let names = names.map_or_else(chat, <[String]>::to_vec);
+        let inputs: Vec<(String, Value)> = names.into_iter().zip(args).collect();
+        let saved = json(&inputs);
+        if saved.len() > MAX_INPUTS {
+            return error(format!("`{action}` was given more than 2 MB"));
+        }
         let why = gate::check(
             self.desk,
             self.newest,
@@ -98,11 +118,16 @@ impl<'a> Turn<'a> {
             who.event,
             who.work.is_none(),
             action,
-            json(&inputs),
+            saved,
             bytes,
             read
         ])?;
         let id = tx.last_insert_rowid();
+        if outside {
+            // The code of this version goes on with it, also after a change of the program.
+            tx.prepare_cached("INSERT INTO outside (action, program) VALUES (?1, ?2)")?
+                .execute(params![id, self.program.hash()])?;
+        }
         if let Some(why) = why {
             let result = Value::variant("Blocked", Some(why));
             if read {

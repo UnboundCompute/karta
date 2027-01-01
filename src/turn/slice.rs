@@ -170,6 +170,13 @@ impl<'a> Turn<'a> {
         let c = &mut self.clock;
         let before = c.steps;
         c.steps += n as u64;
+        // The code of an action holds up nobody, and has its own time.
+        if let Some(hands) = &mut self.outside {
+            if before / 256 != c.steps / 256 && Instant::now() > hands.deadline {
+                return error(hands.late());
+            }
+            return Ok(());
+        }
         if c.most_steps.is_some_and(|max| c.steps > max) {
             return error("This turn did too much. The limit is `turn_steps` in config.yaml");
         }

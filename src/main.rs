@@ -2,22 +2,20 @@
 
 #![forbid(unsafe_code)]
 
+mod listen;
+
 use karta::adapters::{Chat, Clock, ConsoleChat, SystemClock};
 use karta::diag::{Source, clean};
-use karta::engine::{self, Handle, Options};
+use karta::engine::{self, Options};
 use karta::model::{self, Providers};
 use karta::program::Program;
 use karta::settings::Settings;
 use karta::value::show_time;
-use karta::web::{self, About};
-use karta::webchat::{self, No, WebChat};
-use karta::{check, store};
-use std::io::BufRead;
+use karta::web::About;
+use karta::{check, outside, store, webchat};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 mod print;
 
@@ -26,6 +24,7 @@ const USAGE: &str = "Usage:
   karta run FILE [--db PATH]    talk to the program here, one message a line
   karta run FILE --web [--port N] [--people \"Name, Name\"] [--db PATH]
                                 talk to it on a page in the browser
+  karta run FILE [--port N]     a program with webhooks also listens on a port
   karta reports --db PATH       show what went wrong or was reported";
 
 fn main() -> ExitCode {
@@ -107,11 +106,11 @@ fn check_file(path: &Path) -> Result<(), String> {
 struct Run {
     file: PathBuf,
     db: Option<PathBuf>,
+    port: Option<u16>,
     web: Option<Web>,
 }
 
 struct Web {
-    port: Option<u16>,
     people: Option<Vec<String>>,
 }
 
@@ -141,25 +140,26 @@ fn run_options(args: &[&str]) -> Result<Run, String> {
             return Err(format!("{arg} is there twice"));
         }
     }
-    if !is_web && (port.is_some() || people.is_some()) {
-        return Err("--port and --people only work together with --web".into());
+    if !is_web && people.is_some() {
+        return Err("--people only works together with --web".into());
     }
+    let port: Option<u16> = port
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| "--port must be a number from 0 to 65535")?;
     let web = if is_web {
-        let port = port
-            .map(str::parse)
-            .transpose()
-            .map_err(|_| "--port must be a number from 0 to 65535")?;
         let people = people
             .map(webchat::names)
             .transpose()
             .map_err(|why| format!("--people is wrong: {why}"))?;
-        Some(Web { port, people })
+        Some(Web { people })
     } else {
         None
     };
     Ok(Run {
         file: file.ok_or(USAGE)?,
         db: db.map(PathBuf::from),
+        port,
         web,
     })
 }
@@ -168,6 +168,14 @@ fn run(options: Run) -> Result<(), String> {
     let path = &options.file;
     let (program, settings) = load(path)?;
     let settings = Arc::new(settings);
+    let way = listen::way(&program, options.web.is_some())?;
+    if options.port.is_some() && options.web.is_none() && program.outside.hooks.is_empty() {
+        return Err("--port is for --web, or for a program with a webhook".into());
+    }
+    let port = options.port.unwrap_or(settings.port);
+    for name in &program.outside.secrets {
+        outside::read_secret(name)?;
+    }
     // Before anything else, so that no message is taken that could not be answered.
     let models = Providers::new(&program, &settings, |name| std::env::var_os(name))?;
     let mut hosts = Vec::new();
@@ -192,6 +200,8 @@ fn run(options: Run) -> Result<(), String> {
     let shown = db.display().to_string();
     let clock = Arc::new(SystemClock);
     let started = clock.now();
+    let program = Arc::new(program);
+    let hooks = program.clone();
     let models = Arc::new(models);
     let start = |chat: Arc<dyn Chat>| {
         let options = Options {
@@ -202,8 +212,8 @@ fn run(options: Run) -> Result<(), String> {
             full_sync: true,
             hook: None,
         };
-        let handle =
-            engine::start(&db, program, options).map_err(|e| format!("Cannot use {shown}: {e}"))?;
+        let handle = engine::start(&db, (*program).clone(), options)
+            .map_err(|e| format!("Cannot use {shown}: {e}"))?;
         println!("Running {}, saved in {shown}.", path.display());
         for line in &hosts {
             println!("{line}");
@@ -212,21 +222,11 @@ fn run(options: Run) -> Result<(), String> {
     };
 
     let (stopped, next) = match options.web {
-        None => {
-            let run = format!("{started}-{}", std::process::id());
-            let chat = Arc::new(ConsoleChat::new("you", &run));
-            let handle = start(chat.clone())?;
-            println!("Type a message and press return. End with ctrl-D.");
-            read_console(&chat, &handle)?;
-            let idle = handle.idle();
-            (handle.stop(), idle.ok().and_then(|i| i.next))
-        }
-        Some(mut options) => {
-            options.port = options.port.or(Some(settings.port));
-            if options.people.is_none() && !settings.people.is_empty() {
+        Some(mut web) => {
+            if web.people.is_none() && !settings.people.is_empty() {
                 let all: Vec<&str> = settings.people.keys().map(|n| &**n).collect();
                 let people = webchat::names(&all.join(","));
-                options.people =
+                web.people =
                     Some(people.map_err(|why| format!("`people` in config.yaml is wrong: {why}"))?);
             }
             let file = path.file_name().unwrap_or_default().to_string_lossy();
@@ -235,7 +235,16 @@ fn run(options: Run) -> Result<(), String> {
                 models: names,
                 settings: settings.clone(),
             };
-            (run_web(options, &db, about, start)?, None)
+            let web = listen::page(port, web.people.as_deref(), &db, about, &hooks, start)?;
+            (web, None)
+        }
+        None => {
+            let run = format!("{started}-{}", std::process::id());
+            let chat = Arc::new(ConsoleChat::new("you", &run));
+            match way {
+                listen::Way::Talk => listen::console(port, &chat, &hooks, &settings, start)?,
+                listen::Way::Hooks => (listen::hooks(port, chat, &hooks, &settings, start)?, None),
+            }
         }
     };
     let conn = store::read_only(&db).map_err(|e| e.to_string())?;
@@ -258,75 +267,4 @@ fn run(options: Run) -> Result<(), String> {
         println!("{n} new in the report queue. See: karta reports --db {shown}");
     }
     Ok(())
-}
-
-fn read_console(chat: &ConsoleChat, handle: &Handle) -> Result<(), String> {
-    let mut input = std::io::stdin().lock();
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        // Bytes, not text, so that one odd character does not end the talk.
-        match input.read_until(b'\n', &mut line) {
-            Ok(0) => return Ok(()),
-            Ok(_) => {}
-            Err(e) => return Err(format!("Cannot read the input: {e}")),
-        }
-        let Some(event) = chat.receive(&String::from_utf8_lossy(&line)) else {
-            continue;
-        };
-        if handle.event(event).is_err() {
-            return Ok(());
-        }
-    }
-}
-
-/// Runs until ctrl-C, or until the engine ends by itself. The outer error means that it did
-/// not start, the inner one is why the engine ended.
-fn run_web(
-    options: Web,
-    db: &Path,
-    about: About,
-    start: impl FnOnce(Arc<dyn Chat>) -> Result<Handle, String>,
-) -> Result<Result<(), store::EngineError>, String> {
-    let listener = web::listen(options.port.unwrap_or_default())?;
-    let mut file = db.as_os_str().to_owned();
-    // Ends like the other files that SQLite keeps next to the main one.
-    file.push("-chat");
-    let chat =
-        WebChat::open(Path::new(&file), options.people.as_deref(), true, None).map_err(|no| {
-            let why = match no {
-                No::Wrong(why) | No::Clash(why) => why,
-                No::Broken(e) => e.to_string(),
-            };
-            format!("Cannot use {}: {why}", Path::new(&file).display())
-        })?;
-    let chat = Arc::new(chat);
-
-    let stop = Arc::new(AtomicBool::new(false));
-    // In this order, a second ctrl-C ends the process at once, should the clean way hang.
-    let signal = signal_hook::consts::SIGINT;
-    signal_hook::flag::register_conditional_shutdown(signal, 130, stop.clone())
-        .and_then(|_| signal_hook::flag::register(signal, stop.clone()))
-        .map_err(|e| format!("Cannot listen for ctrl-C: {e}"))?;
-
-    let handle = start(chat.clone())?;
-    let address = web::serve(listener, chat.clone(), db, about)?;
-    println!("Open {address} in a browser on this machine. End with ctrl-C.");
-
-    let broken = std::thread::scope(|s| {
-        let giving = s.spawn(|| chat.hand_over(&handle));
-        while !stop.load(Ordering::SeqCst) && handle.is_running() && !giving.is_finished() {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        chat.close();
-        giving.join()
-    });
-    // An AI call may take minutes, so nothing is waited for. Unfinished work is saved and
-    // goes on in the next run.
-    let ended = handle.stop();
-    println!();
-    Ok(ended.and(match broken {
-        Ok(result) => result,
-        Err(_) => Err(store::EngineError::Other("the chat broke".into())),
-    }))
 }

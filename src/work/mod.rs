@@ -3,6 +3,7 @@
 //! Everything here runs inside a transaction that the caller commits.
 
 mod cancel;
+mod undo;
 
 use std::sync::atomic::AtomicBool;
 

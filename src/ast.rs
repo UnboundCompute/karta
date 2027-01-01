@@ -1,7 +1,12 @@
 //! The shape of a parsed program.
 //!
 //! `Expr` and `Block` know how deep they are. The parser refuses anything too deep, so every
-//! later step, and dropping the tree, can use plain recursion without risking the stack.
+//! later step, and dropping the tree, can use plain recursion without
+//! risking the stack.
+
+mod outside;
+
+pub use outside::*;
 
 use crate::diag::Span;
 use rust_decimal::Decimal;
@@ -27,6 +32,7 @@ pub struct File {
     pub fns: Vec<Fun>,
     /// Held like agents, whose items they become. Their key may be left out.
     pub parts: Vec<Part>,
+    pub outside: Outside,
 }
 
 /// `fn name(a: Int, b: Text = "x") -> Type { ... }`.

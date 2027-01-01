@@ -1,12 +1,14 @@
 //! Values a running program works with, and the types the checker gives them.
 
 use crate::ai::{FileRef, Question};
+use crate::outside::{Hidden, json};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Value {
+    #[default]
     Unit,
     Int(i64),
     Bool(bool),
@@ -33,6 +35,10 @@ pub enum Value {
     File(FileRef),
     /// An answer that is asked for when it is sent, so that it can be seen being written.
     Stream(Box<Question>),
+    /// What a service said.
+    Json(serde_json::Value),
+    /// A text that holds a secret. Never shown or saved.
+    Hidden(Hidden),
 }
 
 impl Value {
@@ -101,6 +107,8 @@ impl Value {
             Value::Int(n) => write!(out, "{n}"),
             Value::Bool(b) => write!(out, "{b}"),
             Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => write!(out, "{s}"),
+            Value::Json(j) => write!(out, "{}", json::show(j)),
+            Value::Hidden(h) => write!(out, "{h}"),
             Value::Duration(ms) => write!(out, "{}", show_duration(*ms)),
             Value::Time(ms) => write!(out, "{}", show_time(*ms)),
             Value::List(items) => {
@@ -196,6 +204,9 @@ pub enum Type {
     File,
     /// A text that is still being written.
     Stream,
+    Json,
+    /// A text with a secret in it.
+    Secret,
     Context,
     List(Box<Type>),
     Option(Box<Type>),
@@ -240,6 +251,8 @@ impl Type {
                     .collect();
                 format!("{{ {} }}", fs.join(", "))
             }
+            Type::Json => "JSON value".into(),
+            Type::Secret => "text with a secret".into(),
             Type::Action(_) => "the result of an action".into(),
             Type::Think(_) => "the result of an AI call".into(),
             Type::Why => "the reason an action was blocked".into(),
@@ -298,6 +311,20 @@ impl Type {
             }
             Type::Record(_, fields) => all(&mut fields.iter().map(|(_, t)| t)),
             _ => (1, 1),
+        }
+    }
+
+    /// Is there a secret anywhere inside?
+    pub fn has_secret(&self) -> bool {
+        match self {
+            Type::Secret => true,
+            Type::List(t) | Type::Option(t) | Type::Action(t) | Type::Think(t) => t.has_secret(),
+            Type::Map(k, v) => k.has_secret() || v.has_secret(),
+            Type::Record(_, fields) => fields.iter().any(|(_, t)| t.has_secret()),
+            Type::Union(_, all) => all
+                .iter()
+                .any(|(_, t)| t.as_ref().is_some_and(Type::has_secret)),
+            _ => false,
         }
     }
 

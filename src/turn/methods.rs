@@ -6,6 +6,7 @@ use super::parts::{compare, sort_by};
 use super::values::{NOT_A_LIST, TOO_LARGE, binary};
 use super::{MAX_PARTS, Res, TOO_MUCH, error};
 use crate::ast::BinOp;
+use crate::outside::json;
 use crate::value::Value;
 
 fn len(n: usize) -> Value {
@@ -19,6 +20,11 @@ fn near(n: i64, size: usize) -> usize {
 
 pub(super) fn method(of: Value, name: &str, args: &[Value]) -> Res<Value> {
     match of {
+        of if name == "as_json" => Ok(Value::Json(json::write(&of, false))),
+        Value::Json(_) | Value::Record(_) => match (name, args) {
+            ("has", [Value::Text(n)]) => Ok(Value::Bool(json::has(&of, n))),
+            _ => error(format!("`{name}` does not work with this value")),
+        },
         Value::Text(s) => text(&s, name, args),
         Value::List(l) => list(l, name, args),
         Value::Map(m) => map(m, name, args),

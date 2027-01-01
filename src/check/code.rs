@@ -31,6 +31,8 @@ pub(super) enum Gives {
     #[default]
     Nothing,
     This(Type),
+    /// This type, or nothing at all.
+    Maybe(Type),
     /// All that were given so far, for code that does not say it.
     Found(Type),
 }
@@ -151,15 +153,15 @@ impl Checker<'_> {
             let v = s.iter().find(|v| v.name == name)?;
             Some((i, v.slot, v.ty.clone()))
         })?;
-        Some((self.reach(self.outer.len(), scope, slot), ty))
+        Some((self.captured(self.outer.len(), scope, slot), ty))
     }
 
     /// A branch has local values of its own, so what it uses from outside is copied in.
-    fn reach(&mut self, level: usize, scope: usize, slot: usize) -> usize {
+    fn captured(&mut self, level: usize, scope: usize, slot: usize) -> usize {
         if slot < FIRST_SLOT || level == 0 || self.outer[level - 1].start <= scope {
             return slot;
         }
-        let from = self.reach(level - 1, scope, slot);
+        let from = self.captured(level - 1, scope, slot);
         let known = self.outer[level - 1].captured.iter();
         if let Some((_, to)) = known.clone().find(|(f, _)| *f == from) {
             return *to;

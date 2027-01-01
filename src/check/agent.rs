@@ -2,7 +2,7 @@
 
 use super::fns::Todo;
 use super::whole::{self, Whole};
-use super::{AgentInfo, Checker, Place, event_type};
+use super::{AgentInfo, Checker, Place};
 use crate::ast::*;
 use crate::program::*;
 use crate::value::{Type, Value};
@@ -64,7 +64,10 @@ impl<'a> Checker<'a> {
             self.key_as(key);
             routes.push(self.route(r));
         }
-        routes.extend(w.by_default().map(whole::default_route));
+        routes.extend(
+            w.by_default(&self.event_type("Message"))
+                .map(whole::default_route),
+        );
         let role = w.roles.first().map(|(key, r)| {
             self.key_as(key);
             self.role(r)
@@ -163,7 +166,7 @@ impl<'a> Checker<'a> {
 
     fn case(&mut self, c: &ast::Case) -> program::Case {
         self.begin(Place::Case);
-        self.bind_event(&c.pattern, event_type(&c.pattern.event.text));
+        self.bind_event(&c.pattern, self.event_type(&c.pattern.event.text));
         self.condition(c.cond.as_ref());
         let skip = self.op(Op::JumpIfFalse(0));
         self.block(&c.body);
@@ -178,7 +181,7 @@ impl<'a> Checker<'a> {
     }
 
     fn on(&mut self, index: usize, o: &ast::On) -> program::On {
-        let event = event_type(&o.pattern.event.text);
+        let event = self.event_type(&o.pattern.event.text);
         self.begin(Place::Condition);
         self.bind_event(&o.pattern, event.clone());
         self.condition(o.cond.as_ref());

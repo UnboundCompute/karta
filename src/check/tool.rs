@@ -1,6 +1,7 @@
 //! Tools, `think`, and files for the AI.
 
 use super::Checker;
+use super::deeds::{Deed, From};
 use super::fns::{FnInfo, Todo, does};
 use super::words::a;
 use crate::ai::Shape;
@@ -91,6 +92,16 @@ impl<'a> Checker<'a> {
             }
         }
         Some(first)
+    }
+
+    /// A tool as an action, for the rules and `count`.
+    pub(super) fn tool_deed(&self, name: &str) -> Option<Deed> {
+        let inputs = self.tool_inputs(name)?.into_iter();
+        Some(Deed {
+            inputs: inputs.map(|(n, t)| (n, t, None)).collect(),
+            gives: Type::Unit,
+            from: From::Tool,
+        })
     }
 
     pub(super) fn tool_def(&mut self, t: &ast::Tool) -> program::Tool {

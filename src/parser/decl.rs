@@ -62,6 +62,18 @@ impl Parser {
                 let d = self.data()?;
                 file.data.push(d);
             }
+            Some("action") => {
+                let a = self.action_decl()?;
+                file.outside.actions.push(a);
+            }
+            Some("event") => {
+                let h = self.hook_decl()?;
+                file.outside.hooks.push(h);
+            }
+            Some("mcp") => {
+                let s = self.server_decl()?;
+                file.outside.servers.push(s);
+            }
             Some("forbid") => {
                 let r = self.rule()?;
                 file.forbids.push(r);
@@ -87,7 +99,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`import`, `use`, `model`, `data`, `type`, `fn`, `forbid`, `part` or `agent`",
+                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `action`, `event`, `mcp`, `forbid`, `part` or `agent`",
                 );
             }
         }
@@ -152,7 +164,7 @@ impl Parser {
     }
 
     /// A fixed length of time in milliseconds, such as `30.days`.
-    fn time(&mut self) -> Res<i64> {
+    pub(super) fn time(&mut self) -> Res<i64> {
         let span = self.span();
         let Tok::Int(n) = self.token().tok else {
             return self.unexpected("a length of time, such as `30.days`");
@@ -252,16 +264,15 @@ impl Parser {
         let span = self.span();
         let allow = self.is_word("allow");
         self.next();
-        let action = match self.word().and_then(unsupported) {
+        let mut action = match self.word().and_then(unsupported) {
             Some(_) => return self.unexpected("an action"),
             None => self.name("the name of an action")?,
         };
-        if self.is(".") {
-            let span = self.span();
-            return self.error(Diag::new(
-                span,
-                "Rules for the actions of a box are not supported yet",
-            ));
+        // `File.write`, or a tool of an MCP server.
+        if self.eat(".") {
+            let tool = self.name("the name of an action")?;
+            action.text = format!("{}.{}", action.text, tool.text);
+            action.span = action.span.to(tool.span);
         }
         let mut params = None;
         if self.eat("(") {

@@ -5,6 +5,7 @@ use super::methods::method;
 use super::parts::compare;
 use super::{Res, error};
 use crate::ast::BinOp;
+use crate::outside::{Hidden, json};
 use crate::program::Pat;
 use crate::value::Value;
 
@@ -32,6 +33,14 @@ pub(super) fn matches(p: &Pat, v: Value, f: &mut Frame) -> bool {
         }
         _ => false,
     }
+}
+
+/// A text with a secret in it is a secret too.
+pub(super) fn join(parts: Vec<Value>) -> Value {
+    if parts.iter().any(|p| matches!(p, Value::Hidden(_))) {
+        return Value::Hidden(Hidden::join(parts));
+    }
+    Value::Text(parts.iter().map(Value::show).collect())
 }
 
 pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
@@ -82,6 +91,9 @@ pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
         (Sub, V::Time(a), V::Duration(b)) => a.checked_sub(b).map(V::Time),
         (Sub, V::Time(a), V::Time(b)) => a.checked_sub(b).map(V::Duration),
         (Add, V::Text(a), V::Text(b)) => Some(V::Text(a + &b)),
+        (Add, l @ (V::Text(_) | V::Hidden(_)), r @ (V::Text(_) | V::Hidden(_))) => {
+            Some(join(vec![l, r]))
+        }
         (Add, V::List(mut a), V::List(b)) => {
             a.extend(b);
             Some(V::List(a))
@@ -100,11 +112,15 @@ pub(super) fn field(v: Value, name: &str) -> Res<Value> {
         other => other,
     };
     Ok(match (v, name) {
+        (Value::Json(j), _) => return json::field(j, name).or_else(error),
         (v @ Value::Record(_), _) => match v.field(name) {
             Some(v) => v.clone(),
+            // The one field that the record of an answer can be without.
+            None if name == "json" => return error("The answer of the service is not JSON"),
             None => return error(format!("The record has no field `{name}`")),
         },
         (Value::Person(p), "address") => Value::Text(p),
+        (Value::Person(p), "id") => Value::Id(p),
         (Value::Int(n), unit) if crate::parser::unit_ms(unit).is_some() => {
             match crate::parser::unit_ms(unit).map(|ms| n.checked_mul(ms)) {
                 Some(Some(ms)) => Value::Duration(ms),

@@ -1,8 +1,9 @@
 //! Calls by name: actions and `count`.
 
+use super::deeds::From;
 use super::fns::does;
 use super::words::plural;
-use super::{Checker, Place, action_inputs};
+use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::Span;
 use crate::program::*;
@@ -29,8 +30,11 @@ impl Checker<'_> {
     }
 
     pub(super) fn call(&mut self, span: Span, f: &Expr, args: &[Arg]) -> Type {
-        if self.as_action(f).is_some() {
-            return self.action(f, args, true);
+        if let Some(name) = self.as_action(f) {
+            return self.action(&name, f, args, true);
+        }
+        if let Some(t) = self.reach(span, f, args) {
+            return t;
         }
         match &f.kind {
             ExprKind::Field(of, name) => {
@@ -160,61 +164,17 @@ impl Checker<'_> {
         args.iter().map(|a| &a.value).collect()
     }
 
-    pub(super) fn action(&mut self, f: &Expr, args: &[Arg], read: bool) -> Type {
-        let ExprKind::Name(name) = &f.kind else {
-            return Type::Any;
-        };
-        let inputs = action_inputs(name).unwrap_or_default();
-        if !self.used.contains(name) {
-            self.unknown(f.span, name, "action");
-        }
-        if read {
-            self.notes(does::PAUSE);
-        }
-        if read && self.place == Place::Case {
-            self.wrong_hint(
-                f.span,
-                format!("A case cannot pause, so it cannot use the result of `{name}`"),
-                format!(
-                    "Write `{name}(...)` on a line of its own, or use a `work` started with `do`"
-                ),
-            );
-        } else {
-            self.changes(f.span, "ask for an action");
-        }
-        let args = self.plain(args);
-        if args.len() != inputs.len() {
-            self.input_count(f.span, name, &inputs, args.len());
-        }
-        for (i, e) in args.iter().enumerate() {
-            let (n, ty) = inputs
-                .get(i)
-                .map_or(("this", Type::Any), |(n, t)| (n, t.clone()));
-            if let ("text", ExprKind::Think(of, args)) = (n, &e.kind)
-                && of.name.text == "Stream"
-            {
-                self.think(e.span, of, args);
-                continue;
-            }
-            self.want(e, &ty, &format!("The input `{n}`"));
-        }
-        self.op(Op::Act {
-            action: name.clone(),
-            read,
-        });
-        if read {
-            Type::Action(Box::new(Type::Sent))
-        } else {
-            Type::Unit
-        }
-    }
-
     fn count(&mut self, span: Span, args: &[Arg]) -> Type {
         self.notes(does::DATA);
         if let Place::Plain(what) = self.place {
             self.wrong(span, format!("{what} cannot use `count`"));
         }
-        let action = match args.first().map(|a| (&a.name, &a.value.kind)) {
+        if self.place == Place::Outside {
+            self.wrong(span, "The code of an action cannot use `count`");
+        }
+        let first = args.first().filter(|a| a.name.is_none()).map(|a| &a.value);
+        let action = match first.map(|e| (self.as_action(e), &e.kind)) {
+            Some((Some(n), _)) => n,
             Some((None, ExprKind::Name(n))) => n.clone(),
             _ => {
                 return self.wrong_hint(
@@ -224,7 +184,7 @@ impl Checker<'_> {
                 );
             }
         };
-        let Some(inputs) = action_inputs(&action).filter(|_| self.used.contains(&action)) else {
+        let Some(deed) = self.deed(&action).or_else(|| self.tool_deed(&action)) else {
             self.op(Op::Const(Value::Int(0)));
             return self.unknown(args[0].value.span, &action, "action");
         };
@@ -243,7 +203,12 @@ impl Checker<'_> {
                 self.wrong(n.span, format!("`{}` is given twice", n.text));
             } else if n.text == "in" {
                 window = Some(&arg.value);
-            } else if let Some((_, ty)) = inputs.iter().find(|(i, _)| *i == n.text) {
+            } else if deed.from == From::Server {
+                let t = self.value(&arg.value);
+                self.json_able(&t, arg.value.span);
+                self.op(Op::Method("as_json".into(), 0));
+                names.push(n.text.clone());
+            } else if let Some((_, ty, _)) = deed.inputs.iter().find(|(i, _, _)| *i == n.text) {
                 self.want(&arg.value, ty, &format!("The input `{}`", n.text));
                 names.push(n.text.clone());
             } else {

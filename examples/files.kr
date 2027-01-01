@@ -1,0 +1,21 @@
+// Works with files, commands and the tools of an MCP server.
+// It needs a folder called `notes` beside it, and Node for the server.
+use chat { Message, send }
+keep history 30.days
+
+mcp Files = mcp("npx -y @modelcontextprotocol/server-filesystem notes")
+
+agent Notes(you: Person) {
+  starts and receives Message(m) if m.from == you
+  allow send(to, _) if to == you
+  allow File.write(path, _) if path == "notes/last.txt"
+  allow run(command) if command == "date"
+  allow Files.read_text_file
+
+  on Message(m) as note {
+    let today = run("date", timeout: 5.seconds)?
+    File.write("notes/last.txt", "{today.text}{m.text}")?
+    let back = Files.read_text_file(path: "notes/last.txt")?
+    send(you, "Written down: {back.text}")
+  }
+}

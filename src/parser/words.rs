@@ -8,8 +8,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("whenever", "`whenever` rules are"),
     ("every", "`every` rules are"),
     ("adapter", "Adapters written in Karta are"),
-    ("event", "Declaring your own events is"),
-    ("action", "Declaring your own actions is"),
     ("trusted", "Trust labels are"),
     ("deadline", "Deadlines are"),
     ("box", "Boxes are"),
@@ -48,6 +46,7 @@ pub fn reserved(word: &str) -> bool {
         "report", "think", "role", "starts", "receives", "count", "now", "file", "true", "false",
         "and", "or", "not", "in", "is", "Context", "Some", "None", "all", "part", "parts",
         "import", "type", "fn", "parallel", "while", "break", "continue", "fail", "try", "except",
+        "action", "event", "mcp",
     ];
     WORDS.contains(&word)
         || UNSUPPORTED
@@ -57,7 +56,7 @@ pub fn reserved(word: &str) -> bool {
 
 pub const TOP_WORDS: &[&str] = &[
     "use", "keep", "model", "agent", "data", "forbid", "allow", "event", "action", "judge", "goal",
-    "part", "import", "adapter", "type", "fn", "whenever", "every", "budget", "trusted",
+    "part", "import", "adapter", "type", "fn", "whenever", "every", "budget", "trusted", "mcp",
 ];
 pub(super) const AGENT_WORDS: &[&str] = &[
     "starts", "receives", "role", "data", "allow", "forbid", "case", "on", "work", "judge", "goal",

@@ -9,6 +9,10 @@
 //! The compiled program is saved too, named by its hash. Work that started on an older
 //! version finds the same instructions at the same places when it goes on.
 
+mod outside;
+
+pub use outside::*;
+
 use crate::ai::Shape;
 use crate::ast::{BinOp, Policy, RouteKind};
 use crate::value::{Type, Value};
@@ -94,6 +98,15 @@ pub enum Op {
     Act {
         action: String,
         read: bool,
+        /// The names of its inputs. `None` for the `send` of the built-in chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inputs: Option<Vec<String>>,
+    },
+    /// Reaches another service from inside the code of an action. An empty name marks an
+    /// input without one.
+    Reach {
+        what: String,
+        names: Vec<String>,
     },
     Think,
     Ask(Box<Ask>),
@@ -205,6 +218,9 @@ pub struct Program {
     /// Every function, also those of agents. Code calls them by their place in this list.
     #[serde(default)]
     pub fns: Vec<Fun>,
+    /// Left out when empty, so that programs saved by older versions keep their hash.
+    #[serde(default, skip_serializing_if = "Outside::is_empty")]
+    pub outside: Outside,
 }
 
 /// A function. Its inputs are the local values from `FIRST_SLOT` on. The key and the start
@@ -255,6 +271,9 @@ pub struct Rule {
     pub action: String,
     /// Where each input goes. `None` for `_`.
     pub inputs: Vec<Option<usize>>,
+    /// For a tool of an MCP server, whose inputs have names and no fixed order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
     pub cond: Code,
     pub text: String,
     pub line: usize,

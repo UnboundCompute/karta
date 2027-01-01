@@ -68,7 +68,10 @@ impl Checker<'_> {
                 }
                 ArmBody::Block(b) => {
                     if self.lambda > 0
-                        || !matches!(self.place, Place::Case | Place::Work | Place::Fn)
+                        || !matches!(
+                            self.place,
+                            Place::Case | Place::Work | Place::Fn | Place::Outside
+                        )
                     {
                         self.wrong(arm.span, "A condition cannot hold a block of code");
                     }

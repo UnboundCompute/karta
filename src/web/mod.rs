@@ -23,6 +23,7 @@
 //! is then closed, which leaves little to get wrong. `httparse` reads the first lines.
 
 mod answer;
+mod hook;
 mod request;
 
 use std::collections::BTreeMap;
@@ -39,7 +40,9 @@ use crate::adapters::lock;
 use crate::settings::Settings;
 use crate::store;
 use crate::webchat::WebChat;
-use request::{Timed, read_request};
+use answer::{Answer, refuse};
+pub use hook::Hooks;
+use request::{MAX_BODY, Request, Timed, read_request};
 
 const SAFETY: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
 style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
@@ -51,6 +54,11 @@ Cross-Origin-Resource-Policy: same-origin\r\n\
 Cross-Origin-Opener-Policy: same-origin\r\n\
 Cache-Control: no-store\r\n\
 Connection: close\r\n";
+
+/// Is this a path of the page itself?
+pub fn is_taken(path: &str) -> bool {
+    path.starts_with("/api/") || ["/app.css", "/app.js", "/icon.svg"].contains(&path)
+}
 
 /// What the page shows about the program.
 pub struct About {
@@ -88,6 +96,7 @@ pub fn serve(
     chat: Arc<WebChat>,
     engine_file: &Path,
     about: About,
+    hooks: Option<Hooks>,
 ) -> Result<String, String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let mut random = [0; 32];
@@ -96,18 +105,71 @@ pub fn serve(
     if port == 80 {
         hosts.extend(["127.0.0.1".into(), "localhost".into()]);
     }
-    let site = Arc::new(Site {
+    let settings = about.settings.clone();
+    let site = Site {
         chat,
         engine: Mutex::new(store::read_only(engine_file).map_err(|e| e.to_string())?),
         about,
         token: hex(&random),
         hosts,
-    });
+    };
+    let all = Served {
+        settings,
+        site: Some(site),
+        hooks,
+    };
+    spawn(listener, all)?;
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+/// Serves only webhooks, without the page.
+pub fn serve_hooks(
+    listener: TcpListener,
+    hooks: Hooks,
+    settings: Arc<Settings>,
+) -> Result<(), String> {
+    let all = Served {
+        settings,
+        site: None,
+        hooks: Some(hooks),
+    };
+    spawn(listener, all)
+}
+
+fn spawn(listener: TcpListener, all: Served) -> Result<(), String> {
     std::thread::Builder::new()
         .name("karta page".into())
-        .spawn(move || accept(&listener, &site))
+        .spawn(move || accept(&listener, &Arc::new(all)))
         .map_err(|e| e.to_string())?;
-    Ok(format!("http://127.0.0.1:{port}/"))
+    Ok(())
+}
+
+/// Everything on one port.
+struct Served {
+    settings: Arc<Settings>,
+    site: Option<Site>,
+    hooks: Option<Hooks>,
+}
+
+impl Served {
+    fn max_body(&self, r: &Request) -> usize {
+        match self.hooks.as_ref().and_then(|h| h.find(&r.path)) {
+            Some(_) => hook::MAX_BODY,
+            None => MAX_BODY,
+        }
+    }
+
+    fn answer(&self, r: &Request) -> Result<Answer, Answer> {
+        if let Some(hooks) = &self.hooks
+            && let Some(hook) = hooks.find(&r.path)
+        {
+            return hooks.answer(hook, r);
+        }
+        match &self.site {
+            Some(site) => site.answer(r),
+            None => Err(refuse(404, "There is nothing here")),
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -116,7 +178,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// When all places are taken, the connection that has been open longest is closed. A normal
 /// request takes a moment, so that one is slow or broken, and nobody has to wait for it.
-fn accept(listener: &TcpListener, site: &Arc<Site>) {
+fn accept(listener: &TcpListener, site: &Arc<Served>) {
     let open: Arc<Mutex<BTreeMap<u64, TcpStream>>> = Arc::default();
     for number in 0.. {
         let Ok((stream, _)) = listener.accept() else {
@@ -129,7 +191,7 @@ fn accept(listener: &TcpListener, site: &Arc<Site>) {
         };
         {
             let mut open = lock(&open);
-            if open.len() >= site.about.settings.web_connections
+            if open.len() >= site.settings.web_connections
                 && let Some((_, oldest)) = open.pop_first()
             {
                 let _ = oldest.shutdown(Shutdown::Both);
@@ -148,11 +210,11 @@ fn accept(listener: &TcpListener, site: &Arc<Site>) {
     }
 }
 
-fn talk(stream: TcpStream, site: &Site) -> io::Result<()> {
+fn talk(stream: TcpStream, site: &Served) -> io::Result<()> {
     // For reading a whole request, and again for writing the whole answer.
-    let within = site.about.settings.web_timeout;
+    let within = site.settings.web_timeout;
     let mut stream = Timed(stream, Instant::now() + within);
-    let answer = match read_request(&mut stream)? {
+    let answer = match read_request(&mut stream, |r| site.max_body(r))? {
         Ok(request) => site.answer(&request).unwrap_or_else(|no| no),
         Err(no) => no,
     };

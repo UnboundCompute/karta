@@ -58,6 +58,9 @@ impl Checker<'_> {
                     "Put it in a `work`, and start that with `do`",
                 );
             }
+            Place::Outside => {
+                self.wrong(span, format!("The code of an action cannot use `{what}`"));
+            }
             _ => {
                 self.wrong(span, format!("A condition cannot use `{what}`"));
             }
@@ -66,7 +69,9 @@ impl Checker<'_> {
 
     pub(super) fn changes(&mut self, span: Span, what: &str) {
         self.notes(does::CHANGE);
-        if !matches!(self.place, Place::Case | Place::Work | Place::Fn) {
+        if self.place == Place::Outside {
+            self.wrong(span, format!("The code of an action cannot {what}"));
+        } else if !matches!(self.place, Place::Case | Place::Work | Place::Fn) {
             self.wrong(span, format!("A condition cannot {what}"));
         }
     }
@@ -110,6 +115,7 @@ impl Checker<'_> {
                     self.op(Op::Const(Value::Text(s.clone())));
                     return Type::Text;
                 }
+                let mut secret = false;
                 for p in parts {
                     match p {
                         Piece::Plain(s) => {
@@ -117,12 +123,14 @@ impl Checker<'_> {
                         }
                         Piece::Value(v) => {
                             let t = self.expr(v);
+                            secret |= t == Type::Secret;
                             self.showable(&t, v.span);
                         }
                     }
                 }
                 self.op(Op::Join(parts.len()));
-                Type::Text
+                // A text with a secret in it is a secret too.
+                if secret { Type::Secret } else { Type::Text }
             }
             ExprKind::Name(n) => self.name(n, e.span),
             ExprKind::List(items) => {
@@ -347,6 +355,7 @@ impl Checker<'_> {
         let n = name.text.as_str();
         match (&t, n) {
             (Type::Any, _) => return Type::Any,
+            (Type::Json, _) => return self.json_field(name),
             (Type::Record(_, fields), _) => {
                 if let Some((_, ty)) = fields.iter().find(|(f, _)| f == n) {
                     return ty.clone();
@@ -363,6 +372,7 @@ impl Checker<'_> {
                 );
             }
             (Type::Person, "address") => return Type::Text,
+            (Type::Person, "id") => return Type::Id,
             (Type::Int, _) if unit_ms(n).is_some() => return Type::Duration,
             _ => {}
         }

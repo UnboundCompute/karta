@@ -145,5 +145,9 @@ impl File {
         self.types.extend(other.types);
         self.fns.extend(other.fns);
         self.parts.extend(other.parts);
+        let outside = other.outside;
+        self.outside.actions.extend(outside.actions);
+        self.outside.hooks.extend(outside.hooks);
+        self.outside.servers.extend(outside.servers);
     }
 }

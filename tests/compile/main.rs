@@ -7,6 +7,7 @@ mod common;
 mod config;
 mod mistakes;
 mod models;
+mod outside;
 mod roles;
 mod texts;
 mod tools;

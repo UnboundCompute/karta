@@ -46,6 +46,7 @@ impl Checker<'_> {
             "Time" => Type::Time,
             "Person" => Type::Person,
             "Id" => Type::Id,
+            "Json" => Type::Json,
             "Money" => return self.wrong(t.name.span, "Money is not supported yet"),
             "Image" => Type::Image,
             "File" => Type::File,
@@ -66,7 +67,7 @@ impl Checker<'_> {
                 return self.wrong_hint(
                     t.name.span,
                     format!("There is no type `{other}`"),
-                    "The types are Text, Int, Decimal, Bool, Duration, Time, Person, Id, Image, File, List, Map, Option and your own with `type`",
+                    "The types are Text, Int, Decimal, Bool, Duration, Time, Person, Id, Json, Image, File, List, Map, Option and your own with `type`",
                 );
             }
         };
@@ -123,6 +124,12 @@ impl Checker<'_> {
         self.notes(does::DATA);
         if let Place::Plain(what) = self.place {
             self.wrong(span, format!("{what} cannot read data yet"));
+        } else if self.place == Place::Outside {
+            self.wrong_hint(
+                span,
+                "The code of an action cannot use data",
+                "Give the action what it needs as an input",
+            );
         }
     }
 

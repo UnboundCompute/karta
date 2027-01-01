@@ -7,6 +7,7 @@ use rust_decimal::Decimal;
 use super::values::binary;
 use super::{MAX_PARTS, Res, error, weigh};
 use crate::ast::BinOp;
+use crate::outside::json;
 use crate::value::Value;
 
 /// A place counted from 0, if there is one.
@@ -38,6 +39,7 @@ pub(super) fn index(of: &Value, at: &Value) -> Res<Value> {
             let c = s.chars().nth(place(at, size)?);
             Ok(Value::Text(c.into_iter().collect()))
         }
+        Value::Json(_) | Value::Record(_) => json::index(of.clone(), at).or_else(error),
         _ => error("`[ ]` needs a list, a map or a text"),
     }
 }

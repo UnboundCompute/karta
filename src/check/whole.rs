@@ -1,6 +1,6 @@
 //! An agent together with the parts it is made of.
 
-use super::{Checker, event_type};
+use super::Checker;
 use crate::ast::{self, *};
 use crate::diag::Span;
 use crate::program::{self, Code, FIRST_SLOT, KEY_SLOT, Op};
@@ -45,9 +45,12 @@ impl<'a> Whole<'a> {
     }
 
     /// Without a `receives` line, an agent for a person gets that person's messages.
-    pub fn by_default(&self) -> Option<RouteKind> {
+    /// `event` is what the program knows as a `Message`.
+    pub fn by_default(&self, event: &Type) -> Option<RouteKind> {
+        let from = |t: &Type| matches!(t, Type::Record(_, f) if f.iter().any(|(n, t)| n == "from" && *t == Type::Person));
         let own = |r: &ast::Route| r.kind != RouteKind::StartsOn;
         if self.decl.key.1.name.text != "Person"
+            || !from(event)
             || self.routes.iter().any(|(_, r)| own(r))
             || !self.patterns().any(|p| p.event.text == "Message")
         {
@@ -152,7 +155,8 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let message = w.by_default().is_some();
+        let event = self.event_type("Message");
+        let message = w.by_default(&event).is_some();
         for p in w.patterns() {
             let e = &p.event;
             let taken = |(_, r): &(_, &ast::Route)| r.pattern.event.text == e.text;
@@ -174,7 +178,7 @@ impl<'a> Checker<'a> {
         match (starts.next(), starts.next()) {
             (Some(r), None) if r.kind == RouteKind::StartsOn => {
                 let name = r.pattern.bind.clone()?;
-                Some((name, event_type(&r.pattern.event.text)))
+                Some((name, self.event_type(&r.pattern.event.text)))
             }
             _ => None,
         }
@@ -182,12 +186,15 @@ impl<'a> Checker<'a> {
 
     /// Checks that no two agents could receive the same event, as one event goes to one.
     pub(super) fn overlaps(&mut self, agents: &[Whole]) {
+        let event = self.event_type("Message");
         let all: Vec<Vec<(&str, Option<&ast::Route>, Span)>> = agents
             .iter()
             .map(|w| {
                 let own = w.routes.iter();
                 let own = own.map(|(_, r)| (r.pattern.event.text.as_str(), Some(*r), r.span));
-                let more = w.by_default().map(|_| ("Message", None, w.decl.name.span));
+                let more = w
+                    .by_default(&event)
+                    .map(|_| ("Message", None, w.decl.name.span));
                 own.chain(more).collect()
             })
             .collect();

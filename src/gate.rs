@@ -76,9 +76,15 @@ impl Asked<'_> {
             (Value::Unit, Value::Unit)
         };
         let mut frame = Frame::new(rule.cond.slots, key, start);
-        for (slot, (_, v)) in rule.inputs.iter().zip(self.inputs) {
+        for (i, slot) in rule.inputs.iter().enumerate() {
+            let given = match rule.names.get(i) {
+                Some(name) => self.inputs.iter().find(|(n, _)| n == name),
+                None => self.inputs.get(i),
+            };
             if let Some(slot) = slot {
-                frame.set(*slot, v.clone());
+                // A tool may have been asked without this input.
+                let none = Value::Json(serde_json::Value::Null);
+                frame.set(*slot, given.map_or(none, |(_, v)| v.clone()));
             }
         }
         let result = turn.test(&rule.cond, &mut frame);
@@ -249,12 +255,7 @@ pub fn check(
             break;
         }
     }
-    // Without any `allow` a tool is free to use.
-    let is_tool = program
-        .agent(kind)
-        .is_some_and(|a| a.tools.iter().any(|t| t.name == action));
-    let limited = own.iter().any(|r| r.allow && r.action == action);
-    if !allowed && (limited || !is_tool) {
+    if !allowed {
         return Ok(Some(Value::variant("Rule", None)));
     }
     let bans = own

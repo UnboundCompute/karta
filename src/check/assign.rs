@@ -1,6 +1,7 @@
 //! Changing a variable or something inside it.
 
 use super::Checker;
+use super::reach::is_headers;
 use super::words::{a, capital};
 use crate::ast::*;
 use crate::program::*;
@@ -113,6 +114,17 @@ impl Checker<'_> {
             Type::List(t) => (Type::Int, (**t).clone()),
             Type::Map(k, v) => ((**k).clone(), (**v).clone()),
             Type::Text => (Type::Int, Type::Text),
+            Type::Json => return self.json_index(at),
+            t if is_headers(t) => (Type::Text, Type::Text),
+            Type::Option(_) | Type::Action(_) | Type::Think(_) => {
+                self.expr(at);
+                let any = self.wrong_hint(
+                    at.span,
+                    format!("`[ ]` does not work on {}", a(of)),
+                    "It may be missing. Use `?` or `match` first",
+                );
+                return (any, Type::Any);
+            }
             _ => {
                 self.expr(at);
                 let message = format!("`[ ]` does not work on {}", a(of));
@@ -126,6 +138,16 @@ impl Checker<'_> {
             self.wrong(at.span, message);
         }
         (if key == Type::Any { t } else { key }, item)
+    }
+
+    /// A JSON value is a list or an object, which only its service knows.
+    fn json_index(&mut self, at: &Expr) -> (Type, Type) {
+        let t = self.value(at);
+        if !matches!(t, Type::Text | Type::Id | Type::Int | Type::Any) {
+            let message = format!("This must be a name or a number, not {}", a(&t));
+            self.wrong(at.span, message);
+        }
+        (t, Type::Json)
     }
 }
 

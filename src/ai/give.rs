@@ -14,15 +14,20 @@ pub fn give(v: &Value) -> String {
     }
 }
 
+/// A number, or a text if JSON would change it.
+pub fn number(d: &rust_decimal::Decimal) -> Json {
+    match d.to_string().parse::<f64>() {
+        Ok(n) if n.to_string() == d.normalize().to_string() => json!(n),
+        _ => json!(d.to_string()),
+    }
+}
+
 fn plain(v: &Value) -> Json {
     match v {
         Value::Unit => Json::Null,
         Value::Int(n) => json!(n),
         Value::Bool(b) => json!(b),
-        Value::Decimal(d) => match d.to_string().parse::<f64>() {
-            Ok(n) if n.to_string() == d.normalize().to_string() => json!(n),
-            _ => json!(d.to_string()),
-        },
+        Value::Decimal(d) => number(d),
         Value::Map(all) => {
             let one = |(k, v): &(Value, Value)| (k.show(), plain(v));
             Json::Object(all.iter().map(one).collect())

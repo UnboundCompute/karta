@@ -1,6 +1,5 @@
 //! Code that runs for long is moved aside and does not hold up others.
 
-
 use karta::adapters::Incoming;
 
 use crate::common::*;

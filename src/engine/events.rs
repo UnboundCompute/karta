@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rusqlite::{OptionalExtension, params};
 
 use super::{Engine, Res};
-use crate::adapters::Incoming;
+use crate::adapters::Happened;
 use crate::ast::Policy;
 use crate::program::{FIRST_SLOT, Program};
 use crate::store::{EngineError, Fault, json, next_turn, unjson, write_report};
@@ -31,20 +31,16 @@ pub(super) struct Event {
 }
 
 impl Engine {
-    pub(super) fn save_event(&self, e: &Incoming) -> Res<bool> {
-        let payload = json(&Value::Record(vec![
-            ("id".into(), Value::Id(e.id.clone())),
-            ("from".into(), Value::Person(e.from.clone())),
-            ("text".into(), Value::Text(e.text.clone())),
-        ]));
+    pub(super) fn save_event(&self, e: &Happened) -> Res<bool> {
+        let payload = json(&e.payload);
         self.write("an event", |desk| {
             let n = desk
                 .tx
                 .prepare_cached(
                     "INSERT OR IGNORE INTO events (id, kind, sender, payload, at, stage)
-                     VALUES (?1, 'Message', ?2, ?3, ?4, 'new')",
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'new')",
                 )?
-                .execute(params![e.id, e.from, payload, desk.now])?;
+                .execute(params![e.id, e.kind, e.sender, payload, desk.now])?;
             if n == 0 {
                 let old: String = desk
                     .tx

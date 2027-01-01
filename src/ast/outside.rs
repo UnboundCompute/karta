@@ -1,0 +1,64 @@
+//! What reaches other services: actions, events from webhooks and MCP servers.
+
+use super::{Arg, Block, Expr, Name, TypeName};
+use crate::diag::Span;
+
+#[derive(Debug, Default)]
+pub struct Outside {
+    pub actions: Vec<ActionDecl>,
+    pub hooks: Vec<HookDecl>,
+    pub servers: Vec<ServerDecl>,
+}
+
+/// `action NAME(inputs) -> T within TIME keyed { ... } undo { ... }`.
+#[derive(Debug)]
+pub struct ActionDecl {
+    pub name: Name,
+    pub inputs: Vec<(Name, TypeName)>,
+    pub gives: Option<TypeName>,
+    pub within: Option<i64>,
+    pub retry: RetryDecl,
+    pub code: Block,
+    pub undo: Option<Block>,
+    pub span: Span,
+}
+
+/// What may be done after a result was lost.
+#[derive(Debug, Default)]
+pub enum RetryDecl {
+    #[default]
+    Never,
+    Repeatable,
+    Keyed,
+    Check(Block, Span),
+}
+
+/// `event NAME(fields) from webhook "/path" signed hmac("Header", secret("KEY")) { ... }`.
+#[derive(Debug)]
+pub struct HookDecl {
+    pub name: Name,
+    pub fields: Vec<(Name, TypeName)>,
+    pub path: (String, Span),
+    /// The name of the header, and the key.
+    pub signed: Option<(String, Expr)>,
+    pub code: Block,
+    pub span: Span,
+}
+
+/// `mcp NAME = mcp("command")`.
+#[derive(Debug)]
+pub struct ServerDecl {
+    pub name: Name,
+    pub args: Vec<Arg>,
+    pub span: Span,
+}
+
+impl Outside {
+    /// Names that the whole program shares.
+    pub fn names(&self) -> impl Iterator<Item = &Name> {
+        let actions = self.actions.iter().map(|a| &a.name);
+        let hooks = self.hooks.iter().map(|h| &h.name);
+        let servers = self.servers.iter().map(|s| &s.name);
+        actions.chain(hooks).chain(servers)
+    }
+}

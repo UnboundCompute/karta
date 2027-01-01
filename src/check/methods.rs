@@ -52,6 +52,8 @@ fn with_inputs(of: &Type, name: &str) -> Option<(Vec<Type>, Type)> {
         (T::Map(k, _), "has" | "contains") => (vec![(**k).clone()], T::Bool),
         (T::Map(k, v), "get") => (vec![(**k).clone()], T::Option(v.clone())),
         (T::Map(k, _), "without") => (vec![(**k).clone()], of.clone()),
+        (T::Json, "has") => (vec![T::Text], T::Bool),
+        (T::Record(h, _), "has") if h == "Headers" => (vec![T::Text], T::Bool),
         (T::Option(t), "or") => (vec![(**t).clone()], (**t).clone()),
         (T::Decimal, "round") => (vec![T::Int], T::Decimal),
         _ => return None,
@@ -167,6 +169,9 @@ impl Checker<'_> {
             }
             Type::Map(..) => {
                 "A map has size, is_empty, keys, values, has, get and without. Set a value with `map[key] = value`"
+            }
+            Type::Json => {
+                "A JSON value has `has`, and the fields id, text, int, bool, list, size and is_null"
             }
             Type::Option(_) => "It may be missing. Use `?`, `.or(...)` or `match` first",
             _ => "Check the name",

@@ -3,6 +3,7 @@
 
 use crate::ai::Shape;
 use crate::diag::clean;
+use crate::value::Value;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use std::collections::HashSet;
@@ -18,6 +19,31 @@ pub struct Incoming {
     pub id: String,
     pub from: String,
     pub text: String,
+}
+
+/// An event of any kind, as it is saved.
+#[derive(Clone, Debug)]
+pub struct Happened {
+    pub id: String,
+    pub kind: String,
+    /// The person it comes from, or else the service.
+    pub sender: String,
+    pub payload: Value,
+}
+
+impl From<Incoming> for Happened {
+    fn from(e: Incoming) -> Happened {
+        Happened {
+            payload: Value::Record(vec![
+                ("id".into(), Value::Id(e.id.clone())),
+                ("from".into(), Value::Person(e.from.clone())),
+                ("text".into(), Value::Text(e.text)),
+            ]),
+            id: e.id,
+            kind: "Message".into(),
+            sender: e.from,
+        }
+    }
 }
 
 /// The exact bytes and key of one action. Both stay the same however often it is sent.

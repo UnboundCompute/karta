@@ -9,6 +9,7 @@ mod assign;
 mod call;
 mod code;
 mod data;
+mod deeds;
 mod expr;
 mod flow;
 mod fns;
@@ -17,7 +18,9 @@ mod methods;
 mod model;
 mod names;
 mod operators;
+mod outside;
 mod parallel;
+mod reach;
 mod rules;
 mod stmt;
 mod tool;
@@ -51,16 +54,6 @@ pub fn event_fields(event: &str) -> Option<Vec<(&'static str, Type)>> {
 }
 pub fn action_inputs(action: &str) -> Option<Vec<(&'static str, Type)>> {
     (action == "send").then(|| vec![("to", Type::Person), ("text", Type::Text)])
-}
-
-fn event_type(event: &str) -> Type {
-    match event_fields(event) {
-        Some(fs) => Type::Record(
-            event.into(),
-            fs.into_iter().map(|(n, t)| (n.into(), t)).collect(),
-        ),
-        None => Type::Any,
-    }
 }
 
 /// Builds a program from source text. Role files are looked up from `folder`.
@@ -110,6 +103,7 @@ fn compile_here(source: &Source, folder: &Path, settings: &Settings) -> Result<P
         calls: Vec::new(),
         flow: Flow::default(),
         outer: Vec::new(),
+        known: outside::Known::default(),
     };
     let mut program = c.file(&loaded.file);
     program.name.clone_from(&source.name);
@@ -136,6 +130,8 @@ enum Place {
     Work,
     /// The body of a function. What it does is checked where it is called.
     Fn,
+    /// The code of an action or a webhook. It reaches other services and nothing else.
+    Outside,
 }
 
 struct Var {
@@ -187,6 +183,7 @@ struct Checker<'a> {
     flow: Flow,
     /// Code around the body of a `parallel for` that is being built.
     outer: Vec<Outer>,
+    known: outside::Known,
 }
 
 impl<'a> Checker<'a> {
@@ -226,6 +223,7 @@ impl<'a> Checker<'a> {
         names.extend(file.parts.iter().map(|p| &p.name));
         names.extend(file.types.iter().map(|t| &t.name));
         names.extend(file.fns.iter().map(|f| &f.name));
+        names.extend(file.outside.names());
         let shared: Vec<&str> = file
             .data
             .iter()
@@ -248,7 +246,8 @@ impl<'a> Checker<'a> {
                 .chain(file.agents.iter().map(|a| &a.name))
                 .chain(file.parts.iter().map(|p| &p.name))
                 .chain(file.types.iter().map(|t| &t.name))
-                .chain(file.fns.iter().map(|f| &f.name)),
+                .chain(file.fns.iter().map(|f| &f.name))
+                .chain(file.outside.names()),
         );
         let models = file.models.iter().filter_map(|m| self.model(m)).collect();
         for m in file.agents.iter().filter_map(|a| a.model.as_ref()) {
@@ -291,6 +290,7 @@ impl<'a> Checker<'a> {
                 self.add_type(name, Decl::Data(d));
             }
         }
+        self.known(&file.outside);
         let names: Vec<&str> = file.agents.iter().map(|a| a.name.text.as_str()).collect();
         for d in &file.data {
             self.data_def(d, None, &names);
@@ -307,6 +307,7 @@ impl<'a> Checker<'a> {
         for t in &shared {
             self.compile_fn(t);
         }
+        let outside = self.outside(&file.outside);
         let forbids = file.forbids.iter().map(|r| self.rule(r)).collect();
         let defs = agents
             .iter()
@@ -325,6 +326,7 @@ impl<'a> Checker<'a> {
             data: std::mem::take(&mut self.data),
             forbids,
             agents: defs,
+            outside,
             fns: std::mem::take(&mut self.fns)
                 .into_iter()
                 .map(|f| Fun {
@@ -348,8 +350,10 @@ impl<'a> Checker<'a> {
     }
 
     fn uses(&mut self, file: &File) {
-        self.used
-            .extend(["Message".to_string(), "send".to_string()]);
+        // A program may bring its own channel in place of the built-in one.
+        let own: Vec<&str> = file.outside.names().map(|n| n.text.as_str()).collect();
+        let chat = ["Message", "send"].into_iter().filter(|n| !own.contains(n));
+        self.used.extend(chat.map(String::from));
         let mut seen = BTreeSet::new();
         for (module, names) in &file.uses {
             if module.text != "chat" {

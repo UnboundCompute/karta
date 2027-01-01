@@ -24,6 +24,21 @@ impl Checker<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt) -> bool {
+        if self.place == Place::Outside
+            && matches!(
+                s.kind,
+                StmtKind::CancelAll
+                    | StmtKind::CancelName(_)
+                    | StmtKind::CancelSelf
+                    | StmtKind::Do { .. }
+            )
+        {
+            self.wrong(
+                s.span,
+                "The code of an action only reaches other services. It has no work",
+            );
+            return false;
+        }
         match &s.kind {
             StmtKind::Let {
                 name,
@@ -160,7 +175,10 @@ impl Checker<'_> {
     /// result.
     pub(super) fn discard(&mut self, e: &Expr) -> Type {
         let t = match &e.kind {
-            ExprKind::Call(f, args) if self.as_action(f).is_some() => self.action(f, args, false),
+            ExprKind::Call(f, args) if self.as_action(f).is_some() => {
+                let name = self.as_action(f).unwrap_or_default();
+                self.action(&name, f, args, false)
+            }
             ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, false),
             ExprKind::Think(..) => {
                 self.expr(e);
@@ -184,7 +202,14 @@ impl Checker<'_> {
             && !matches!(t, Type::Unit | Type::Any)
             && !matches!(self.code.ops.last(), Some(Op::Call { .. }))
         {
-            self.wrong(f.span, "The value this gives is not used");
+            match t {
+                Type::Action(_) => self.wrong_hint(
+                    f.span,
+                    "Nothing looks at how this ends",
+                    "Add `?` to fail with it, or use `match`",
+                ),
+                _ => self.wrong(f.span, "The value this gives is not used"),
+            };
         }
         self.op(Op::Pop);
         t

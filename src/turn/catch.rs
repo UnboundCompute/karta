@@ -67,6 +67,9 @@ impl<'a> Turn<'a> {
     pub(super) fn caught(&mut self, f: &mut Frame, why: String) -> Res<Option<End>> {
         loop {
             if let Some(m) = f.now.tries.pop() {
+                if let Some(hands) = &mut self.outside {
+                    hands.said = false;
+                }
                 self.go_back(f, m.changes)?;
                 f.now.stack.truncate(m.depth);
                 f.now.locals.truncate(m.inner);

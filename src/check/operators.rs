@@ -34,10 +34,15 @@ impl Checker<'_> {
             (lt, rt) == (&Type::Int, &Type::Decimal) || (rt, lt) == (&Type::Int, &Type::Decimal);
         if matches!(op, Eq | Ne) {
             if !numbers && !lt.fits(rt) {
-                self.wrong(
-                    span,
-                    format!("{} can never equal {}", capital(&a(lt)), a(rt)),
-                );
+                let why = format!("{} can never equal {}", capital(&a(lt)), a(rt));
+                match (lt, rt) {
+                    (Type::Json, _) | (_, Type::Json) => self.wrong_hint(
+                        span,
+                        why,
+                        "Take what you expect from it first, with .text, .id, .int or .bool",
+                    ),
+                    _ => self.wrong(span, why),
+                };
             }
             return Type::Bool;
         }
@@ -66,6 +71,7 @@ impl Checker<'_> {
             (Add | Sub, T::Time, T::Duration) => T::Time,
             (Sub, T::Time, T::Time) => T::Duration,
             (Add, T::Text, T::Text) => T::Text,
+            (Add, T::Secret | T::Text, T::Secret | T::Text) => T::Secret,
             (Add, T::List(x), T::List(y)) if x.fits(y) => lt.clone().join(rt.clone()),
             _ => {
                 let sign = match op {

@@ -4,7 +4,7 @@ use super::ask::Written;
 use super::frame::Frame;
 use super::methods::{as_list, method};
 use super::undo::Undo;
-use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, matches};
+use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, join, matches};
 use super::{End, Res, Turn, error, weigh};
 use crate::program::{Code, Each, Op};
 use crate::store::Fault;
@@ -111,8 +111,8 @@ impl<'a> Turn<'a> {
                     f.push(v);
                 }
                 Op::Join(n) => {
-                    let text: String = f.pop_many(*n)?.iter().map(Value::show).collect();
-                    let v = self.checked(Value::Text(text))?;
+                    let parts = f.pop_many(*n)?;
+                    let v = self.checked(join(parts))?;
                     f.push(v);
                 }
                 Op::Some => {
@@ -216,14 +216,26 @@ impl<'a> Turn<'a> {
                     let n = self.count(action, inputs, &values, window)?;
                     f.push(Value::Int(n));
                 }
-                Op::Act { action, read } => {
-                    let args = f.pop_many(2)?;
-                    let args = match self.written(f, action, args, *read)? {
-                        Written::Now(args) => args,
-                        Written::Ask(id) => return Ok(End::Think(id)),
-                        Written::Nothing => continue,
+                Op::Reach { what, names } => {
+                    let args = f.pop_many(names.len())?;
+                    let v = self.reach(what, names, args)?;
+                    f.push(v);
+                }
+                Op::Act {
+                    action,
+                    read,
+                    inputs,
+                } => {
+                    let args = f.pop_many(inputs.as_ref().map_or(2, Vec::len))?;
+                    let args = match inputs {
+                        Some(_) => args,
+                        None => match self.written(f, action, args, *read)? {
+                            Written::Now(args) => args,
+                            Written::Ask(id) => return Ok(End::Think(id)),
+                            Written::Nothing => continue,
+                        },
                     };
-                    let (id, blocked) = self.act(action, args, *read)?;
+                    let (id, blocked) = self.act(action, inputs.as_deref(), args, *read)?;
                     self.changed(f, Undo::Act(id));
                     match (read, blocked) {
                         (false, _) => f.push(Value::Unit),

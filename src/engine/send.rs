@@ -3,15 +3,17 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::group::After;
-use super::{Engine, MAX_OUT, MINUTE, Msg, Res, SECOND};
-use crate::adapters::{Letter, SendRequest, SendResult};
+use super::outside::Order;
+use super::{Engine, MAX_OUT, MINUTE, Res, SECOND};
+use crate::adapters::{Letter, SendRequest};
 use crate::gate;
+use crate::outside::Ran;
 use crate::store::unjson;
 use crate::value::Value;
 
 impl Engine {
     /// Sends that are out, and those that go out when the group is saved.
-    fn sends_out(&self) -> usize {
+    pub(super) fn sends_out(&self) -> usize {
         let group = self.group.borrow();
         let new = group.after.iter().filter(|a| matches!(a, After::Send(..)));
         self.sends.borrow().len() + new.count()
@@ -61,7 +63,7 @@ impl Engine {
     fn send(&self, id: i64, again: bool) -> Res<()> {
         let newest = self.newest();
         let what = if again { "a resend" } else { "a send" };
-        let out = self.write(what, |desk| -> Res<Option<(i64, i64, SendRequest)>> {
+        let out = self.write(what, |desk| -> Res<Option<(i64, Order)>> {
             let (agent, action, inputs, key, bytes, attempts, until, stop): (
                 i64,
                 String,
@@ -123,6 +125,10 @@ impl Engine {
                 }
             }
             let attempt = attempts + 1;
+            let order = match self.job(desk, id, &action, &inputs, &key, again)? {
+                Some(job) => Order::Code(Box::new(job)),
+                None => Order::Chat(SendRequest { key, bytes }, limits.send_timeout),
+            };
             desk.tx
                 .prepare_cached(
                     "UPDATE actions SET state = ?2, attempts = ?3, until = COALESCE(until, ?4),
@@ -133,45 +139,22 @@ impl Engine {
                     if again { "recovering" } else { "sending" },
                     attempt,
                     desk.now.saturating_add(limits.send_retry_for),
-                    again.then_some(desk.now + limits.send_timeout + backoff(attempt))
+                    again.then_some(desk.now.saturating_add(order.within() + backoff(attempt)))
                 ])?;
             // A place in `count` with a time lasts from the latest attempt, because that may
             // be the one that arrived.
             desk.tx
                 .prepare_cached("UPDATE places SET at = ?2 WHERE action = ?1")?
                 .execute(params![id, desk.now])?;
-            Ok(Some((
-                attempt,
-                limits.send_timeout,
-                SendRequest { key, bytes },
-            )))
+            Ok(Some((attempt, order)))
         })?;
-        if let Some((attempt, within, request)) = out {
-            self.after(After::Send(id, attempt, within, request));
+        if let Some((attempt, order)) = out {
+            self.after(After::Send(id, attempt, order));
         }
         Ok(())
     }
 
-    /// Only for a send that is saved.
-    pub(super) fn start_send(&self, id: i64, attempt: i64, within: i64, request: SendRequest) {
-        self.sends
-            .borrow_mut()
-            .insert((id, attempt), self.now() + within);
-        let (chat, back, hook) = (
-            self.options.chat.clone(),
-            self.back.clone(),
-            self.options.hook.clone(),
-        );
-        self.launch(Msg::Sent(id, attempt, SendResult::Lost), move || {
-            let hook = |what: &str| hook.iter().for_each(|h| h(what));
-            hook("before sending");
-            let result = chat.send(&request);
-            hook("after sending");
-            let _ = back.send(Msg::Sent(id, attempt, result));
-        });
-    }
-
-    pub(super) fn finish_send(&self, id: i64, attempt: i64, result: SendResult) -> Res<()> {
+    pub(super) fn finish_send(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
         self.write("the result of a send", |desk| {
             let (agent, state, attempts): (i64, String, i64) = desk
                 .tx
@@ -179,25 +162,30 @@ impl Engine {
                 .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             let open = matches!(&*state, "sending" | "recovering");
             match result {
-                SendResult::Done if open || state == "unknown" => {
-                    let done = Value::variant("Done", Some(Value::variant("Sent", None)));
+                Ran::Done(v) if open || state == "unknown" => {
+                    let done = Value::variant("Done", Some(v));
                     if !open {
                         desk.log(agent, "A send whose result was unknown did happen")?;
                     }
                     if let Some(letter) = self.letter(id)? {
                         crate::ai::said(desk, agent, &letter.to, &letter.text)?;
                     }
-                    desk.end_action(id, "done", Some(done), "")
+                    desk.end_action(id, "done", Some(done), "")?;
+                    self.can_undo(desk, id)
                 }
                 // Once a result was lost, one failure says nothing about the other attempts.
-                SendResult::Failed { why, every_attempt }
-                    if open && (every_attempt || (state == "sending" && attempts == 1)) =>
+                Ran::Failed { why, every }
+                    if open && (every || (state == "sending" && attempts == 1)) =>
                 {
                     let failed = Value::variant("Failed", Some(Value::Text(why)));
                     desk.end_action(id, "failed", Some(failed), "")
                 }
-                SendResult::Failed { .. } | SendResult::Lost if open && attempt == attempts => {
-                    desk.lose_action(id, desk.now + backoff(attempt))
+                Ran::Unsure(why) if open => {
+                    let unknown = Value::variant("Unknown", None);
+                    desk.end_action(id, "unknown", Some(unknown), &why)
+                }
+                Ran::Failed { why, .. } | Ran::Lost(why) if open && attempt == attempts => {
+                    self.lose(desk, id, desk.now + backoff(attempt), &why)
                 }
                 _ => Ok(()),
             }
@@ -218,6 +206,6 @@ impl Engine {
 }
 
 /// 1, 2, 4 seconds and so on, up to ten minutes.
-fn backoff(attempt: i64) -> i64 {
+pub(super) fn backoff(attempt: i64) -> i64 {
     (SECOND << attempt.clamp(1, 20).saturating_sub(1)).min(10 * MINUTE)
 }

@@ -21,6 +21,8 @@ pub(super) mod does {
     pub const ROLE: u8 = 16;
     pub const THINK: u8 = 32;
     pub const STOP: u8 = 64;
+    /// Uses `http` or `secret`, which only an action may.
+    pub const REACH: u8 = 128;
 }
 
 pub(super) struct FnInfo<'a> {
@@ -41,6 +43,8 @@ pub(super) struct Called {
     func: usize,
     place: Place,
     no_model: bool,
+    /// The caller is a tool.
+    tool: bool,
 }
 
 /// A function that waits for its body to be checked.
@@ -279,7 +283,13 @@ impl<'a> Checker<'a> {
             func,
             place: self.place,
             no_model: self.agent.as_ref().is_some_and(|a| !a.has_model),
+            tool: self.in_tool(),
         });
+    }
+
+    /// Whether this is the body of a tool.
+    pub(super) fn in_tool(&self) -> bool {
+        self.flow.func.is_some_and(|f| self.fns[f].tool)
     }
 
     /// Whether `e` is a call of a function, which was just built.
@@ -326,8 +336,11 @@ impl<'a> Checker<'a> {
                 );
             }
             let (place, never) = match c.place {
-                Place::Work | Place::Fn => continue,
-                Place::Case => ("A case", does::PAUSE | does::STOP),
+                Place::Fn if c.tool => ("A tool", does::REACH),
+                Place::Fn => continue,
+                Place::Work => ("A work", does::REACH),
+                Place::Case => ("A case", does::PAUSE | does::STOP | does::REACH),
+                Place::Outside => ("The code of an action", !(does::REACH | does::NOW)),
                 Place::Rule => ("A rule", !does::DATA),
                 Place::Plain(p) => (p, !0),
                 Place::Condition => ("A condition", !(does::DATA | does::NOW)),
@@ -339,12 +352,20 @@ impl<'a> Checker<'a> {
                 d if d & does::STOP != 0 => "stops the work it is in",
                 d if d & does::DATA != 0 => "reads data",
                 d if d & does::NOW != 0 => "uses `now`",
-                _ => "uses `role`",
+                d if d & does::ROLE != 0 => "uses `role`",
+                _ => "reaches a service",
+            };
+            let hint = match c.place {
+                Place::Outside => "Give the action what it needs as an input",
+                _ if does & never == does::REACH => {
+                    "Call it in the code of an `action`, and ask for that action here"
+                }
+                _ => "Call it in an `on` or a `work`",
             };
             self.wrong_hint(
                 c.span,
                 format!("{place} cannot call `{what}`, because it {reason}"),
-                "Call it in an `on` or a `work`",
+                hint,
             );
         }
     }

@@ -112,6 +112,9 @@ impl<'a> Turn<'a> {
             }
             Op::Fail => {
                 let why = f.pop()?.show();
+                if let Some(hands) = &mut self.outside {
+                    hands.said = true;
+                }
                 return error(why);
             }
             Op::TryBegin { to, inner } => self.open_try(f, *to, *inner),

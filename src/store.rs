@@ -122,6 +122,17 @@ CREATE TABLE IF NOT EXISTS actions (
 CREATE INDEX IF NOT EXISTS actions_open ON actions(state, agent)
   WHERE state IN ('asked','sending','recovering');
 CREATE INDEX IF NOT EXISTS actions_work ON actions(work);
+-- What only the actions written in Karta have, and the built-in ones that run like them.
+CREATE TABLE IF NOT EXISTS outside (
+  action INTEGER PRIMARY KEY,
+  -- the version whose code it runs
+  program TEXT NOT NULL,
+  -- ready once the action is done and can be undone. Then as for actions: asked, sending,
+  -- recovering, done, failed, unknown
+  undo TEXT, undo_key TEXT, undo_order INTEGER,
+  undo_tries INTEGER NOT NULL DEFAULT 0, undo_until INTEGER, undo_next INTEGER);
+CREATE INDEX IF NOT EXISTS outside_open ON outside(undo, undo_order)
+  WHERE undo IN ('asked','sending','recovering');
 -- Taken places of `count`. Kept apart from the actions, and only as hashes of the inputs.
 CREATE TABLE IF NOT EXISTS places (
   action INTEGER PRIMARY KEY, agent INTEGER NOT NULL, name TEXT NOT NULL,
