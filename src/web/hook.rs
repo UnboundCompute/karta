@@ -138,6 +138,11 @@ fn base64(bytes: &[u8]) -> String {
 /// JSON, or a form as an object of texts. Anything else is one text.
 fn read_body(r: &Request) -> Result<Json, Answer> {
     let kind = r.header("content-type")?.unwrap_or_default();
+    // Some services send JSON and call it a form.
+    let json = json::read(&r.body);
+    if let Some(j @ (Json::Object(_) | Json::Array(_))) = json {
+        return Ok(j);
+    }
     if kind.starts_with("application/x-www-form-urlencoded") {
         let text = String::from_utf8_lossy(&r.body);
         let pairs = text.split('&').filter(|p| !p.is_empty());
@@ -148,7 +153,7 @@ fn read_body(r: &Request) -> Result<Json, Answer> {
             })
             .collect());
     }
-    if let Some(j) = json::read(&r.body) {
+    if let Some(j) = json {
         return Ok(j);
     }
     if kind.contains("json") {
