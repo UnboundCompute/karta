@@ -1,5 +1,7 @@
 //! Plain values: patterns, operators, fields and methods.
 
+use std::cmp::Ordering;
+
 use super::frame::Frame;
 use super::{Res, error};
 use crate::ast::BinOp;
@@ -137,4 +139,20 @@ pub(super) fn method(of: Value, name: &str, args: &[Value]) -> Res<Value> {
         }
         _ => return error(format!("`{name}` does not work with this value")),
     })
+}
+
+/// The order of two values of one kind. A missing one comes first.
+pub(super) fn order(a: &Value, b: &Value) -> Ordering {
+    use Value as V;
+    match (a, b) {
+        (V::Int(a), V::Int(b)) | (V::Duration(a), V::Duration(b)) | (V::Time(a), V::Time(b)) => {
+            a.cmp(b)
+        }
+        (V::Bool(a), V::Bool(b)) => a.cmp(b),
+        (V::Text(a), V::Text(b)) | (V::Person(a), V::Person(b)) | (V::Id(a), V::Id(b)) => a.cmp(b),
+        (V::Variant(_, None), V::Variant(_, Some(_))) => Ordering::Less,
+        (V::Variant(_, Some(_)), V::Variant(_, None)) => Ordering::Greater,
+        (V::Variant(_, Some(a)), V::Variant(_, Some(b))) => order(a, b),
+        _ => Ordering::Equal,
+    }
 }

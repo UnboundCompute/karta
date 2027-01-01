@@ -3,9 +3,19 @@
 use rusqlite::OptionalExtension;
 
 use super::events::end_event;
+use super::group::After;
 use super::{Engine, HOLD_FOR, Res};
 use crate::adapters::{ModelResult, SendResult};
-use crate::store::write_report;
+use crate::records::{forget, private};
+use crate::store::{EngineError, Fault, write_report};
+
+/// An error here is not one of the program, so the engine cannot go on.
+fn ended(why: Fault) -> EngineError {
+    match why {
+        Fault::Engine(e) => e,
+        Fault::Error(why) => EngineError::Other(why),
+    }
+}
 
 impl Engine {
     pub(super) fn step_timers(&self) -> Res<bool> {
@@ -71,7 +81,40 @@ impl Engine {
                 &ModelResult::Failed("The AI took too long".into()).into(),
             )?;
         }
-        Ok(busy)
+        Ok(busy | self.step_delete()?)
+    }
+
+    /// Deletes records whose time is over, and what is left of people to forget.
+    fn step_delete(&self) -> Res<bool> {
+        let sweep = self.sweep.get();
+        let keeps = sweep.is_due(self.now());
+        if keeps {
+            let program = self.newest();
+            let next = self.write("deleted records", |desk| {
+                sweep.step(desk, &program).map_err(ended)
+            })?;
+            if !next.is_due(self.now()) {
+                self.write("old private values", |desk| -> Res<()> {
+                    Ok(private::clear(desk.tx)?)
+                })?;
+                self.after(After::Clean);
+            }
+            self.sweep.set(next);
+        }
+        let Some(person) = forget::ready(&self.conn)? else {
+            return Ok(keeps);
+        };
+        let kept = self.options.chat.forget(&person);
+        self.write("a forgotten person", |desk| -> Res<()> {
+            forget::rest(desk.tx, &person)?;
+            if let Err(why) = &kept {
+                let text = format!("The chat could not forget a person: {why}");
+                write_report(desk.tx, desk.now, "", false, &text)?;
+            }
+            Ok(())
+        })?;
+        self.after(After::Clean);
+        Ok(true)
     }
 
     pub(super) fn next_time(&self) -> Res<Option<i64>> {

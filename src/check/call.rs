@@ -51,6 +51,17 @@ impl Checker<'_> {
                     self.op(Op::Report);
                     Type::Unit
                 }
+                "forget" => {
+                    self.changes(span, "forget a person");
+                    let args = self.plain(args);
+                    if let [e] = args.as_slice() {
+                        self.want(e, &Type::Person, "The input of `forget`");
+                    } else {
+                        self.wrong(span, "`forget` takes one Person");
+                    }
+                    self.op(Op::Forget);
+                    Type::Unit
+                }
                 "Context" => {
                     let args = self.plain(args);
                     for e in &args {
@@ -149,7 +160,11 @@ impl Checker<'_> {
             let (n, ty) = inputs
                 .get(i)
                 .map_or(("this", Type::Any), |(n, t)| (n, t.clone()));
-            self.want(e, &ty, &format!("The input `{n}`"));
+            if n == "text" {
+                self.told(e);
+            } else {
+                self.want(e, &ty, &format!("The input `{n}`"));
+            }
         }
         self.op(Op::Act {
             action: name.clone(),
@@ -159,6 +174,24 @@ impl Checker<'_> {
             Type::Action(Box::new(Type::Sent))
         } else {
             Type::Unit
+        }
+    }
+
+    /// What a person is told: a text, or records, which are shown as that person may see them.
+    fn told(&mut self, e: &Expr) {
+        let t = self.value(e);
+        if let (ExprKind::Text(_), Some(last)) = (&e.kind, self.code.ops.last_mut())
+            && let Op::Join(n) = *last
+        {
+            *last = Op::Parts(n);
+        }
+        let of = match &t {
+            Type::List(t) => t,
+            t => t,
+        };
+        if !t.fits(&Type::Text) && !matches!(of, Type::Data(_)) {
+            let text = format!("The input `text` must be {}, not {}", a(&Type::Text), a(&t));
+            self.wrong(e.span, text);
         }
     }
 

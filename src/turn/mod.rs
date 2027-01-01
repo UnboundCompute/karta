@@ -8,15 +8,18 @@ mod act;
 mod data;
 mod frame;
 mod run;
+mod sight;
 mod values;
 
 pub use frame::{Frame, Question, WorkRef};
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::program::{Code, KEY_SLOT, Program, START_SLOT};
+use crate::records::table::Row;
 use crate::store::{Fault, json};
-use crate::value::Value;
+use crate::value::{RowId, Value};
 use crate::work::{Desk, Spare};
 
 const STEPS: u64 = 2_000_000;
@@ -75,6 +78,12 @@ pub struct Turn<'a> {
     pub handled: bool,
     /// Names that may have become free or have new work.
     pub touched: Vec<String>,
+    /// Records this turn has read or written, so that following one again costs nothing.
+    rows: HashMap<(String, RowId), Row>,
+    /// The person this runs for, once it was looked up.
+    viewer: Option<Option<String>>,
+    /// Inside a test or an order, where reading a field does not mean that the work knows it.
+    quiet: usize,
     steps: u64,
     since: Instant,
 }
@@ -123,6 +132,9 @@ impl<'a> Turn<'a> {
             ends: None,
             handled: false,
             touched: Vec::new(),
+            rows: HashMap::new(),
+            viewer: None,
+            quiet: 0,
             steps: 0,
             since: Instant::now(),
         }

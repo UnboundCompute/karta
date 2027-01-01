@@ -136,7 +136,7 @@ impl Parser {
     }
 
     /// A fixed length of time in milliseconds, such as `30.days`.
-    fn time(&mut self) -> Res<i64> {
+    pub(super) fn time(&mut self) -> Res<i64> {
         let span = self.span();
         let Tok::Int(n) = self.token().tok else {
             return self.unexpected("a length of time, such as `30.days`");
@@ -169,47 +169,18 @@ impl Parser {
             } else {
                 None
             };
-            Ok(TypeName { name, of })
-        })
-    }
-
-    pub(super) fn data(&mut self) -> Res<Data> {
-        self.next();
-        let name = self.name("a name for the data")?;
-        self.need("(")?;
-        let mut fields = Vec::new();
-        while !self.is(")") {
-            let n = self.name("the name of a field")?;
-            self.need(":")?;
-            let t = self.type_name()?;
-            let key = self.eat_word("key");
-            fields.push((n, t, key));
-            if !self.eat(",") {
-                break;
+            let ty = TypeName { name, of };
+            // `Text?` is short for `Option<Text>`.
+            if p.is("?") && !p.token().fresh {
+                let span = p.span();
+                p.next();
+                let text = "Option".into();
+                return Ok(TypeName {
+                    name: Name { text, span },
+                    of: Some(Box::new(ty)),
+                });
             }
-        }
-        self.need(")")?;
-        let mut writers = Vec::new();
-        if self.eat_word("writer") {
-            loop {
-                writers.push(self.name("the agent that may write this data")?);
-                if !self.eat(",") {
-                    break;
-                }
-            }
-        }
-        let mut has_keep = false;
-        if self.eat_word("keep") {
-            has_keep = true;
-            if !self.eat_word("forever") {
-                self.time()?;
-            }
-        }
-        Ok(Data {
-            name,
-            fields,
-            writers,
-            has_keep,
+            Ok(ty)
         })
     }
 

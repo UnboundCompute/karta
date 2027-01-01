@@ -52,7 +52,11 @@ impl Engine {
                 let thinks = self.thinks.borrow().values().min().copied();
                 sends.into_iter().chain(thinks).min()
             };
-            let next = next.into_iter().chain(out()).min();
+            let next = next
+                .into_iter()
+                .chain(out())
+                .chain([self.sweep.get().due])
+                .min();
             // At most a minute, because the clock of the machine may be set.
             let sleep = next.map_or(MINUTE, |t| (t - self.now()).clamp(1, MINUTE));
             match from.recv_timeout(Duration::from_millis(sleep.unsigned_abs())) {

@@ -28,12 +28,15 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, mpsc};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::adapters::{Chat, Clock, Incoming, Model, SendResult, Thought};
 use crate::program::Program;
+use crate::records::groups::Groups;
+use crate::records::keep::Sweep;
+use crate::records::shape;
 use crate::store;
-use crate::store::{EngineError, json, unjson};
+use crate::store::{EngineError, Fault, unjson};
 use crate::work::Programs;
 use group::Group;
 
@@ -62,6 +65,8 @@ pub struct Options {
     pub chat: Arc<dyn Chat>,
     pub model: Arc<dyn Model>,
     pub clock: Arc<dyn Clock>,
+    /// For `seen by`.
+    pub groups: Groups,
     /// Ask the disk itself to finish each write. Slower, and only matters if power is lost.
     pub full_sync: bool,
     pub hook: Option<Hook>,
@@ -113,6 +118,18 @@ impl Programs for Library {
     }
 }
 
+/// Why a program could not be installed.
+enum Refused {
+    Program(String),
+    Engine(EngineError),
+}
+
+impl From<EngineError> for Refused {
+    fn from(e: EngineError) -> Self {
+        Refused::Engine(e)
+    }
+}
+
 struct Engine {
     conn: Connection,
     owner: i64,
@@ -130,6 +147,8 @@ struct Engine {
     later: RefCell<VecDeque<Msg>>,
     /// Sends are waiting for events to be looked at, so no new event is saved.
     behind: Cell<bool>,
+    /// Where the deleting of old records has got to.
+    sweep: Cell<Sweep>,
 }
 
 /// Opens the file, takes it over and starts the engine.
@@ -149,6 +168,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         group: RefCell::default(),
         later: RefCell::default(),
         behind: Cell::new(false),
+        sweep: Cell::default(),
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
@@ -180,52 +200,40 @@ impl Engine {
         self.newest.borrow().1.clone()
     }
 
-    /// Makes a program the newest one. Refused if saved data has another shape.
+    /// Makes a program the newest one, and gives the saved records its form. Refused if that
+    /// would lose something.
     ///
     /// Saved by itself, because it must be saved before any step can use it.
     fn install(&self, program: Program) -> Res<Result<(), String>> {
         self.save()?;
         let hash = program.hash();
-        let refused = self.write("the program", |desk| -> Res<Option<String>> {
+        let done = self.write("the program", |desk| -> Result<(), Refused> {
             let tx = desk.tx;
-            for def in &program.data {
-                let new = json(def);
-                let old: Option<String> = tx
-                    .query_row("SELECT def FROM karta_shapes WHERE name = ?1", [&def.name], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
-                let used = || -> Res<bool> {
-                    Ok(tx.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM karta_data WHERE name = ?1)
-                             OR EXISTS (SELECT 1 FROM karta_work WHERE state IN ('queued','ready',
-                                'thinking','acting','recovering','waiting','woken'))
-                             OR EXISTS (SELECT 1 FROM karta_events WHERE stage <> 'done')",
-                        [&def.name],
-                        |r| r.get(0),
-                    )?)
-                };
-                if old.as_ref().is_some_and(|o| *o != new) && used()? {
-                    return Ok(Some(format!(
-                        "The data `{}` has changed, but there are saved records or unfinished work that use the old form. Changing saved data is not supported yet",
-                        def.name
-                    )));
-                }
-                tx.execute(
-                    "INSERT OR REPLACE INTO karta_shapes VALUES (?1, ?2)",
-                    params![def.name, new],
-                )?;
+            let lost = match shape::prepare(tx, &program, desk.now) {
+                Ok(lost) => lost,
+                Err(Fault::Error(why)) => return Err(Refused::Program(why)),
+                Err(Fault::Engine(e)) => return Err(Refused::Engine(e)),
+            };
+            if !lost.is_empty() {
+                return Err(Refused::Program(shape::refusal(&lost)));
             }
             tx.execute(
                 "INSERT OR IGNORE INTO karta_programs VALUES (?1, ?2)",
                 params![hash, program.to_json()],
-            )?;
-            Ok(None)
-        })?;
-        self.save()?;
-        if let Some(why) = refused {
-            return Ok(Err(why));
+            )
+            .map_err(EngineError::from)?;
+            Ok(())
+        });
+        match done {
+            Ok(()) => {}
+            Err(Refused::Program(why)) => {
+                self.save()?;
+                return Ok(Err(why));
+            }
+            Err(Refused::Engine(e)) => return Err(e),
         }
+        self.save()?;
+        self.sweep.set(Sweep::default());
         let program = Arc::new(program);
         self.library
             .0

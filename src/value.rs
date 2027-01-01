@@ -24,6 +24,25 @@ pub enum Value {
     /// The agent's `role` as it stands in a `Context`. Only the compiler can mark it, so a
     /// message with the same words stays a message.
     Role(String),
+    /// Points to a saved record: the name of its data, and its id.
+    Ref(String, RowId),
+}
+
+/// Tells the records of one table apart. Only a table that Karta did not make has texts here.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RowId {
+    Int(i64),
+    Text(String),
+}
+
+impl std::fmt::Display for RowId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RowId::Int(n) => write!(f, "{n}"),
+            RowId::Text(s) => write!(f, "{s}"),
+        }
+    }
 }
 
 impl Value {
@@ -112,6 +131,10 @@ impl Value {
                 }
                 Ok(())
             }
+            // Only seen when nobody looked the record up first.
+            Value::Ref(name, id) => {
+                write!(out, "{} {id}", name.rsplit('.').next().unwrap_or(name))
+            }
             Value::Variant(name, None) => write!(out, "{name}"),
             Value::Variant(name, Some(v)) => {
                 let _ = write!(out, "{name}(");
@@ -175,6 +198,8 @@ pub enum Type {
     List(Box<Type>),
     Option(Box<Type>),
     Record(String, Vec<(String, Type)>),
+    /// A record of this `data`. Holds only the name, because records can point in circles.
+    Data(String),
     /// How an action ended.
     Action(Box<Type>),
     /// How an AI call ended.
@@ -205,6 +230,7 @@ impl Type {
                     .collect();
                 format!("{{ {} }}", fs.join(", "))
             }
+            Type::Data(name) => name.rsplit('.').next().unwrap_or(name).into(),
             Type::Action(_) => "the result of an action".into(),
             Type::Think(_) => "the result of an AI call".into(),
             Type::Why => "the reason an action was blocked".into(),

@@ -71,11 +71,31 @@ CREATE TABLE IF NOT EXISTS karta_places (
   action INTEGER PRIMARY KEY, agent INTEGER NOT NULL, name TEXT NOT NULL,
   inputs TEXT NOT NULL, at INTEGER);
 CREATE INDEX IF NOT EXISTS karta_places_name ON karta_places(name, agent, at);
-CREATE TABLE IF NOT EXISTS karta_data (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, agent INTEGER NOT NULL,
-  key TEXT, row TEXT NOT NULL, work INTEGER, at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS karta_data_rows ON karta_data(name, agent, seq);
-CREATE UNIQUE INDEX IF NOT EXISTS karta_data_key ON karta_data(name, agent, key) WHERE key IS NOT NULL;
+-- Every change of a record. `old` and `new` hold the whole record.
+CREATE TABLE IF NOT EXISTS karta_changes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL,
+  -- the agent whose data it is, or 0
+  owner INTEGER NOT NULL,
+  id NOT NULL,
+  -- add, change or remove
+  kind TEXT NOT NULL, old TEXT, new TEXT,
+  agent TEXT NOT NULL, person TEXT, work INTEGER, event INTEGER, turn INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  -- the change that this one took back
+  undoes INTEGER);
+CREATE INDEX IF NOT EXISTS karta_changes_record ON karta_changes(data, id, seq);
+CREATE INDEX IF NOT EXISTS karta_changes_work ON karta_changes(work) WHERE work IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_changes_event ON karta_changes(event) WHERE event IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_changes_at ON karta_changes(data, at);
+CREATE INDEX IF NOT EXISTS karta_changes_undoes ON karta_changes(undoes) WHERE undoes IS NOT NULL;
+-- What the AI was shown in place of private values. `work` is a piece of work, or an event
+-- with a minus for what a case has read.
+CREATE TABLE IF NOT EXISTS karta_private (
+  work INTEGER NOT NULL, value TEXT NOT NULL, stand_in TEXT NOT NULL,
+  PRIMARY KEY (work, value), UNIQUE (work, stand_in)) WITHOUT ROWID;
+-- People to forget, until all their work has ended. Newer events and actions are not meant.
+CREATE TABLE IF NOT EXISTS karta_forget (
+  person TEXT PRIMARY KEY, event INTEGER NOT NULL, action INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS karta_reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, agent TEXT NOT NULL,
   -- `log` rows are for finding out what happened. Nobody needs to act on them
@@ -105,6 +125,7 @@ pub(super) fn prepare(tx: &Connection) -> Result<(), EngineError> {
         set_meta(tx, "layout", LAYOUT)?;
     }
     tx.execute_batch(SCHEMA)?;
+    crate::records::upgrade::move_records(tx)?;
     match meta(tx, "layout")? {
         None => set_meta(tx, "layout", LAYOUT)?,
         Some(LAYOUT) => {}

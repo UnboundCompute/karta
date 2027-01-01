@@ -10,6 +10,7 @@ pub(super) fn a(t: &Type) -> String {
         _ if s.starts_with("the ") => s,
         Type::Id | Type::Int => format!("an {s}"),
         Type::Option(_) => format!("an {s}"),
+        Type::Data(_) if s.starts_with(['A', 'E', 'I', 'O', 'U']) => format!("an {s}"),
         _ => format!("a {s}"),
     }
 }

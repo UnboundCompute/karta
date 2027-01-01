@@ -81,7 +81,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn find_data(&self, name: &str) -> Option<usize> {
-        let private = self.agent.as_ref().map(|a| format!("{}.{name}", a.name));
+        let agent = self.agent.as_ref().map(|a| &a.name);
+        let private = agent.or(self.within.as_ref());
+        let private = private.map(|a| format!("{a}.{name}"));
         self.data
             .iter()
             .position(|d| d.name == name || Some(&d.name) == private.as_ref())

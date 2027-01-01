@@ -105,6 +105,30 @@ impl Desk<'_> {
         Ok(names)
     }
 
+    /// Stops all open work that an event of this person began, except `me`. Gives the agents
+    /// and names that must be settled.
+    pub fn cancel_for(&self, person: &str, me: Option<i64>) -> Res<Vec<(i64, String)>> {
+        let rows: Vec<(i64, i64, String)> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT w.id, w.agent, w.name FROM karta_work w
+                 JOIN karta_events e ON e.seq = w.event
+                 WHERE e.sender = ?1 AND w.id IS NOT ?2
+                   AND (w.state IN {ACTIVE} OR w.state = 'queued')"
+            ))?
+            .query_map(params![person, me], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (id, ..) in &rows {
+            self.cancel_work(*id, Spare::default())?;
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(_, agent, name)| (agent, name))
+            .collect())
+    }
+
     fn cancel_where(
         &self,
         agent: i64,

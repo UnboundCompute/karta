@@ -5,7 +5,7 @@
 
 use crate::diag::Span;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Name {
     pub text: String,
     pub span: Span,
@@ -100,12 +100,53 @@ pub enum Role {
     },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Data {
     pub name: Name,
-    pub fields: Vec<(Name, TypeName, bool)>,
+    pub fields: Vec<Field>,
+    pub unique: Vec<Vec<Name>>,
+    pub seen: Option<Vec<SeenItem>>,
     pub writers: Vec<Name>,
-    pub has_keep: bool,
+    pub keep: Option<i64>,
+    pub outside: Option<OutsideDecl>,
+    pub fns: Vec<DataFn>,
+    /// Written on one line, with the fields in round brackets.
+    pub short: bool,
+}
+
+#[derive(Debug)]
+pub struct Field {
+    pub name: Name,
+    pub ty: TypeName,
+    pub key: bool,
+    pub private: bool,
+    pub default: Option<Expr>,
+    pub was: Option<Name>,
+}
+
+/// One part of `seen by`. Without a name it is a bare `if`.
+#[derive(Debug)]
+pub struct SeenItem {
+    pub name: Option<Name>,
+    pub cond: Option<Expr>,
+}
+
+#[derive(Debug)]
+pub struct OutsideDecl {
+    pub span: Span,
+    /// The environment variable with the address.
+    pub address: String,
+    /// `table` and `id`, with what they say.
+    pub settings: Vec<(Name, String)>,
+}
+
+/// A function on a record. It is read, but nothing can call it yet.
+#[derive(Debug)]
+pub struct DataFn {
+    pub name: Name,
+    pub params: Vec<(Name, TypeName, Option<Expr>)>,
+    pub gives: Option<TypeName>,
+    pub body: Block,
 }
 
 #[derive(Debug)]

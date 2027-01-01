@@ -8,6 +8,7 @@ use super::{Engine, Res};
 use crate::adapters::Incoming;
 use crate::ast::Policy;
 use crate::program::{FIRST_SLOT, Program};
+use crate::records::forget::forgotten;
 use crate::store::{EngineError, Fault, json, next_turn, unjson, write_report};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
@@ -40,14 +41,20 @@ impl Engine {
                 .tx
                 .prepare_cached(
                     "INSERT OR IGNORE INTO karta_events (id, kind, sender, payload, at, stage)
-                     VALUES (?1, 'Message', ?2, ?3, ?4, 'new')",
+                     SELECT ?1, 'Message', ?2, ?3, ?4, 'new'
+                     WHERE NOT EXISTS (SELECT 1 FROM karta_events WHERE id = ?5)",
                 )?
-                .execute(params![e.id, e.from, payload, desk.now])?;
+                .execute(params![e.id, e.from, payload, desk.now, forgotten(&e.id)])?;
             if n == 0 {
-                let old: String = desk
+                let old: Option<String> = desk
                     .tx
                     .prepare_cached("SELECT payload FROM karta_events WHERE id = ?1")?
-                    .query_row([&e.id], |r| r.get(0))?;
+                    .query_row([&e.id], |r| r.get(0))
+                    .optional()?;
+                let Some(old) = old else {
+                    // Its sender was forgotten, so nothing is written about it either.
+                    return Ok(false);
+                };
                 // The first one stands. Two different events with one ID mean that the
                 // service or its adapter is wrong, and someone should know.
                 let text = format!("The event {} came again and was ignored", e.id);

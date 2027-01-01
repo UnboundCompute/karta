@@ -2,10 +2,11 @@
 
 use rusqlite::params;
 
-use super::frame::Question;
+use super::frame::{Frame, Question};
 use super::{Res, Turn, error};
 use crate::adapters::Letter;
 use crate::gate;
+use crate::records::private;
 use crate::store::{Fault, json};
 use crate::value::Value;
 
@@ -60,15 +61,22 @@ impl<'a> Turn<'a> {
     /// the transaction of the turn, so two actions can never share the last place.
     pub(super) fn act(
         &mut self,
+        f: &mut Frame,
         action: &str,
         args: Vec<Value>,
         read: bool,
     ) -> Res<(i64, Option<Value>)> {
         let who = self.who()?;
-        let (to, text) = match args.as_slice() {
-            [Value::Person(to), Value::Text(text)] => (to.clone(), text.clone()),
-            _ => return error(format!("`{action}` was given something of the wrong kind")),
+        let Ok([Value::Person(to), text]) = <[Value; 2]>::try_from(args) else {
+            return error(format!("`{action}` was given something of the wrong kind"));
         };
+        // Records inside the text are shown as the one who gets it may see them.
+        let text = match self.open_for(f, text, Some(&to))? {
+            // The parts of one text.
+            Value::Context(parts) => parts.iter().map(Value::show).collect(),
+            v => v.show(),
+        };
+        let args = [Value::Person(to.clone()), Value::Text(text.clone())];
         self.spend(64 + text.len() / 16)?;
         let bytes =
             serde_json::to_vec(&Letter { to, text }).map_err(|e| Fault::Error(e.to_string()))?;
@@ -124,14 +132,22 @@ impl<'a> Turn<'a> {
         Ok((id, None))
     }
 
-    pub(super) fn think(&mut self, parts: &[Value]) -> Res<i64> {
+    pub(super) fn think(&mut self, f: &mut Frame, parts: Vec<Value>) -> Res<i64> {
         let who = self.who()?;
         let Some(work) = who.work else {
             return error("A case cannot use the AI");
         };
         let model = self.program.agent(who.kind).and_then(|a| a.model.clone());
         let mut question = Question::default();
-        question.add(parts);
+        match self.open(f, Value::Context(parts))? {
+            Value::Context(parts) => question.add(&parts),
+            other => question.add(&[other]),
+        }
+        let hide = |text: &str| private::hide(self.desk.tx, work, text);
+        question.role = hide(&question.role)?;
+        for part in &mut question.parts {
+            *part = hide(part)?;
+        }
         self.spend(question.parts.iter().map(|p| p.len() / 16).sum())?;
         self.desk
             .tx
@@ -167,6 +183,9 @@ impl<'a> Turn<'a> {
                 who.work.is_none(),
                 saved
             ])?;
+        if let Some(from) = who.work {
+            private::hand_on(self.desk.tx, from, self.desk.tx.last_insert_rowid(), &saved)?;
+        }
         self.touched.push(work.name.clone());
         Ok(())
     }

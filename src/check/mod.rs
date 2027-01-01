@@ -9,10 +9,12 @@ mod call;
 mod code;
 mod data;
 mod expr;
+mod filter;
 mod matching;
 mod methods;
 mod model;
 mod names;
+mod records;
 mod rules;
 mod stmt;
 mod words;
@@ -72,6 +74,7 @@ fn compile_here(source: &Source, folder: &Path) -> Result<Program, Vec<Diag>> {
         used: BTreeSet::new(),
         data: Vec::new(),
         writers: Vec::new(),
+        within: None,
         agent: None,
         place: Place::Rule,
         lambda: 0,
@@ -127,6 +130,8 @@ struct Checker<'a> {
     used: BTreeSet<String>,
     data: Vec<DataDef>,
     writers: Vec<Vec<String>>,
+    /// The agent whose data is being declared.
+    within: Option<String>,
     agent: Option<AgentInfo>,
     place: Place,
     lambda: usize,
@@ -221,15 +226,8 @@ impl Checker<'_> {
                 }
             }
         }
-        let agents: Vec<&str> = file.agents.iter().map(|a| a.name.text.as_str()).collect();
-        for d in &file.data {
-            self.data_def(d, None, &agents);
-        }
-        for a in &file.agents {
-            for d in &a.data {
-                self.data_def(d, Some(&a.name.text), &agents);
-            }
-        }
+        self.data_names(file);
+        self.data_defs(file);
         let forbids = file.forbids.iter().map(|r| self.rule(r)).collect();
         let agents: Vec<AgentDef> = file.agents.iter().map(|a| self.agent(a)).collect();
         if file.agents.is_empty() && self.errors.is_empty() {

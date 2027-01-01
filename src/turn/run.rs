@@ -1,7 +1,7 @@
 //! The loop that runs one instruction after another.
 
 use super::frame::Frame;
-use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, matches, method};
+use super::values::{NOT_A_LIST, TOO_LARGE, binary, field, matches, method, order};
 use super::{End, Res, Turn, error, weigh};
 use crate::program::{Code, Each, Op};
 use crate::value::Value;
@@ -86,13 +86,19 @@ impl<'a> Turn<'a> {
                     let v = self.checked(v)?;
                     f.push(v);
                 }
+                Op::Parts(n) => {
+                    let v = Value::Context(pop_many(f, *n)?);
+                    let v = self.checked(v)?;
+                    f.push(v);
+                }
                 Op::Context(n) => {
                     let v = Value::Context(pop_many(f, *n)?);
                     let v = self.checked(v)?;
                     f.push(v);
                 }
                 Op::Join(n) => {
-                    let text: String = pop_many(f, *n)?.iter().map(Value::show).collect();
+                    let parts = pop_many(f, *n)?;
+                    let text = self.text_of(f, parts)?;
                     let v = self.checked(Value::Text(text))?;
                     f.push(v);
                 }
@@ -102,7 +108,14 @@ impl<'a> Turn<'a> {
                     f.push(v);
                 }
                 Op::Field(name) => {
-                    let v = field(pop(f)?, name)?;
+                    let of = match pop(f)? {
+                        Value::Variant(n, Some(v)) if n == "Some" => *v,
+                        v => v,
+                    };
+                    let v = match of {
+                        Value::Ref(data, id) => self.read_field(f, &data, &id, name)?,
+                        of => field(of, name)?,
+                    };
                     f.push(v);
                 }
                 Op::Method(name, n) => {
@@ -181,6 +194,25 @@ impl<'a> Turn<'a> {
                 }
                 Op::Now => f.push(Value::Time(self.desk.now)),
                 Op::Data { table, op } => self.data(f, *table, *op)?,
+                Op::Rows { table, op } => self.rows(f, *table, op)?,
+                Op::Change => {
+                    let v = self.change_record(f)?;
+                    f.push(v);
+                }
+                Op::Remove => {
+                    self.remove_record(f)?;
+                    f.push(Value::Unit);
+                }
+                Op::Changes => {
+                    let v = self.record_changes(f)?;
+                    let v = self.checked(v)?;
+                    f.push(v);
+                }
+                Op::Forget => {
+                    let person = pop(f)?;
+                    self.forget(&person)?;
+                    f.push(Value::Unit);
+                }
                 Op::Count {
                     action,
                     inputs,
@@ -199,7 +231,7 @@ impl<'a> Turn<'a> {
                 }
                 Op::Act { action, read } => {
                     let args = pop_many(f, 2)?;
-                    let (id, blocked) = self.act(action, args, *read)?;
+                    let (id, blocked) = self.act(f, action, args, *read)?;
                     match (read, blocked) {
                         (false, _) => f.push(Value::Unit),
                         (true, None) => return Ok(End::Act(id)),
@@ -213,7 +245,7 @@ impl<'a> Turn<'a> {
                     let Value::Context(parts) = pop(f)? else {
                         return error("`think` needs a `Context`");
                     };
-                    return self.think(&parts).map(End::Think);
+                    return self.think(f, parts).map(End::Think);
                 }
                 Op::Wait => match pop(f)? {
                     Value::Duration(ms) if ms >= 0 => return Ok(End::Wait(ms)),
@@ -246,7 +278,8 @@ impl<'a> Turn<'a> {
                 }
                 Op::Handled => self.handled = true,
                 Op::Report => {
-                    let text = pop(f)?.show();
+                    let v = pop(f)?;
+                    let text = self.open(f, v)?.show();
                     self.desk.report(self.who()?.agent, &text)?;
                     f.push(Value::Unit);
                 }
@@ -269,13 +302,19 @@ impl<'a> Turn<'a> {
     ) -> Res<Value> {
         let body = f.pc;
         let mut out = Vec::new();
+        let mut keys = Vec::new();
         for item in items {
             self.spend(weigh(&item).0)?;
             f.set(param, item.clone());
             f.pc = body;
+            // What a test looks at is not what the work knows, as when the database tests.
+            let quiet = usize::from(how != Each::Map);
+            self.quiet += quiet;
             self.run(code, f)?;
+            self.quiet -= quiet;
             match (how, f.result()) {
                 (Each::Map, v) => out.push(v),
+                (Each::Sort, v) => keys.push((v, item)),
                 (Each::Any, Value::Bool(true)) => return Ok(Value::Bool(true)),
                 (Each::All, Value::Bool(false)) => return Ok(Value::Bool(false)),
                 (Each::Filter, Value::Bool(true)) => out.push(item),
@@ -287,6 +326,11 @@ impl<'a> Turn<'a> {
             Each::Any => Value::Bool(false),
             Each::All => Value::Bool(true),
             Each::Filter | Each::Map => Value::List(out),
+            Each::Sort => {
+                self.spend(keys.len() * 4)?;
+                keys.sort_by(|(a, _), (b, _)| order(a, b));
+                Value::List(keys.into_iter().map(|(_, v)| v).collect())
+            }
         })
     }
 }

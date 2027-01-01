@@ -1,0 +1,203 @@
+//! Who may see which record, and what is shown of it.
+
+use rusqlite::OptionalExtension;
+
+use super::frame::Frame;
+use super::{Res, Turn, Who, error};
+use crate::program::{DataDef, FIRST_SLOT, SeenBy};
+use crate::records::private;
+use crate::records::table::Row;
+use crate::value::Value;
+
+/// A record inside a record is shown with its fields, and one further inside only by name.
+const INSIDE: usize = 2;
+
+impl<'a> Turn<'a> {
+    /// The person for whom this code runs. Rules and code that nobody has asked for run for
+    /// no one, and see everything.
+    pub(super) fn viewer(&mut self) -> Res<Option<String>> {
+        if let Some(known) = &self.viewer {
+            return Ok(known.clone());
+        }
+        let sender: Option<String> = match self.who.and_then(|w| w.event) {
+            Some(event) => self
+                .desk
+                .tx
+                .prepare_cached("SELECT sender FROM karta_events WHERE seq = ?1")?
+                .query_row([event], |r| r.get(0))
+                .optional()?,
+            None => None,
+        };
+        let person = sender.filter(|s| !s.is_empty());
+        self.viewer = Some(person.clone());
+        Ok(person)
+    }
+
+    /// May this person see the record? Without a person there is no limit.
+    pub(super) fn sees(&mut self, def: &DataDef, row: &Row, person: Option<&str>) -> Res<bool> {
+        let (Some(seen), Some(person)) = (&def.more.seen, person) else {
+            return Ok(true);
+        };
+        for item in seen {
+            let fits = match &item.who {
+                SeenBy::All => true,
+                SeenBy::Field(i) => row.values.get(*i).is_some_and(|v| names(v, person)),
+                SeenBy::Group(group) => self.desk.groups.has(group, person),
+            };
+            if !fits {
+                continue;
+            }
+            let Some(cond) = &item.cond else {
+                return Ok(true);
+            };
+            // The condition belongs to the newest program, and is no reading by the person.
+            let who = self.who.map(|w| Who {
+                work: None,
+                event: None,
+                ..w
+            });
+            let mut turn = Turn::new(self.desk, self.newest, self.newest, who);
+            turn.steps = self.steps;
+            turn.since = self.since;
+            let mut frame = Frame::new(cond.slots, Value::Unit, Value::Unit);
+            for (i, v) in row.values.iter().enumerate() {
+                frame.set(FIRST_SLOT + i, v.clone());
+            }
+            let ok = turn.test(cond, &mut frame)?;
+            self.steps = turn.steps;
+            if ok {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The registry of private values for the code that runs now.
+    pub(super) fn secret_keeper(&self) -> Option<i64> {
+        let who = self.who?;
+        who.work.or_else(|| who.event.map(|e| -e))
+    }
+
+    pub(super) fn note_private(&self, def: &DataDef, field: usize, v: &Value) -> Res<()> {
+        let Some(work) = self.secret_keeper().filter(|_| def.is_hidden(field)) else {
+            return Ok(());
+        };
+        let v = match v {
+            Value::Variant(_, Some(v)) => v,
+            Value::Variant(_, None) => return Ok(()),
+            v => v,
+        };
+        private::note(self.desk.tx, work, &def.fields[field].0, &v.show())?;
+        Ok(())
+    }
+
+    /// Puts the records themselves in the place of the values that point to them.
+    pub(super) fn open(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
+        let person = self.viewer()?;
+        self.open_for(f, v, person.as_deref())
+    }
+
+    /// The same, as this person may see it. A list leaves out what they may not see. A single
+    /// record that they may not see is an error.
+    pub fn open_for(&mut self, f: &mut Frame, v: Value, person: Option<&str>) -> Res<Value> {
+        match self.shown(f, v, person, 0)? {
+            Some(v) => self.checked(v),
+            None => error(match person {
+                Some(p) => format!("`{p}` may not see this record"),
+                None => "This record cannot be shown".into(),
+            }),
+        }
+    }
+
+    /// Parts of a text, put together.
+    pub(super) fn text_of(&mut self, f: &mut Frame, parts: Vec<Value>) -> Res<String> {
+        let mut text = String::new();
+        for v in parts {
+            text.push_str(&self.open(f, v)?.show());
+        }
+        Ok(text)
+    }
+
+    fn shown(
+        &mut self,
+        f: &mut Frame,
+        v: Value,
+        person: Option<&str>,
+        depth: usize,
+    ) -> Res<Option<Value>> {
+        Ok(Some(match v {
+            Value::Ref(data, id) if depth < INSIDE => {
+                // This also fails if the record is gone, or hidden from who this runs for.
+                let def = self.def(&data)?;
+                let row = match self.follow(&data, &id) {
+                    Ok((_, row)) => row,
+                    Err(crate::store::Fault::Error(_)) if depth > 0 => {
+                        return Ok(Some(Value::Ref(data, id)));
+                    }
+                    Err(e) => return Err(e),
+                };
+                if !self.sees(def, &row, person)? {
+                    return Ok((depth > 0).then_some(Value::Ref(data, id)));
+                }
+                let mut fields = Vec::new();
+                for (i, v) in row.values.into_iter().enumerate() {
+                    self.note_private(def, i, &v)?;
+                    self.mark(f, def, &id, &def.fields[i].0)?;
+                    let v = match self.shown(f, v.clone(), person, depth + 1)? {
+                        Some(v) => v,
+                        None => v,
+                    };
+                    // `phone: 123` reads better than `phone: Some(123)`.
+                    let v = match v {
+                        Value::Variant(n, Some(v)) if n == "Some" => *v,
+                        v => v,
+                    };
+                    fields.push((def.fields[i].0.clone(), v));
+                }
+                Value::Record(fields)
+            }
+            Value::List(items) => {
+                let mut out = Vec::new();
+                for v in items {
+                    out.extend(self.shown(f, v, person, depth)?);
+                }
+                Value::List(out)
+            }
+            Value::Context(items) => {
+                let mut out = Vec::new();
+                for v in items {
+                    match self.shown(f, v, person, depth)? {
+                        Some(v) => out.push(v),
+                        None => return Ok(None),
+                    }
+                }
+                Value::Context(out)
+            }
+            Value::Variant(n, Some(v)) => match self.shown(f, *v, person, depth)? {
+                Some(v) => Value::Variant(n, Some(Box::new(v))),
+                None => return Ok(None),
+            },
+            Value::Record(fields) => {
+                let mut out = Vec::new();
+                for (n, v) in fields {
+                    match self.shown(f, v, person, depth)? {
+                        Some(v) => out.push((n, v)),
+                        None => return Ok(None),
+                    }
+                }
+                Value::Record(out)
+            }
+            other => other,
+        }))
+    }
+}
+
+/// Is this person in the field, alone or among others?
+fn names(v: &Value, person: &str) -> bool {
+    match v {
+        Value::Person(p) => p == person,
+        Value::List(items) => items.iter().any(|v| names(v, person)),
+        Value::Variant(_, Some(v)) => names(v, person),
+        _ => false,
+    }
+}

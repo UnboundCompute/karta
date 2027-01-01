@@ -93,9 +93,6 @@ fn check_file(path: &Path) -> Result<(), String> {
             println!("  guidance  the `role` text: the AI may not follow it");
         }
     }
-    if !program.data.is_empty() {
-        println!("\nNote: records older than their `keep` time are not deleted yet.");
-    }
     Ok(())
 }
 
@@ -194,6 +191,7 @@ fn run(options: Run) -> Result<(), String> {
             chat,
             model: models,
             clock,
+            groups: karta::records::groups::Groups::default(),
             full_sync: true,
             hook: None,
         };

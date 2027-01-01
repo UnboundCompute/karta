@@ -4,6 +4,7 @@ use rusqlite::params;
 
 use super::{Engine, MAX_OUT, MINUTE, Msg, Res, THINK_GRACE};
 use crate::adapters::{ModelRequest, ModelResult, Thought};
+use crate::records::private;
 use crate::store::json;
 use crate::turn::Question;
 use crate::value::Value;
@@ -72,7 +73,7 @@ impl Engine {
     /// never asked for again. An answer for cancelled work is thrown away, but what it used is
     /// still counted.
     pub(super) fn finish_think(&self, id: i64, thought: &Thought) -> Res<()> {
-        let value = match &thought.result {
+        let mut value = match &thought.result {
             ModelResult::Answer(t) => Value::variant("Answer", Some(Value::Text(t.clone()))),
             ModelResult::Refused => Value::variant("Refused", None),
             ModelResult::Cut => Value::variant("Cut", None),
@@ -87,6 +88,11 @@ impl Engine {
                     )?
                     .execute(params![id, desk.now, used.input, used.output])?;
             }
+            let work: i64 = desk
+                .tx
+                .prepare_cached("SELECT work FROM karta_thinks WHERE id = ?1")?
+                .query_row([id], |r| r.get(0))?;
+            value = private::restore_value(desk.tx, work, &value)?;
             let n = desk
                 .tx
                 .prepare_cached(

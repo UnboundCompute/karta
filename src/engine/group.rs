@@ -21,6 +21,8 @@ pub(super) struct Group {
 pub(super) enum After {
     Tell(Sender<bool>, bool),
     Send(i64, i64, SendRequest),
+    /// Something was deleted for good, so it must not stay in the file next to the main one.
+    Clean,
 }
 
 impl Engine {
@@ -45,6 +47,7 @@ impl Engine {
         let result = f(&Desk {
             tx: &self.conn,
             programs: &self.library,
+            groups: &self.options.groups,
             now: self.now(),
         });
         if result.is_err() {
@@ -80,6 +83,11 @@ impl Engine {
         for after in group.after {
             match after {
                 After::Send(id, attempt, request) => self.start_send(id, attempt, request),
+                After::Clean => {
+                    // Somebody who reads can hold this up. Then it happens with a later save.
+                    let sql = "PRAGMA wal_checkpoint(TRUNCATE)";
+                    self.conn.query_row(sql, [], |_| Ok(()))?;
+                }
                 After::Tell(to, new) => {
                     let _ = to.send(new);
                 }

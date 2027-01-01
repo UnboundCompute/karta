@@ -114,4 +114,22 @@ impl Chat for WebChat {
             Err(No::Broken(_)) => SendResult::Lost,
         }
     }
+
+    /// The messages go. The name stays only if it is in the list of those who use this chat.
+    fn forget(&self, person: &str) -> Result<(), String> {
+        let name = person.to_string();
+        let done = self.write("that a person is forgotten", move |tx| {
+            tx.execute(
+                "DELETE FROM messages WHERE taken <> 0
+                 AND person = (SELECT id FROM people WHERE name = ?1)",
+                [&name],
+            )?;
+            tx.execute("DELETE FROM people WHERE name = ?1 AND NOT member", [&name])?;
+            Ok(())
+        });
+        done.map_err(|no| match no {
+            No::Wrong(why) | No::Clash(why) => why,
+            No::Broken(e) => e.to_string(),
+        })
+    }
 }

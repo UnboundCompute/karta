@@ -11,9 +11,12 @@ impl Checker<'_> {
     pub(super) fn method(&mut self, of: &Expr, name: &Name, args: &[Arg]) -> Type {
         let t = self.value(of);
         let n = name.text.as_str();
-        if let (Type::List(item), "any" | "all" | "filter" | "map") = (&t, n) {
+        if let (Type::List(item), "any" | "all" | "filter" | "where" | "map" | "sort") = (&t, n) {
             let item = (**item).clone();
             return self.each(n, name.span, item, args);
+        }
+        if let Type::Data(data) = &t {
+            return self.record_call(data, of, name, args);
         }
         let args = self.plain(args);
         let (wanted, gives) = match (&t, n) {
@@ -34,7 +37,7 @@ impl Checker<'_> {
                         "A text has is, has, has_word, size, is_empty, lower, upper and trim"
                     }
                     Type::List(_) => {
-                        "A list has size, is_empty, first, last, has, take, any, all, filter and map"
+                        "A list has size, is_empty, first, last, has, take, any, all, where, map and sort"
                     }
                     Type::Option(_) => "It may be missing. Use `?` or `match` first",
                     _ => "Check the name",
@@ -59,7 +62,7 @@ impl Checker<'_> {
         gives
     }
 
-    /// `any`, `all`, `filter` and `map` over the list on the stack.
+    /// `any`, `all`, `where`, `map` and `sort` over the list on the stack.
     pub(super) fn each(&mut self, how: &str, span: Span, item: Type, args: &[Arg]) -> Type {
         let [
             Arg {
@@ -83,7 +86,8 @@ impl Checker<'_> {
         let how = match how {
             "any" => Each::Any,
             "all" => Each::All,
-            "filter" => Each::Filter,
+            "filter" | "where" => Each::Filter,
+            "sort" => Each::Sort,
             _ => Each::Map,
         };
         let start = self.op(Op::Each {
@@ -92,20 +96,35 @@ impl Checker<'_> {
             end: 0,
         });
         self.lambda += 1;
-        let gives = if how == Each::Map {
+        let gives = if matches!(how, Each::Map | Each::Sort) {
             self.value(body)
         } else {
             self.want(body, &Type::Bool, "This test");
             Type::Bool
         };
         self.lambda -= 1;
+        if how == Each::Sort && !has_order(&gives) {
+            self.wrong(
+                body.span,
+                format!("A list cannot be sorted by {}", a(&gives)),
+            );
+        }
         self.op(Op::EndEach);
         self.patch(start);
         self.scopes.pop();
         match how {
             Each::Any | Each::All => Type::Bool,
-            Each::Filter => Type::list(item),
+            Each::Filter | Each::Sort => Type::list(item),
             Each::Map => Type::list(gives),
         }
+    }
+}
+
+fn has_order(t: &Type) -> bool {
+    match t {
+        Type::Option(t) => has_order(t),
+        Type::Any | Type::Int | Type::Bool | Type::Duration | Type::Time => true,
+        Type::Text | Type::Person | Type::Id => true,
+        _ => false,
     }
 }

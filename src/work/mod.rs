@@ -7,6 +7,7 @@ mod cancel;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::program::Program;
+use crate::records::groups::Groups;
 use crate::store::{EngineError, json, unjson, write_report};
 use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
@@ -35,6 +36,8 @@ pub trait Programs {
 pub struct Desk<'a> {
     pub tx: &'a Connection,
     pub programs: &'a dyn Programs,
+    /// Who is in which group.
+    pub groups: &'a Groups,
     pub now: i64,
 }
 

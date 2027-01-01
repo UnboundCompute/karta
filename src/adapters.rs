@@ -56,6 +56,11 @@ pub trait Chat: Send + Sync {
     /// Turns raw input into an event with a checked sender, or `None` to ignore it.
     fn receive(&self, raw: &str) -> Option<Incoming>;
     fn send(&self, request: &SendRequest) -> SendResult;
+    /// Deletes what this service itself keeps about a person. Can be called again for the same
+    /// person after a crash.
+    fn forget(&self, _person: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
