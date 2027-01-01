@@ -211,7 +211,7 @@ impl<'a> Checker<'a> {
 
     fn file(&mut self, file: &'a File) -> Program {
         self.uses(file);
-        if let [_, again, ..] = file.history.as_slice() {
+        if let [_, (again, _), ..] = file.history.as_slice() {
             self.wrong(*again, "`keep history` is written twice");
         }
         let mut names: Vec<&Name> = Vec::new();
@@ -321,6 +321,7 @@ impl<'a> Checker<'a> {
             forbids,
             agents: defs,
             outside,
+            history: file.history.first().and_then(|(_, time)| *time),
             fns: std::mem::take(&mut self.fns)
                 .into_iter()
                 .map(|f| Fun {

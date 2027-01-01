@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS karta_events (
   failed INTEGER NOT NULL DEFAULT 0,
   -- a case that was moved aside
   frame TEXT);
+CREATE INDEX IF NOT EXISTS karta_events_at ON karta_events(at);
 CREATE INDEX IF NOT EXISTS karta_events_open ON karta_events(stage, seq) WHERE stage <> 'done';
 CREATE TABLE IF NOT EXISTS karta_agents (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL,
@@ -41,8 +42,8 @@ CREATE TABLE IF NOT EXISTS karta_work (
   turns INTEGER NOT NULL DEFAULT 0, until INTEGER, think INTEGER, action INTEGER,
   -- the work that a branch belongs to, its place, and how it ended
   parent INTEGER, branch INTEGER, result TEXT);
-CREATE INDEX IF NOT EXISTS karta_work_open ON karta_work(state)
-  WHERE state IN ('queued','ready','thinking','acting','recovering','waiting','woken');
+CREATE INDEX IF NOT EXISTS karta_work_state ON karta_work(state, id);
+CREATE INDEX IF NOT EXISTS karta_work_event ON karta_work(event);
 CREATE INDEX IF NOT EXISTS karta_work_name ON karta_work(agent, name, state);
 CREATE TABLE IF NOT EXISTS karta_thinks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, work INTEGER NOT NULL, model TEXT NOT NULL,
@@ -70,13 +71,14 @@ CREATE TABLE IF NOT EXISTS karta_actions (
 CREATE INDEX IF NOT EXISTS karta_actions_open ON karta_actions(state, agent)
   WHERE state IN ('asked','sending','recovering');
 CREATE INDEX IF NOT EXISTS karta_actions_work ON karta_actions(work);
+CREATE INDEX IF NOT EXISTS karta_actions_event ON karta_actions(event);
 -- What only the actions written in Karta have, and the built-in ones that run like them.
 CREATE TABLE IF NOT EXISTS karta_action_code (
   action INTEGER PRIMARY KEY,
   -- the version whose code it runs
   program TEXT NOT NULL,
-  -- ready once the action is done and can be undone. Then as for actions: asked, sending,
-  -- recovering, done, failed, unknown
+  -- ready once the action is done and can be undone, after if that is to happen as soon as
+  -- its result is known. Then as for actions: asked, sending, recovering, done, failed, unknown
   undo TEXT, undo_key TEXT, undo_order INTEGER,
   undo_tries INTEGER NOT NULL DEFAULT 0, undo_until INTEGER, undo_next INTEGER);
 CREATE INDEX IF NOT EXISTS karta_action_code_open ON karta_action_code(undo, undo_order)
@@ -140,6 +142,7 @@ const ADDED: [(&str, &str, &str); 7] = [
 const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS karta_work_moved ON karta_work(agent) WHERE state = 'moved';
 CREATE INDEX IF NOT EXISTS karta_events_moved ON karta_events(agent) WHERE stage = 'moved';
+CREATE INDEX IF NOT EXISTS karta_thinks_event ON karta_thinks(event);
 CREATE INDEX IF NOT EXISTS karta_work_parent ON karta_work(parent, state)
   WHERE parent IS NOT NULL;
 ";

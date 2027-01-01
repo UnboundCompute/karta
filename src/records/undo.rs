@@ -1,4 +1,4 @@
-//! Takes back the changes of one piece of work, or of everything that came from one event.
+//! Takes back one change of a record, unless somebody else has changed the record since.
 
 use super::book::{ANYONE, Book, gone};
 use super::cells::Cell;
@@ -7,7 +7,7 @@ use super::table::Row;
 use crate::store::Fault;
 use crate::value::{RowId, Value};
 
-/// Whose changes are taken back.
+/// Who made the change. Their own later changes do not stand in the way.
 #[derive(Clone, Copy, Debug)]
 pub enum Whose {
     Work(i64),
@@ -31,43 +31,13 @@ impl Left {
     }
 }
 
-impl Whose {
-    fn column(self) -> (&'static str, i64) {
-        match self {
-            Whose::Work(n) => ("work", n),
-            Whose::Event(n) => ("event", n),
-        }
-    }
-}
-
 const SINCE: &str = "somebody else has changed it since";
 
-/// Undoes all changes, the last one first, as changes made by `by`. A record that somebody
-/// else has changed since stays as it is, and is given back with the reason. What has been
-/// taken back already is passed over, so this can be called again.
+/// Undoes the change with this number in the history, as a change made by `by`. A record that
+/// has changed since stays as it is, and is given back with the reason. A change that has been
+/// taken back already is passed over.
 ///
 /// Runs inside the step of the caller.
-pub fn undo(book: &Book, whose: Whose, by: &By) -> Result<Vec<Left>, Fault> {
-    let (column, number) = whose.column();
-    // What an undo has written is not part of the work itself.
-    let cond = format!(
-        "{column} = ?1 AND undoes IS NULL
-           AND NOT EXISTS (SELECT 1 FROM karta_changes u WHERE u.undoes = karta_changes.seq)
-         ORDER BY seq DESC"
-    );
-    let entries = log::read(book.desk.tx, &cond, &[Cell::Integer(number)])?;
-    let mut left: Vec<Left> = Vec::new();
-    for e in &entries {
-        let short = e.data.rsplit('.').next().unwrap_or(&e.data);
-        if left.iter().any(|l| l.data == short && l.id == e.id) {
-            continue;
-        }
-        left.extend(entry(book, e, whose, by)?);
-    }
-    Ok(left)
-}
-
-/// Undoes the one change with this number in the history.
 pub fn one(book: &Book, seq: i64, whose: Whose, by: &By) -> Result<Option<Left>, Fault> {
     let cond = "seq = ?1
            AND NOT EXISTS (SELECT 1 FROM karta_changes u WHERE u.undoes = karta_changes.seq)";

@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS karta_chat (
   -- private values in it, as pairs of a field and a value
   private TEXT);
 CREATE INDEX IF NOT EXISTS karta_chat_person ON karta_chat(agent, person, id);
+CREATE INDEX IF NOT EXISTS karta_chat_at ON karta_chat(at);
 CREATE INDEX IF NOT EXISTS karta_chat_event ON karta_chat(event) WHERE event IS NOT NULL;
 CREATE TABLE IF NOT EXISTS karta_files (
   hash TEXT PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID;

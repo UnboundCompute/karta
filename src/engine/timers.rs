@@ -7,7 +7,7 @@ use super::group::After;
 use super::{Engine, HOLD_FOR, Res};
 use crate::adapters::ModelResult;
 use crate::outside::Ran;
-use crate::records::{forget, private};
+use crate::records::{forget, history, private};
 use crate::store::{EngineError, Fault, write_report};
 
 /// An error here is not one of the program, so the engine cannot go on.
@@ -103,8 +103,11 @@ impl Engine {
         let keeps = sweep.is_due(self.now());
         if keeps {
             let program = self.newest();
-            let next = self.write("deleted records", |desk| {
-                sweep.step(desk, &program).map_err(ended)
+            let next = self.write("deleted records", |desk| -> Res<_> {
+                let next = sweep.step(desk, &program).map_err(ended)?;
+                let more = history::step(desk.tx, desk.settings, &program, desk.now)?;
+                // The records wait for their hour, but more of the history can go now.
+                Ok(if more { next.soon(desk.now) } else { next })
             })?;
             if !next.is_due(self.now()) {
                 self.write("old private values", |desk| -> Res<()> {

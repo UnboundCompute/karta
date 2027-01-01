@@ -151,15 +151,28 @@ impl Engine {
         let Some(program) = self.program_of(desk, id)? else {
             return Ok(());
         };
+        let after: bool = desk
+            .tx
+            .prepare_cached(
+                "SELECT COALESCE(undo = 'after', 0) FROM karta_action_code WHERE action = ?1",
+            )?
+            .query_row([id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false);
         let names = program.outside.actions.iter().filter(|a| a.undo.is_some());
         let names: Vec<&str> = names.map(|a| a.name.as_str()).collect();
         desk.tx
             .prepare_cached(
-                "UPDATE karta_action_code SET undo = 'ready' WHERE action = ?1 AND undo IS NULL
+                "UPDATE karta_action_code SET undo = 'ready' WHERE action = ?1
+                   AND (undo IS NULL OR undo = 'after')
                    AND (SELECT action FROM karta_actions WHERE id = ?1)
                        IN (SELECT value FROM json_each(?2))",
             )?
             .execute(params![id, json(&names)])?;
+        if after && let Err(why) = desk.undo_action(id)? {
+            let agent = "SELECT agent FROM karta_actions WHERE id = ?1";
+            desk.report(desk.tx.query_row(agent, [id], |r| r.get(0))?, &why)?;
+        }
         Ok(())
     }
 

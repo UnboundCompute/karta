@@ -12,7 +12,7 @@ use crate::records::book::Book;
 use crate::records::log::By;
 use crate::records::undo::{self, Whose};
 use crate::store::{EngineError, Fault, json, unjson};
-use crate::work::{Desk, Spare};
+use crate::work::{ACTIVE, Desk, Spare};
 
 type Res<T> = Result<T, EngineError>;
 
@@ -23,6 +23,15 @@ pub enum Undo {
     Row(i64),
     Act(i64),
     Work(i64),
+}
+
+/// What came of taking things back.
+#[derive(Clone, Debug, Default)]
+pub struct Taken {
+    /// The names of stopped work, which must be settled.
+    pub stopped: Vec<String>,
+    /// What stays as it is, and why.
+    pub left: Vec<String>,
 }
 
 impl Desk<'_> {
@@ -39,54 +48,93 @@ impl Desk<'_> {
     /// Takes back everything of this owner from number `from` on. What was sent stays sent.
     /// Gives the names of stopped work, which must be settled.
     pub fn take_back(&self, agent: i64, owner: i64, from: i64) -> Res<Vec<String>> {
-        let mut names = Vec::new();
-        loop {
-            let last: Option<(i64, String)> = self
-                .tx
-                .prepare_cached(
-                    "SELECT n, what FROM karta_undo WHERE owner = ?1 AND n >= ?2
-                     ORDER BY n DESC LIMIT 1",
-                )?
-                .query_row([owner, from], |r| Ok((r.get(0)?, r.get(1)?)))
-                .optional()?;
-            let Some((n, what)) = last else {
-                return Ok(names);
-            };
-            match unjson(&what)? {
-                Undo::Row(seq) => self.take_back_row(agent, owner, seq)?,
-                Undo::Act(id) => {
-                    let open: bool = self
-                        .tx
-                        .prepare_cached(
-                            "SELECT state IN ('asked','held') FROM karta_actions WHERE id = ?1",
-                        )?
-                        .query_row([id], |r| r.get(0))?;
-                    if open {
-                        self.end_action(id, "cancelled", None, "")?;
-                    }
-                }
-                Undo::Work(id) => {
-                    let name: Option<String> = self
-                        .tx
-                        .prepare_cached(
-                            "SELECT name FROM karta_work WHERE id = ?1 AND state IN ('queued','held')",
-                        )?
-                        .query_row([id], |r| r.get(0))
-                        .optional()?;
-                    if let Some(name) = name {
-                        self.cancel_work(id, Spare::default())?;
-                        names.push(name);
-                    }
+        let taken = self.back(agent, owner, from, false)?;
+        for why in &taken.left {
+            self.report(agent, why)?;
+        }
+        Ok(taken.stopped)
+    }
+
+    /// Takes back all that one owner has done over any number of turns, the last thing first:
+    /// its records, the work it started, and its actions through their `undo`. The owner must
+    /// have kept its notes, with `Frame::keep`.
+    pub fn take_back_all(&self, agent: i64, owner: i64) -> Res<Taken> {
+        self.back(agent, owner, 0, true)
+    }
+
+    fn back(&self, agent: i64, owner: i64, from: i64, sent: bool) -> Res<Taken> {
+        let mut rows = Vec::new();
+        let mut others = Vec::new();
+        for what in self.notes(owner, from)? {
+            match what {
+                Undo::Row(seq) => rows.push(seq),
+                other => others.push(other),
+            }
+        }
+        // Branches note side by side, so only the history knows the order among them.
+        rows.sort_unstable();
+        let mut taken = Taken::default();
+        for what in others.into_iter().rev() {
+            match what {
+                Undo::Act(id) => self.back_act(id, sent, &mut taken)?,
+                Undo::Work(id) => self.back_work(id, sent, &mut taken)?,
+                Undo::Row(_) => {}
+            }
+        }
+        for seq in rows.into_iter().rev() {
+            taken.left.extend(self.back_row(agent, owner, seq)?);
+        }
+        self.tx
+            .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1 AND n >= ?2")?
+            .execute([owner, from])?;
+        Ok(taken)
+    }
+
+    fn notes(&self, owner: i64, from: i64) -> Res<Vec<Undo>> {
+        let mut stmt = self.tx.prepare_cached(
+            "SELECT what FROM karta_undo WHERE owner = ?1 AND n >= ?2 ORDER BY n",
+        )?;
+        let rows = stmt.query_map([owner, from], |r| r.get::<_, String>(0))?;
+        rows.map(|r| unjson(&r?)).collect()
+    }
+
+    fn back_act(&self, id: i64, sent: bool, taken: &mut Taken) -> Res<()> {
+        let (state, action): (String, String) = self
+            .tx
+            .prepare_cached("SELECT state, action FROM karta_actions WHERE id = ?1")?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        match state.as_str() {
+            "asked" | "held" => self.end_action(id, "cancelled", None, "")?,
+            // A message cannot be taken back, and everybody knows that.
+            "done" | "sending" | "recovering" if sent && action != "send" => {
+                if let Err(why) = self.undo_action(id)? {
+                    taken.left.push(why);
                 }
             }
-            self.tx
-                .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1 AND n = ?2")?
-                .execute([owner, n])?;
+            _ => {}
         }
+        Ok(())
+    }
+
+    fn back_work(&self, id: i64, started: bool, taken: &mut Taken) -> Res<()> {
+        let sql = format!(
+            "SELECT name FROM karta_work WHERE id = ?1
+               AND (state IN ('queued','held') OR (?2 AND state IN {ACTIVE}))"
+        );
+        let name: Option<String> = self
+            .tx
+            .prepare_cached(&sql)?
+            .query_row(params![id, started], |r| r.get(0))
+            .optional()?;
+        if let Some(name) = name {
+            self.cancel_work(id, Spare::default())?;
+            taken.stopped.push(name);
+        }
+        Ok(())
     }
 
     /// Puts a record back, in whatever database it is, unless other code has changed it since.
-    fn take_back_row(&self, agent: i64, owner: i64, seq: i64) -> Res<()> {
+    fn back_row(&self, agent: i64, owner: i64, seq: i64) -> Res<Option<String>> {
         let work = (owner > 0).then_some(owner);
         let event = (owner < 0).then_some(-owner);
         let by = By {
@@ -100,8 +148,7 @@ impl Desk<'_> {
             None => Whose::Event(-owner),
         };
         match undo::one(&Book { desk: self }, seq, whose, &by) {
-            Ok(None) => Ok(()),
-            Ok(Some(left)) => self.report(agent, &left.show()),
+            Ok(left) => Ok(left.map(|l| l.show())),
             Err(Fault::Engine(e)) => Err(e),
             Err(Fault::Error(why)) => Err(EngineError::Other(why)),
         }

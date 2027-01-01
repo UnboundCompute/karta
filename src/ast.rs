@@ -22,7 +22,7 @@ pub struct Name {
 #[derive(Debug, Default)]
 pub struct File {
     pub uses: Vec<(Name, Vec<Name>)>,
-    pub history: Vec<Span>,
+    pub history: Vec<(Span, Option<i64>)>,
     pub models: Vec<ModelDecl>,
     /// A model could not be read, so a missing one is not a mistake of its own.
     pub lost_model: bool,

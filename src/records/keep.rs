@@ -34,6 +34,10 @@ impl Sweep {
         self.due <= now
     }
 
+    pub fn soon(self, now: i64) -> Sweep {
+        Sweep { due: now, ..self }
+    }
+
     /// Looks at some records, and gives the place to go on from.
     pub fn step(mut self, desk: &Desk, program: &Program) -> Res<Sweep> {
         let now = desk.now;

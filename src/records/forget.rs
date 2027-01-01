@@ -7,6 +7,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
 use super::book::{ANYONE, Book, fail};
+use super::history;
 use super::log::{self, By};
 use super::names::quote;
 use super::table::{Row, Which};
@@ -14,6 +15,7 @@ use crate::ast::BinOp;
 use crate::program::{DataDef, Filter, With};
 use crate::store::{EngineError, Fault, json};
 use crate::value::{RowId, Type, Value};
+use crate::work::ACTIVE;
 
 type Res<T> = Result<T, Fault>;
 
@@ -141,16 +143,13 @@ pub fn forgotten(event: &str) -> String {
 
 /// Somebody to forget for whom nothing runs any more.
 pub fn ready(conn: &Connection) -> Result<Option<String>, EngineError> {
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT f.person FROM karta_forget f WHERE NOT EXISTS (
-           SELECT 1 FROM karta_events e WHERE e.sender = f.person AND e.seq <= f.event
-             AND (e.stage <> 'done'
-               OR EXISTS (SELECT 1 FROM karta_work w WHERE w.event = e.seq AND w.state IN
-                  ('queued','ready','thinking','acting','recovering','waiting','woken'))
-               OR EXISTS (SELECT 1 FROM karta_actions a WHERE a.event = e.seq
-                  AND a.state IN ('asked','sending','recovering'))))
-         LIMIT 1",
-    )?;
+               SELECT 1 FROM karta_events e WHERE e.sender = f.person AND e.seq <= f.event
+                 AND NOT (e.stage = 'done' AND {}))
+             LIMIT 1",
+        history::ended("e.seq")
+    ))?;
     let mut rows = stmt.query([])?;
     Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
 }
@@ -175,22 +174,22 @@ pub fn rest(tx: &Connection, person: &str) -> Result<(), EngineError> {
         ("text".into(), Value::Text(String::new())),
     ]));
     for (seq, id) in &events {
-        for sql in [
+        tx.prepare_cached(
             "DELETE FROM karta_places WHERE action IN (SELECT id FROM karta_actions WHERE event = ?1)",
-            "DELETE FROM karta_actions WHERE event = ?1",
-            "DELETE FROM karta_private WHERE work = -?1
-               OR work IN (SELECT id FROM karta_work WHERE event = ?1)",
-            "DELETE FROM karta_thinks WHERE work IN (SELECT id FROM karta_work WHERE event = ?1)",
-            "DELETE FROM karta_work WHERE event = ?1",
-        ] {
-            tx.prepare_cached(sql)?.execute([seq])?;
-        }
+        )?
+        .execute([seq])?;
+        history::drop_event(tx, *seq)?;
         delete_mentions(tx, "karta_reports", "text", "1 = 1", id)?;
         tx.prepare_cached(
             "UPDATE karta_events SET id = ?2, sender = '', payload = ?3 WHERE seq = ?1",
         )?
         .execute(params![seq, forgotten(id), empty])?;
     }
+    // Messages written later belong to a new acquaintance.
+    tx.execute(
+        "DELETE FROM karta_chat WHERE person = ?1 AND COALESCE(event, 0) <= ?2",
+        params![person, event],
+    )?;
     agents(tx, person, &empty)?;
     // What others said to them or about them, as far as it names them.
     let old = format!("id <= {action} AND state IN {ENDED}");
@@ -204,9 +203,10 @@ pub fn rest(tx: &Connection, person: &str) -> Result<(), EngineError> {
            EXCEPT SELECT id FROM karta_actions);
          DROP TABLE karta_old",
     )?;
-    let ended = "work NOT IN (SELECT id FROM karta_work WHERE state IN
-      ('queued','ready','thinking','acting','recovering','waiting','woken'))";
-    delete_mentions(tx, "karta_thinks", "request", ended, person)?;
+    let ended = format!(
+        "work NOT IN (SELECT id FROM karta_work WHERE state IN {ACTIVE} OR state IN ('queued','held'))"
+    );
+    delete_mentions(tx, "karta_thinks", "request", &ended, person)?;
     delete_mentions(tx, "karta_reports", "agent || ' ' || text", "1 = 1", person)?;
     tx.execute("DELETE FROM karta_forget WHERE person = ?1", [person])?;
     Ok(())

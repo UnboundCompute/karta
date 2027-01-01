@@ -234,6 +234,9 @@ pub struct Program {
     /// Every function, also those of agents. Code calls them by their place in this list.
     #[serde(default)]
     pub fns: Vec<Fun>,
+    /// How long history is kept, as the program says it. Without it there is no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<i64>,
     /// Left out when empty, so that programs saved by older versions keep their hash.
     #[serde(default, skip_serializing_if = "Outside::is_empty")]
     pub outside: Outside,

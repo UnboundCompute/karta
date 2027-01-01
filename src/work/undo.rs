@@ -22,6 +22,13 @@ impl Desk<'_> {
         let Some((action, state, undo)) = row else {
             return Ok(Err(format!("There is no action number {id}")));
         };
+        // Its result is not known yet. If it turns out to be done, it is undone then.
+        if ["sending", "recovering"].contains(&state.as_str()) {
+            self.tx
+                .prepare_cached("UPDATE karta_action_code SET undo = 'after' WHERE action = ?1")?
+                .execute(params![id])?;
+            return Ok(Ok(()));
+        }
         if state != "done" {
             return Ok(Err(format!(
                 "`{action}` cannot be undone, because it is not done. It is {state}"

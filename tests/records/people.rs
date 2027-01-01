@@ -1,12 +1,10 @@
 //! `seen by`, `private`, `forget` and taking back.
 
 use karta::program::Program;
-use karta::records::book::Book;
-use karta::records::log::By;
 use karta::records::outside::Outsides;
-use karta::records::undo::{Whose, undo};
 use karta::settings::Settings;
 use karta::store::EngineError;
+use karta::turn::Undo;
 use karta::work::{Desk, Programs};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -148,13 +146,20 @@ fn work_is_taken_back_except_what_others_changed_since() {
         outside: &outside,
         now: START,
     };
-    let book = Book { desk: &desk };
     let work = "SELECT work FROM karta_changes WHERE new LIKE '%\"Int\":3%'";
     let work: i64 = conn.query_row(work, [], |r| r.get(0)).unwrap();
-    let take_back = || undo(&book, Whose::Work(work), &By::default()).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT seq FROM karta_changes WHERE work = ?1 ORDER BY seq")
+        .unwrap();
+    let changes = stmt.query_map([work], |r| r.get(0)).unwrap();
+    for (n, seq) in changes.enumerate() {
+        let n = i64::try_from(n).unwrap();
+        desk.note(work, n, &Undo::Row(seq.unwrap())).unwrap();
+    }
+    let take_back = || desk.take_back_all(1, work).unwrap().left;
     let left = take_back();
     assert_eq!(left.len(), 1, "{left:?}");
-    assert!(left[0].why.contains("somebody else"), "{left:?}");
+    assert!(left[0].contains("somebody else"), "{left:?}");
     let rows = "SELECT group_concat(n) FROM (SELECT n FROM A ORDER BY id)";
     let now = || conn.query_row(rows, [], |r| r.get::<_, String>(0)).unwrap();
     assert_eq!(now(), "50,2");

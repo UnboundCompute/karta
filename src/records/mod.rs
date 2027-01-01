@@ -5,6 +5,7 @@ pub mod cells;
 mod convert;
 pub mod def;
 pub mod forget;
+pub mod history;
 pub mod keep;
 pub mod log;
 pub mod migrate;

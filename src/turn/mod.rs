@@ -21,7 +21,7 @@ mod undo;
 mod values;
 
 pub use frame::{Frame, WorkRef};
-pub use undo::Undo;
+pub use undo::{Taken, Undo};
 
 use std::collections::HashMap;
 

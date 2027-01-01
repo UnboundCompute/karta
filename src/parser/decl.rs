@@ -42,10 +42,11 @@ impl Parser {
             Some("keep") => {
                 self.next();
                 self.need_word("history")?;
-                if !self.eat_word("forever") {
-                    self.time()?;
-                }
-                file.history.push(span.to(self.last_span()));
+                let time = match self.eat_word("forever") {
+                    true => None,
+                    false => Some(self.time()?),
+                };
+                file.history.push((span.to(self.last_span()), time));
             }
             Some("model") => {
                 self.discreet = true;
