@@ -250,16 +250,6 @@ impl Checker<'_> {
                 }
             }
         }
-        for n in file.outside.hooks.iter().map(|h| &h.name) {
-            let mut routes = file.agents.iter().flat_map(|a| &a.routes);
-            if !routes.any(|r| r.pattern.event.text == n.text) && !file.agents.is_empty() {
-                self.wrong_hint(
-                    n.span,
-                    format!("No agent receives `{}`, so nothing handles it", n.text),
-                    "Add `receives` to an agent, or remove the event",
-                );
-            }
-        }
         Program {
             format: FORMAT,
             name: self.source.name.clone(),

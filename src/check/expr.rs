@@ -324,10 +324,15 @@ impl Checker<'_> {
         let span = l.span.to(r.span);
         if matches!(op, Eq | Ne) {
             if !lt.fits(&rt) {
-                self.wrong(
-                    span,
-                    format!("{} can never equal {}", capital(&a(&lt)), a(&rt)),
-                );
+                let why = format!("{} can never equal {}", capital(&a(&lt)), a(&rt));
+                match (&lt, &rt) {
+                    (Type::Json, _) | (_, Type::Json) => self.wrong_hint(
+                        span,
+                        why,
+                        "Take what you expect from it first, with .text, .id, .int or .bool",
+                    ),
+                    _ => self.wrong(span, why),
+                };
             }
             return Type::Bool;
         }

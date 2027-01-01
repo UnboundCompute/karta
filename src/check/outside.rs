@@ -58,10 +58,8 @@ impl Checker<'_> {
         self.unique(names());
         for n in names() {
             self.free_name(n);
-            if !self.used.insert(n.text.clone())
-                && names().filter(|m| m.text == n.text).count() == 1
-            {
-                self.wrong(n.span, format!("`{}` is already in use", n.text));
+            if ["run", "File", "http", "secret"].contains(&n.text.as_str()) {
+                self.wrong(n.span, format!("`{}` is built in already", n.text));
             }
         }
         for d in &o.actions {
