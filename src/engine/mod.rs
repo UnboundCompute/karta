@@ -168,6 +168,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     let (to, from) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let servers = Arc::new(Servers::new(options.settings.clone()));
+    let outside = Outsides::new(path, file).trusting(&options.settings.trust);
     let engine = Engine {
         servers: servers.clone(),
         conn,
@@ -185,7 +186,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         stop: stop.clone(),
         last_case: Cell::new(0),
         sweep: Cell::default(),
-        outside: Outsides::new(path, file),
+        outside,
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;

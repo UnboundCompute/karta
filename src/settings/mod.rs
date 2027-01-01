@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use crate::diag::{Diag, Source, Span};
 use crate::program::{ModelDef, Program, Provider};
+use crate::trust::Trust;
 use crate::value::{Type, Value};
 
 /// The name of the file, next to the program.
@@ -143,6 +144,9 @@ pub struct Settings {
     pub folder: PathBuf,
     /// Files that came with the program in a built file, used when the folder has none.
     pub files: Arc<BTreeMap<String, Vec<u8>>>,
+    /// A file with authorities to trust next to the usual ones, and what is in it.
+    pub certificates: Option<(String, Span)>,
+    pub trust: Trust,
     /// The file itself and where it names things of the program, for errors.
     text: String,
     mentions: Vec<(Mention, Span)>,
@@ -163,6 +167,8 @@ impl Default for Settings {
             values: BTreeMap::new(),
             folder: PathBuf::from("."),
             files: Arc::default(),
+            certificates: None,
+            trust: Trust::default(),
             text: String::new(),
             mentions: Vec::new(),
         }
@@ -172,24 +178,46 @@ impl Default for Settings {
 impl Settings {
     /// Reads the file in this folder, if there is one. The error is ready to be shown.
     pub fn load(folder: &Path) -> Result<Settings, String> {
-        Self::load_or(folder, None)
+        Self::load_or(folder, None, Arc::default())
     }
 
-    /// The same, with the text that holds if the folder has no such file.
-    pub fn load_or(folder: &Path, inside: Option<&str>) -> Result<Settings, String> {
+    /// The same, with the text that holds if the folder has no such file, and the files that
+    /// hold where the folder has none.
+    pub fn load_or(
+        folder: &Path,
+        inside: Option<&str>,
+        files: Arc<BTreeMap<String, Vec<u8>>>,
+    ) -> Result<Settings, String> {
         let path = folder.join(FILE);
         let shown = path.display().to_string();
         let Some(text) = text_of(&path)?.or_else(|| inside.map(String::from)) else {
             return Ok(Settings {
                 folder: folder.into(),
+                files,
                 ..Settings::default()
             });
         };
         let source = Source { name: shown, text };
         let mut settings = read(&source.text).map_err(|errors| source.render_all(&errors))?;
         settings.folder = folder.into();
+        settings.files = files;
+        if let Some((name, span)) = &settings.certificates {
+            settings.trust = settings.trusted(name).map_err(|why| {
+                let hint = "Name a PEM file next to config.yaml, or with its whole path. It holds the certificate of the authority, and begins with `-----BEGIN CERTIFICATE-----`";
+                let wrong = Diag::new(*span, format!("Cannot use the certificates in `{name}`: {why}"));
+                source.render_all(&[wrong.hint(hint)])
+            })?;
+        }
         settings.text = source.text;
         Ok(settings)
+    }
+
+    fn trusted(&self, name: &str) -> Result<Trust, String> {
+        let bytes = match std::fs::read(self.folder.join(name)) {
+            Ok(bytes) => bytes,
+            Err(e) => self.files.get(name).cloned().ok_or(e.to_string())?,
+        };
+        Trust::read(&bytes)
     }
 
     /// The file as it is written. Empty if there is none.

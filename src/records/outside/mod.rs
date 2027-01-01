@@ -23,6 +23,7 @@ use super::cells::Cell;
 use super::table::Db;
 use crate::program::{DataDef, Program};
 use crate::store::{Fault, write_report};
+use crate::trust::Trust;
 use crate::value::{RowId, Type, Value};
 use link::{Link, Why};
 
@@ -38,6 +39,8 @@ pub struct Outsides {
     file: i64,
     /// Karta's own file, which nobody may use through the back door.
     own: PathBuf,
+    /// Who may sign the certificate of a database.
+    trust: Trust,
     links: RefCell<BTreeMap<String, Arc<Mutex<Link>>>>,
     down: RefCell<BTreeMap<String, (Instant, String)>>,
     /// There may be changes that are not noted as done yet.
@@ -69,6 +72,12 @@ impl Outsides {
         }
     }
 
+    /// Trusts these authorities too.
+    pub fn trusting(mut self, trust: &Trust) -> Outsides {
+        self.trust = trust.clone();
+        self
+    }
+
     /// How long was spent waiting for other databases.
     pub fn spent(&self) -> Duration {
         self.spent.get()
@@ -90,7 +99,7 @@ impl Outsides {
         {
             return Err(Fault::Error(why.clone()));
         }
-        match self.timed(|| Link::open(address, &self.own, self.file)) {
+        match self.timed(|| Link::open(address, &self.own, self.file, &self.trust)) {
             Ok(link) => {
                 self.down.borrow_mut().remove(address);
                 let link = Arc::new(Mutex::new(link));
@@ -273,7 +282,7 @@ impl<'a> Away<'a> {
             && !link.is_open()
             && let Ok(new) = self
                 .all
-                .timed(|| Link::open(&self.address, &self.all.own, self.all.file))
+                .timed(|| Link::open(&self.address, &self.all.own, self.all.file, &self.all.trust))
         {
             *link = new;
             done = self.all.timed(|| f(&mut link));

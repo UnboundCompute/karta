@@ -10,6 +10,7 @@ use crate::adapters::{
 };
 use crate::program::ModelDef;
 use crate::secret::Secret;
+use crate::trust::Trust;
 
 pub(super) const ADDRESS: &str = "https://api.anthropic.com";
 const VERSION: &str = "2026-10-21";
@@ -36,6 +37,12 @@ impl Claude {
     #[must_use]
     pub fn tries(mut self, tries: u32) -> Self {
         self.0.http.tries = tries;
+        self
+    }
+
+    /// Authorities that are trusted next to the usual ones.
+    pub fn trusting(mut self, trust: &Trust) -> Self {
+        self.0.http.trust(trust);
         self
     }
 

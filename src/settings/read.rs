@@ -9,7 +9,7 @@ use crate::diag::{Diag, Span};
 use crate::secret;
 
 const COMMON: [&str; 4] = ["model", "history", "chat_context", "limits"];
-const TOP: [&str; 11] = [
+const TOP: [&str; 12] = [
     "model",
     "history",
     "chat_context",
@@ -17,6 +17,7 @@ const TOP: [&str; 11] = [
     "time_zone",
     "port",
     "prices",
+    "certificates",
     "agents",
     "people",
     "groups",
@@ -117,6 +118,10 @@ impl Reader {
                 "port" => {
                     let port = self.number(node, 0, 65535, "`port: 8420`");
                     s.port = port.and_then(|n| u16::try_from(n).ok()).unwrap_or(0);
+                }
+                "certificates" => {
+                    let file = self.text(node, "`certificates: company.pem`");
+                    s.certificates = file.map(|f| (f.into(), node.span));
                 }
                 "prices" => s.prices = self.prices(node),
                 "people" => s.people = self.people(node),

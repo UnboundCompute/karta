@@ -77,8 +77,8 @@ impl Built {
     /// The program is checked again, because other settings may give its values other types.
     pub fn load(self) -> Result<Loaded, String> {
         let b = self.bundle;
-        let mut settings = Settings::load_or(&self.folder, b.config.as_deref())?;
-        settings.files = Arc::new(b.files);
+        let files = Arc::new(b.files);
+        let settings = Settings::load_or(&self.folder, b.config.as_deref(), files)?;
         let source = Source {
             name: b.name,
             text: b.text,
@@ -103,6 +103,11 @@ pub fn build(path: &Path, out: &Path) -> Result<(), String> {
         texts: used.texts,
         ..Bundle::default()
     };
+    if let Some((name, _)) = &settings.certificates {
+        let path = folder.join(name);
+        let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {name}: {e}"))?;
+        bundle.files.insert(name.clone(), bytes);
+    }
     for file in used.files {
         // It may also be one that appears only while the program runs.
         match ai::read_bytes(folder, &file) {

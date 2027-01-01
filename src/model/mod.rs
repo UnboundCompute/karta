@@ -110,16 +110,23 @@ impl Providers {
                     })?)
                 }
             };
+            let trust = &settings.trust;
             let tries = settings.limits(&agent.name).ai_tries;
             let model: Box<dyn Model> = match (&def.provider, key) {
-                (Provider::Claude, Some(key)) => Box::new(Claude::new(&def, key).tries(tries)),
-                (Provider::OpenAi, Some(key)) => Box::new(OpenAi::new(&def, key).tries(tries)),
+                (Provider::Claude, Some(key)) => {
+                    Box::new(Claude::new(&def, key).tries(tries).trusting(trust))
+                }
+                (Provider::OpenAi, Some(key)) => {
+                    Box::new(OpenAi::new(&def, key).tries(tries).trusting(trust))
+                }
                 (Provider::Claude | Provider::OpenAi, None) => {
                     return Err(format!("The model `{}` has no key.", def.name));
                 }
-                (Provider::OpenAiCompatible(url), key) => {
-                    Box::new(OpenAiCompatible::new(&def, url, key)?.tries(tries))
-                }
+                (Provider::OpenAiCompatible(url), key) => Box::new(
+                    OpenAiCompatible::new(&def, url, key)?
+                        .tries(tries)
+                        .trusting(trust),
+                ),
             };
             models.insert(agent.name.clone(), model);
         }

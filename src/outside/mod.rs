@@ -119,7 +119,7 @@ impl Hands {
         let (reply, changes) = match what.split_once('.') {
             _ if left.is_zero() => (Reply::Failed(LATE.into()), false),
             Some(("http", method)) => {
-                let reply = http::call(method, args, left);
+                let reply = http::call(method, args, left, &self.servers.settings.trust);
                 let refused = matches!(&reply, Reply::Done(v)
                     if matches!(v.field("status"), Some(Value::Int(400..=499))));
                 // The service may have done a part before it broke.

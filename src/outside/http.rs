@@ -7,6 +7,7 @@ use ureq::http::{HeaderMap, HeaderName, HeaderValue, Method, Response};
 use ureq::{Agent, Body, Error, RequestBuilder, Timeout};
 
 use super::{Args, Reply, json};
+use crate::trust::{self, Trust};
 use crate::value::Value;
 
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
@@ -92,7 +93,7 @@ fn form(v: Value) -> Result<Vec<u8>, String> {
     Ok(out.into_bytes())
 }
 
-pub(super) fn call(method: &str, mut args: Args, left: Duration) -> Reply {
+pub(super) fn call(method: &str, mut args: Args, left: Duration, trust: &Trust) -> Reply {
     let mut build = || -> Result<(Request, Duration), String> {
         let method = Method::from_bytes(method.to_uppercase().as_bytes())
             .map_err(|_| "This method does not exist".to_string())?;
@@ -136,7 +137,7 @@ pub(super) fn call(method: &str, mut args: Args, left: Duration) -> Reply {
         Ok(r) => r,
         Err(why) => return Reply::Failed(why),
     };
-    match send(request, within) {
+    match send(request, within, trust) {
         Ok(a) => Reply::Done(response(a)),
         Err(Gone::Never(why)) => Reply::Failed(why),
         Err(Gone::Lost(why)) => Reply::Lost(why),
@@ -165,8 +166,8 @@ fn response(a: Answer) -> Value {
     Value::Record(fields)
 }
 
-pub(super) fn send(r: Request, within: Duration) -> Result<Answer, Gone> {
-    let (parts, mut body) = open(r, within)?.into_parts();
+pub(super) fn send(r: Request, within: Duration, trust: &Trust) -> Result<Answer, Gone> {
+    let (parts, mut body) = open(r, within, trust)?.into_parts();
     Ok(Answer {
         status: parts.status.as_u16(),
         headers: parts.headers,
@@ -175,7 +176,7 @@ pub(super) fn send(r: Request, within: Duration) -> Result<Answer, Gone> {
 }
 
 /// Sends, and comes back when the answer begins.
-pub(super) fn open(r: Request, within: Duration) -> Result<Response<Body>, Gone> {
+pub(super) fn open(r: Request, within: Duration, trust: &Trust) -> Result<Response<Body>, Gone> {
     // A redirect could carry a secret, or the work itself, to another address.
     let redirects = if r.method == Method::GET && !r.secret {
         REDIRECTS
@@ -187,6 +188,7 @@ pub(super) fn open(r: Request, within: Duration) -> Result<Response<Body>, Gone>
         .max_redirects(redirects)
         .max_redirects_will_error(false)
         .proxy(None)
+        .tls_config(trust.tls())
         .timeout_connect(Some(CONNECT_WITHIN))
         .timeout_global(Some(within.max(Duration::from_millis(1))))
         .user_agent("karta")
@@ -232,6 +234,9 @@ pub(super) fn read(body: &mut Body) -> Result<Vec<u8>, Gone> {
 fn explain(e: &Error) -> Gone {
     let never = |why: &str| Gone::Never(why.into());
     let lost = |why: &str| Gone::Lost(why.into());
+    if let Some(why) = trust::refused(e) {
+        return Gone::Never(format!("The certificate of the service {why}"));
+    }
     match e {
         Error::Timeout(Timeout::Connect | Timeout::Resolve) => {
             never("The service could not be reached in time")

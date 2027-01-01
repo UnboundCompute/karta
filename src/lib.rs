@@ -26,6 +26,7 @@ pub mod gate;
 pub mod outside;
 pub mod records;
 pub mod store;
+pub mod trust;
 pub mod turn;
 pub mod web;
 pub mod webchat;
