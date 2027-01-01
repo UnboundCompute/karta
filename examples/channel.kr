@@ -1,0 +1,30 @@
+// Messages over another service instead of the chat page, and a signed event from a shop.
+// Start it with CHANNEL_KEY and SHOP_KEY in the environment, and --port 8080.
+keep history 30.days
+
+event Message(id: Id, from: Person, text: Text)
+  from webhook "/messages" signed hmac("X-Signature", secret("CHANNEL_KEY")) {
+  return Message(id: body["id"].id, from: body["from"].id, text: body["text"].text)
+}
+
+event Paid(id: Id, by: Person, order: Text)
+  from webhook "/paid" signed hmac("X-Signature", secret("SHOP_KEY")) {
+  // Other kinds of events are not for us.
+  if body["type"].text != "paid" { return }
+  return Paid(id: body["id"].id, by: body["customer"].id, order: body["order"]["name"].text)
+}
+
+action send(to: Person, text: Text) within 10.seconds keyed {
+  http.post("http://127.0.0.1:8801/messages",
+    form: { to: to.id, text: text },
+    headers: { "Authorization": "Bearer {secret("CHANNEL_KEY")}", "Idempotency-Key": key })?
+}
+
+agent Desk(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  starts and receives Paid(p) if p.by == customer
+  allow send(to, _) if to == customer
+
+  on Message(m) as reply { send(customer, "You wrote: {m.text}") }
+  on Paid(p) as thanks { send(customer, "Thank you for paying for {p.order}.") }
+}

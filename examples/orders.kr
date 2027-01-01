@@ -1,0 +1,33 @@
+// Takes an order in the chat and gives it to the service of a shop.
+// Start it with SHOP_KEY in the environment.
+use chat { Message, send }
+keep history 30.days
+
+// `keyed`: after a lost answer it is sent again with the same key, so the shop can see
+// that it is the same order.
+action order(what: Text) -> Text within 10.seconds keyed {
+  let r = http.post("http://127.0.0.1:8801/orders",
+    json: { what: what },
+    headers: { "Authorization": "Bearer {secret("SHOP_KEY")}", "Idempotency-Key": key })?
+  if r.status != 200 { fail "the shop said {r.status}" }
+  return r.json["id"].text
+} undo {
+  http.delete("http://127.0.0.1:8801/orders/{result}",
+    headers: { "Authorization": "Bearer {secret("SHOP_KEY")}" })?
+}
+
+agent Orders(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  allow send(to, _) if to == customer
+  allow order
+  forbid order if count(order, in: 1.hour) >= 5
+
+  on Message(m) as buy {
+    match order(m.text) {
+      Done(id) => send(customer, "Your order has the number {id}.")
+      Blocked(why) => send(customer, "That is enough for now.")
+      Failed(why) => send(customer, "It did not work: {why}")
+      Unknown => send(customer, "I do not know whether it worked. I will look.")
+    }
+  }
+}
