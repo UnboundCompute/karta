@@ -1,0 +1,137 @@
+//! Cancels work, with the actions that it has not sent yet.
+
+use rusqlite::{OptionalExtension, params};
+
+use super::{ACTIVE, ActionRow, Desk, Res, Spare, action_row};
+use crate::value::Value;
+
+impl Desk<'_> {
+    /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
+    /// its name.
+    pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<()> {
+        self.tx
+            .prepare_cached("UPDATE work SET state = 'cancelled', frame = NULL WHERE id = ?1")?
+            .execute([id])?;
+        self.tx
+            .prepare_cached(
+                "UPDATE thinks SET state = 'dropped' WHERE work = ?1 AND state = 'asked'",
+            )?
+            .execute([id])?;
+        let sql = "SELECT id, turn, by_case, event, state FROM actions
+                   WHERE work = ?1 AND state IN ('asked','sending','recovering')";
+        self.stop_actions(sql, id, spare)
+    }
+
+    fn stop_actions(&self, sql: &str, param: i64, spare: Spare) -> Res<()> {
+        let rows: Vec<ActionRow> = self
+            .tx
+            .prepare_cached(sql)?
+            .query_map([param], action_row)?
+            .collect::<Result<_, _>>()?;
+        for a in rows {
+            if spare.keeps(a.turn, a.by_case, a.event) {
+                continue;
+            }
+            match a.state.as_str() {
+                "asked" => self.end_action(a.id, "cancelled", None, "")?,
+                // It may already have happened. It is not sent again, so the truth can only
+                // come from an attempt that is still out.
+                "sending" => {
+                    self.tx
+                        .prepare_cached("UPDATE actions SET stop = 1 WHERE id = ?1")?
+                        .execute([a.id])?;
+                }
+                _ => self.end_action(
+                    a.id,
+                    "unknown",
+                    Some(Value::variant("Unknown", None)),
+                    "its work was cancelled before the result was known",
+                )?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Stops all work of a name, with any key. Events still waiting for it are kept.
+    /// Gives the full names that must be settled.
+    pub fn cancel_name(
+        &self,
+        agent: i64,
+        base: &str,
+        me: Option<i64>,
+        spare: Spare,
+    ) -> Res<Vec<String>> {
+        self.cancel_where(agent, Some(base), me, spare)
+    }
+
+    /// Stops all work, drops waiting events older than the one that caused this turn, and
+    /// drops every unsent action of the agent.
+    pub fn cancel_all(&self, agent: i64, me: Option<i64>, spare: Spare) -> Res<Vec<String>> {
+        let names = self.cancel_where(agent, None, me, spare)?;
+        let sender: Option<String> = match spare.event {
+            Some(e) => self
+                .tx
+                .prepare_cached("SELECT sender FROM events WHERE seq = ?1")?
+                .query_row([e], |r| r.get(0))
+                .optional()?,
+            None => None,
+        };
+        let dropped: Vec<(i64, String, String)> = self
+            .tx
+            .prepare_cached(
+                "SELECT w.id, e.sender, e.id FROM work w JOIN events e ON e.seq = w.event
+                 WHERE w.agent = ?1 AND w.state = 'queued' AND w.is_on AND w.event < ?2",
+            )?
+            .query_map(params![agent, spare.event.unwrap_or(0)], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (id, from, event) in dropped {
+            self.tx
+                .prepare_cached("UPDATE work SET state = 'dropped' WHERE id = ?1")?
+                .execute([id])?;
+            let text = format!("The waiting event {event} from {from} was dropped by `cancel all`");
+            if Some(&from) == sender.as_ref() {
+                self.log(agent, &text)?;
+            } else {
+                self.report(agent, &text)?;
+            }
+        }
+        let sql = "SELECT id, turn, by_case, event, state FROM actions
+                   WHERE agent = ?1 AND state IN ('asked','sending','recovering')";
+        self.stop_actions(sql, agent, spare)?;
+        Ok(names)
+    }
+
+    fn cancel_where(
+        &self,
+        agent: i64,
+        base: Option<&str>,
+        me: Option<i64>,
+        spare: Spare,
+    ) -> Res<Vec<String>> {
+        type R = (i64, String, i64, bool, Option<i64>);
+        let rows: Vec<R> = self
+            .tx
+            .prepare_cached(&format!(
+                "SELECT id, name, turn, by_case, event FROM work
+                 WHERE agent = ?1 AND (?2 IS NULL OR base = ?2)
+                   AND (state IN {ACTIVE} OR (state = 'queued' AND NOT is_on))"
+            ))?
+            .query_map(params![agent, base], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut names = Vec::new();
+        for (id, name, turn, by_case, event) in rows {
+            if me != Some(id) && spare.keeps(turn, by_case, event) {
+                continue;
+            }
+            self.cancel_work(id, spare)?;
+            names.push(name);
+        }
+        names.sort();
+        names.dedup();
+        Ok(names)
+    }
+}
