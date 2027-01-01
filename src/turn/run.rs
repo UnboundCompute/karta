@@ -289,6 +289,7 @@ impl<'a> Turn<'a> {
                     }
                 }
                 Op::AskPerson(a) => return self.ask_person(f, a),
+                Op::Hear(h) => return self.hear(f, h),
                 Op::Wait => match f.pop()? {
                     Value::Duration(ms) if ms >= 0 => return Ok(End::Wait(ms)),
                     _ => return error("The time to wait must not be negative"),

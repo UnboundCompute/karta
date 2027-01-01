@@ -28,7 +28,14 @@ pub struct Asked {
     /// How many changes its case had made before it was asked.
     pub changes: i64,
     pub at: i64,
+    /// Nothing was asked. Any message of the person about this answers it.
+    pub talk: i64,
 }
+
+/// The whole message is the answer, as in an instruction with `until`.
+pub(crate) const TALK_TEXT: i64 = 1;
+/// A case inside the case answers it once it is done.
+pub(crate) const TALK_INNER: i64 = 2;
 
 /// A question that was answered, as the place that a case can go back to.
 pub struct Before {
@@ -117,7 +124,7 @@ pub(super) fn all(conn: &Connection, which: &str, with: impl rusqlite::Params) -
 }
 
 const ALL: &str = "SELECT q.id, q.agent, q.work, q.flow, q.step, q.n, q.purpose, q.text, q.shape,
-                          q.items, q.exact, q.send, q.parts, q.tries, q.at, q.changes
+                          q.items, q.exact, q.send, q.parts, q.tries, q.at, q.changes, q.talk
                    FROM karta_questions q";
 
 fn read(r: &Row) -> rusqlite::Result<(Asked, String, Option<String>, String)> {
@@ -140,6 +147,7 @@ fn read(r: &Row) -> rusqlite::Result<(Asked, String, Option<String>, String)> {
         tries: r.get(13)?,
         at: r.get(14)?,
         changes: r.get(15)?,
+        talk: r.get(16)?,
     };
     Ok((asked, r.get(8)?, r.get(11)?, r.get(12)?))
 }

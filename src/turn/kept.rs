@@ -84,6 +84,8 @@ impl Turn<'_> {
                 shape: a.answer.as_ref(),
                 ..kept("ask", 1)
             },
+            Op::Hear(_) => kept("ask", 0),
+            Op::Until => kept("until", 1),
             Op::Wait => kept("wait", 1),
             Op::Report => kept("report", 1),
             Op::Parallel { .. } => kept("parallel", 1),

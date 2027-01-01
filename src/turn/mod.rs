@@ -26,6 +26,7 @@ mod sight;
 mod slice;
 mod undo;
 mod values;
+mod within;
 
 pub use frame::{Frame, WorkRef};
 pub use log::Log;

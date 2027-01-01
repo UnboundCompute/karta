@@ -6,6 +6,7 @@ mod asked;
 mod cancel;
 mod control;
 mod flows;
+mod open;
 mod questions;
 mod undo;
 
@@ -21,9 +22,11 @@ use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
 
 pub use asked::{Asked, Before};
+pub(crate) use asked::{TALK_INNER, TALK_TEXT};
 pub use control::{Change, entries, flows as all_flows, waiting_for};
 pub(crate) use control::{forget as forget_flows, forget_asked};
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
+pub(crate) use open::{Due, Reminders};
 pub use questions::SCHEMA as QUESTIONS;
 
 type Res<T> = Result<T, EngineError>;

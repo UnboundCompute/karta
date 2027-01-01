@@ -55,7 +55,7 @@ impl Engine {
             if !says(plan, &e.payload) || !holds(&mut turn, plan, frame)? {
                 return Ok(next_case(desk, e.seq, place + 1)?);
             }
-            desk.begin_flow(agent, &plan.name, e.seq, who.turn, &hash)?;
+            desk.begin_flow(agent, &plan.name, (e.seq, who.turn), &hash, None)?;
             desk.tx
                 .prepare_cached("UPDATE karta_events SET handled = 1 WHERE seq = ?1")?
                 .execute([e.seq])?;
