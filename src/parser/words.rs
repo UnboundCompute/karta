@@ -5,7 +5,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("judge", "Judges, AI questions used in a case, are"),
     ("goal", "Goals are"),
     ("budget", "Budgets are"),
-    ("whenever", "`whenever` rules are"),
     ("adapter", "Adapters written in Karta are"),
     ("trusted", "Trust labels are"),
     ("deadline", "Deadlines are"),
@@ -44,7 +43,7 @@ pub fn reserved(word: &str) -> bool {
         "and", "or", "not", "in", "is", "Context", "Some", "None", "all", "part", "parts",
         "import", "type", "fn", "parallel", "while", "break", "continue", "fail", "try", "except",
         "action", "event", "mcp", "cleanup",
-        "every",
+        "every", "whenever",
     ];
     WORDS.contains(&word)
         || UNSUPPORTED

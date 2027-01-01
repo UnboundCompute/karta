@@ -84,6 +84,7 @@ impl<'a> Checker<'a> {
             works: Vec::new(),
             tools: w.tools.iter().map(|(_, t)| self.tool_def(t)).collect(),
             every: Vec::new(),
+            whenever: Vec::new(),
         };
         for (key, r) in &w.rules {
             self.key_as(key);
@@ -102,6 +103,7 @@ impl<'a> Checker<'a> {
             def.works.push(self.work(w));
         }
         self.timed(w, &mut def);
+        self.whenever(w, &mut def);
         self.agent = None;
         self.home.clear();
         def

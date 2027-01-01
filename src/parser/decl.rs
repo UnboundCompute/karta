@@ -98,7 +98,17 @@ impl Parser {
             }
             Some("every") => {
                 let e = self.every()?;
-                self.hidden(file, span).every.push(e);
+                let waits = std::mem::take(&mut self.waits);
+                let top = self.hidden(file, span);
+                top.every.push(e);
+                top.waits.extend(waits);
+            }
+            Some("whenever") => {
+                let w = self.whenever()?;
+                let waits = std::mem::take(&mut self.waits);
+                let top = self.hidden(file, span);
+                top.whenever.push(w);
+                top.waits.extend(waits);
             }
             Some("allow") => {
                 return self.error(
@@ -108,7 +118,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `tool`, `action`, `event`, `mcp`, `forbid`, `every`, `part` or `agent`",
+                    "`import`, `use`, `keep history`, `model`, `data`, `type`, `fn`, `tool`, `action`, `event`, `mcp`, `forbid`, `every`, `whenever`, `part` or `agent`",
                 );
             }
         }

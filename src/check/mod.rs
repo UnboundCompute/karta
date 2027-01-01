@@ -29,6 +29,7 @@ mod rules;
 mod signature;
 mod stmt;
 mod time;
+mod whenever;
 mod tool;
 mod types;
 mod uses;
@@ -134,6 +135,8 @@ enum Place {
     Plain(&'static str),
     /// The condition of an `on`. May read data.
     Condition,
+    /// The condition of a `whenever`: data, and nothing that changes by itself.
+    Watch,
     Case,
     Work,
     /// The body of a function. What it does is checked where it is called.
@@ -317,7 +320,7 @@ impl<'a> Checker<'a> {
         }
         self.overlaps(&agents);
         self.check_calls();
-        Program {
+        let mut program = Program {
             format: FORMAT,
             name: self.source.name.clone(),
             models,
@@ -335,7 +338,9 @@ impl<'a> Checker<'a> {
                     code: f.code,
                 })
                 .collect(),
-        }
+        };
+        self.watched(file, &mut program);
+        program
     }
 
     /// The line of a place in its own file.

@@ -227,7 +227,7 @@ impl Engine {
     fn install(&self, program: Program) -> Res<Result<(), String>> {
         self.save()?;
         let hash = program.hash();
-        let done = self.write("the program", |desk| -> Result<(), Refused> {
+        let done = self.write_only("the program", |desk| -> Result<(), Refused> {
             let tx = desk.tx;
             let lost = match shape::prepare(tx, &program, desk.now) {
                 Ok(lost) => lost,
@@ -267,7 +267,8 @@ impl Engine {
             .borrow_mut()
             .insert(hash.clone(), program.clone());
         self.servers.open(&program);
-        *self.newest.borrow_mut() = (hash, program);
+        *self.newest.borrow_mut() = (hash.clone(), program.clone());
+        self.write_only("what holds now", |desk| desk.watch_all(&program, &hash))?;
         Ok(Ok(()))
     }
 

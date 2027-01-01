@@ -111,7 +111,10 @@ impl Engine {
             })?;
             if !next.is_due(self.now()) {
                 self.write("old private values", |desk| -> Res<()> {
-                    Ok(private::clear(desk.tx)?)
+                    private::clear(desk.tx)?;
+                    // Nothing tells of deleted records, so this looks at everything.
+                    let (hash, program) = self.newest.borrow().clone();
+                    desk.watch_all(&program, &hash)
                 })?;
                 self.after(After::Clean);
             }

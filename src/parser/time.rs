@@ -40,6 +40,41 @@ impl Parser {
         Ok(Timed { when, work })
     }
 
+    /// `whenever COND { }` or `whenever Order as o if COND { }`.
+    pub(super) fn whenever(&mut self) -> Res<Whenever> {
+        let from = self.span();
+        self.next();
+        let record = match &self.ahead(1).tok {
+            Tok::Word(w) if w == "as" && self.word().is_some() => {
+                let data = self.name("the name of a `data`")?;
+                self.next();
+                let name = self.name("a name for the record")?;
+                if !self.eat_word("if") {
+                    return self.unexpected("`if` and a condition on the record");
+                }
+                Some((data, name))
+            }
+            _ => None,
+        };
+        let cond = self.expr()?;
+        let span = from.to(self.last_span());
+        let (body, cleanup) = self.work_block()?;
+        // No name of the program can have a space.
+        let text = format!("whenever {}", span.start);
+        let type_name = |data: &Name| TypeName {
+            name: data.clone(),
+            of: Vec::new(),
+        };
+        let params = record.iter().map(|(d, n)| (n.clone(), type_name(d)));
+        let work = Work {
+            name: Name { text, span },
+            params: params.collect(),
+            body,
+            cleanup,
+        };
+        Ok(Whenever { record, cond, work })
+    }
+
     fn at_days(&mut self) -> Res<(When, String)> {
         let mut days = Vec::new();
         let mut text = String::from("every day");

@@ -108,7 +108,7 @@ impl<'a> Checker<'a> {
 }
 
 /// What is saved about it goes by its name, so two with the same words need a number.
-fn name(name: &mut String, others: &[program::Work]) {
+pub(super) fn name(name: &mut String, others: &[program::Work]) {
     let first = name.clone();
     let mut n = 1;
     while others.iter().any(|w| w.name == *name) {

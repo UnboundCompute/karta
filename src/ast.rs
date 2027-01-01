@@ -132,12 +132,23 @@ pub struct Items {
     /// Every event that a `wait` in it names.
     pub waits: Vec<EventPattern>,
     pub every: Vec<Timed>,
+    pub whenever: Vec<Whenever>,
 }
 
 /// `every 1.hour { }` or `every day at "09:00" { }`. Its code is work that nobody can name.
 #[derive(Debug)]
 pub struct Timed {
     pub when: When,
+    pub work: Work,
+}
+
+/// `whenever COND { }` or `whenever Order as o if COND { }`. The name of its work stands where
+/// the text before the block is.
+#[derive(Debug)]
+pub struct Whenever {
+    /// The data, and the name of the record in the condition and in the work.
+    pub record: Option<(Name, Name)>,
+    pub cond: Expr,
     pub work: Work,
 }
 

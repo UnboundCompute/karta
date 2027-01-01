@@ -117,6 +117,8 @@ pub struct AgentDef {
     pub tools: Vec<Tool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub every: Vec<Every>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub whenever: Vec<Whenever>,
 }
 
 /// The name of the agent that holds what stands at the top of a program.
@@ -135,6 +137,17 @@ pub enum When {
     Each(i64),
     /// At this minute of these days, where Monday is 0. No days means all.
     At { days: Vec<u8>, minute: u16 },
+}
+
+/// `works[work]` runs when the condition becomes true.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Whenever {
+    pub work: usize,
+    /// The condition is about each record of this data. Without it, it stands for itself.
+    pub data: Option<String>,
+    pub cond: Code,
+    /// The data that a condition without a record depends on.
+    pub reads: Vec<String>,
 }
 
 /// Something the AI may call.

@@ -32,6 +32,9 @@ impl Desk<'_> {
             .execute(params![def.name, json(key), json(start), starter, self.now])?;
         let agent = self.tx.last_insert_rowid();
         self.plan_agent(agent, def)?;
+        if def.name != HIDDEN {
+            self.watch_new(agent, def)?;
+        }
         Ok(agent)
     }
 

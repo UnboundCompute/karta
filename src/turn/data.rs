@@ -59,6 +59,13 @@ impl<'a> Turn<'a> {
         Value::Ref(def.name.clone(), id)
     }
 
+    /// A record that this code sees as it was at some time.
+    pub fn as_it_was(&mut self, data: &str, row: Row) -> Value {
+        let id = row.id.clone();
+        self.rows.insert((data.into(), id.clone()), row);
+        Value::Ref(data.into(), id)
+    }
+
     /// The record as it is now, or `None` if it was removed.
     pub(super) fn fetch(&mut self, def: &DataDef, id: &RowId) -> Res<Option<Row>> {
         let key = (def.name.clone(), id.clone());

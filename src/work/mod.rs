@@ -8,6 +8,7 @@ mod cleanup;
 pub mod every;
 mod undo;
 pub mod wait;
+pub mod whenever;
 
 use std::sync::atomic::AtomicBool;
 

@@ -181,6 +181,10 @@ impl Parser {
                 let e = self.every()?;
                 agent.every.push(e);
             }
+            Some("whenever") => {
+                let w = self.whenever()?;
+                agent.whenever.push(w);
+            }
             Some("parts") => {
                 self.next();
                 loop {
@@ -198,7 +202,7 @@ impl Parser {
             }
             _ => {
                 return self.unexpected(
-                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `every`, `fn`, `tool`, `reply` or `parts`",
+                    "`starts`, `receives`, `role`, `data`, `allow`, `forbid`, `case`, `on`, `work`, `every`, `whenever`, `fn`, `tool`, `reply` or `parts`",
                 );
             }
         }

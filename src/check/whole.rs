@@ -23,6 +23,7 @@ pub(super) struct Whole<'a> {
     pub tools: Of<'a, ast::Tool>,
     pub waits: Of<'a, EventPattern>,
     pub every: Of<'a, ast::Timed>,
+    pub whenever: Of<'a, ast::Whenever>,
 }
 
 impl<'a> Whole<'a> {
@@ -41,6 +42,7 @@ impl<'a> Whole<'a> {
         all(key, &items.tools, &mut self.tools);
         all(key, &items.waits, &mut self.waits);
         all(key, &items.every, &mut self.every);
+        all(key, &items.whenever, &mut self.whenever);
     }
 
     pub fn patterns(&self) -> impl Iterator<Item = &'a EventPattern> {
@@ -102,6 +104,7 @@ impl<'a> Checker<'a> {
             tools: Vec::new(),
             waits: Vec::new(),
             every: Vec::new(),
+            whenever: Vec::new(),
         };
         let mut reply = Vec::new();
         reply.extend(a.items.reply.as_ref().map(|r| (a.key.0.text.as_str(), r)));

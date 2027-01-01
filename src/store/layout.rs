@@ -187,6 +187,7 @@ pub fn prepare(tx: &Connection) -> Result<(), EngineError> {
     tx.execute_batch(crate::ai::SCHEMA)?;
     tx.execute_batch(crate::work::wait::SCHEMA)?;
     tx.execute_batch(crate::work::every::SCHEMA)?;
+    tx.execute_batch(crate::work::whenever::SCHEMA)?;
     add_columns(tx)?;
     tx.execute_batch(INDEXES)?;
     crate::records::upgrade::move_records(tx)?;

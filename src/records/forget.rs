@@ -248,6 +248,7 @@ fn agents(tx: &Connection, person: &str, empty: &str) -> Result<(), EngineError>
         }
         tx.execute("DELETE FROM karta_agents WHERE id = ?1", [id])?;
         tx.execute("DELETE FROM karta_every WHERE agent = ?1", [id])?;
+        tx.execute("DELETE FROM karta_whenever WHERE agent = ?1", [id])?;
     }
     // The changes that this agent made to data of all agents stay, but not its name.
     tx.execute(
