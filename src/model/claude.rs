@@ -63,7 +63,7 @@ impl Claude {
         }
         if !request.tools.is_empty() {
             let tools = request.tools.iter().map(|t| {
-                json!({ "name": t.name, "description": t.what, "input_schema": t.inputs, "strict": true })
+                json!({ "name": t.name, "description": t.what, "input_schema": t.inputs, "strict": !t.loose })
             });
             body["tools"] = tools.collect();
         }

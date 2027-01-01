@@ -257,6 +257,14 @@ impl<'a> Turn<'a> {
                         }
                     }
                 }
+                Op::Served => {
+                    let (id, blocked) = self.served(f)?;
+                    let Some(result) = blocked else {
+                        return Ok(End::Act(id));
+                    };
+                    f.push(result);
+                    return Ok(End::Again);
+                }
                 Op::Think => {
                     let Value::Context(parts) = f.pop()? else {
                         return error("`think` needs a `Context`");

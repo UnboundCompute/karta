@@ -1,6 +1,6 @@
 //! What a turn asks the AI for.
 
-use super::{Frame, Res, Turn, error};
+use super::{Frame, Res, Turn, Who, error};
 use crate::adapters::ToolInfo;
 use crate::ai::{self, Asker, History, Question, Shape};
 use crate::gate;
@@ -99,7 +99,10 @@ impl Turn<'_> {
         };
         self.add(f, &mut question, parts)?;
         let all = self.program.agent(who.kind).map_or(&[][..], |a| &a.tools);
-        for name in &ask.tools {
+        let (served, own): (Vec<_>, Vec<_>) = ask.tools.iter().partition(|n| n.contains('.'));
+        question.hidden = self.hidden(&who, &served)?;
+        question.served = served.into_iter().cloned().collect();
+        for name in own {
             let Some(tool) = all.iter().find(|t| t.name == *name) else {
                 return error(format!("The program is damaged: unknown tool `{name}`"));
             };
@@ -108,6 +111,7 @@ impl Turn<'_> {
                     name: name.clone(),
                     what: tool.what.clone(),
                     inputs: Shape::inputs(&tool.inputs, &self.program.data).schema(),
+                    loose: false,
                 });
             }
         }
@@ -116,6 +120,26 @@ impl Turn<'_> {
             return Ok(None);
         }
         self.ask(&question).map(Some)
+    }
+
+    /// The tools of these servers that a rule forbids whatever their inputs are. Only a rule
+    /// that names one can do that.
+    fn hidden(&self, who: &Who, served: &[&String]) -> Res<Vec<String>> {
+        if served.is_empty() {
+            return Ok(Vec::new());
+        }
+        let own = self.newest.agent(who.kind).map_or(&[][..], |a| &a.rules);
+        let mut names: Vec<&String> = own.iter().chain(&self.newest.forbids).map(|r| &r.action).collect();
+        names.retain(|n| n.contains('.'));
+        names.sort_unstable();
+        names.dedup();
+        let mut hidden = Vec::new();
+        for name in names {
+            if gate::hides(self.desk, self.newest, who.agent, who.kind, name)? {
+                hidden.push(name.clone());
+            }
+        }
+        Ok(hidden)
     }
 
     /// Asks for an answer that is on its way to a person. They see it being written only if

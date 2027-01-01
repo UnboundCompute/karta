@@ -3,6 +3,7 @@
 use rusqlite::params;
 
 use super::frame::Frame;
+use super::undo::Undo;
 use super::{Res, Turn, error, weigh};
 use crate::adapters::Letter;
 use crate::gate;
@@ -66,6 +67,17 @@ impl<'a> Turn<'a> {
             .query_row(rusqlite::params_from_iter(&args), |r| r.get(0))?;
         self.spend(16 + usize::try_from(n).unwrap_or(0) / 16)?;
         Ok(n)
+    }
+
+    /// Asks for the tool of an MCP server that the AI wants.
+    pub(super) fn served(&mut self, f: &mut Frame) -> Res<(i64, Option<Value>)> {
+        let (Value::Json(given), Value::Text(tool)) = (f.pop()?, f.pop()?) else {
+            return error("The program is damaged: a tool has no name or no inputs");
+        };
+        let (names, args): (Vec<_>, _) = crate::ai::inputs(given).or_else(error)?.into_iter().unzip();
+        let (id, blocked) = self.act(f, &tool, Some(&names), args, true)?;
+        self.changed(f, Undo::Act(id));
+        Ok((id, blocked))
     }
 
     /// Asks for an action. The rules are checked and the place of `count` is taken here, in

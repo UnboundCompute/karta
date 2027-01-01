@@ -26,6 +26,12 @@ pub struct Question {
     /// The tools that the AI is shown, in the order of the program.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolInfo>,
+    /// Tools of MCP servers: `Files.` for all of one, `Files.read` for one tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub served: Vec<String>,
+    /// Those of them that the rules forbid whatever the inputs are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
     /// How many answers the AI may give before it must be done. `None` is no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turns: Option<i64>,

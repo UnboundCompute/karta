@@ -341,6 +341,11 @@ fn result(server: &str, r: Json) -> Reply {
         // Many servers write JSON into the text instead.
         _ => json_value::read(text.as_bytes()).unwrap_or(Json::Null),
     };
+    // The AI reads only the text.
+    let text = match text.is_empty() && !value.is_null() {
+        true => value.to_string(),
+        false => text,
+    };
     Reply::Done(Value::Record(vec![
         ("text".into(), Value::Text(text)),
         ("json".into(), Value::Json(value)),

@@ -124,6 +124,10 @@ pub struct ToolInfo {
     pub what: String,
     /// The schema of an object with the inputs.
     pub inputs: Json,
+    /// The schema is from somebody else, so it may use what services allow only when they
+    /// do not promise to keep to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loose: bool,
 }
 
 /// The AI asks for a tool.

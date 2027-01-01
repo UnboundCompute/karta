@@ -5,6 +5,7 @@ mod chat;
 mod files;
 mod give;
 mod question;
+mod served;
 mod shape;
 mod store;
 
@@ -13,5 +14,6 @@ pub use chat::{History, heard, history, said};
 pub use files::{FileRef, attached, keep, read_file};
 pub use give::{give, number};
 pub use question::{Piece, Question};
+pub use served::{Served, inputs};
 pub use shape::{Shape, object};
 pub use store::{Asker, SCHEMA, spent};

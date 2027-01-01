@@ -29,6 +29,8 @@ pub const OLDEST_FORMAT: u32 = 1;
 pub const KEY_SLOT: usize = 0;
 pub const START_SLOT: usize = 1;
 pub const FIRST_SLOT: usize = 2;
+/// The function that runs a tool of an MCP server for the AI. No writer can use this name.
+pub const SERVED: &str = "tool of a server";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Code {
@@ -134,6 +136,8 @@ pub enum Op {
     Config(String),
     Group(String),
     /// An id and the name of a service to the person who has it there, or `back`.
+    /// Uses the tool of an MCP server whose name and inputs as JSON are on the stack.
+    Served,
     Service {
         back: bool,
     },
@@ -322,6 +326,7 @@ pub struct Tool {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ask {
     pub answer: Shape,
+    /// Names of tools, `Files.read` for one of an MCP server, and `Files.` for all of its.
     pub tools: Vec<String>,
     /// Is the limit of turns on the stack.
     pub turns: bool,

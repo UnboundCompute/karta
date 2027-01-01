@@ -1,14 +1,18 @@
 //! Asks the AI, and gives its answers to the work that waits for them.
 
+use std::time::Duration;
+
 use rusqlite::params;
 
 use super::{Engine, MAX_OUT, MINUTE, Msg, Res, THINK_GRACE};
 use crate::adapters::{ModelRequest, ModelResult, Part, Thought};
-use crate::ai::{Piece, Question, attached, spent};
+use crate::ai::{Piece, Question, Served, attached, spent};
 use crate::program::ModelDef;
 use crate::records::private::Pairs;
 
 const DAY: i64 = 86_400_000;
+/// How long the MCP servers may take to say which tools they have.
+const LIST: i64 = 30_000;
 
 impl Engine {
     /// Starts the AI calls that are saved and not out yet. Never while a group is open, so
@@ -42,7 +46,8 @@ impl Engine {
         // One that is gone fails at once, so its time does not matter.
         let (kind, def) = self.asks(id)?;
         let limit = def.as_ref().map_or(MINUTE, |m| m.timeout);
-        let until = self.now() + limit + THINK_GRACE;
+        let list = if question.served.is_empty() { 0 } else { LIST };
+        let until = self.now() + limit + list + THINK_GRACE;
         self.thinks.borrow_mut().insert(id, until);
         if let Some(why) = self.spent_all(&kind)? {
             let _ = self
@@ -56,7 +61,7 @@ impl Engine {
                 Piece::File(f) => Part::File(attached(&self.conn, f)?),
             })
         });
-        let request = ModelRequest {
+        let mut request = ModelRequest {
             id,
             model: def.map(|m| m.name).unwrap_or_default(),
             agent: kind,
@@ -79,6 +84,7 @@ impl Engine {
             self.back.clone(),
             self.options.hook.clone(),
         );
+        let (servers, program) = (self.servers.clone(), self.newest());
         let failed = ModelResult::Failed("There was no room for another AI call".into());
         // The service has no key for "the same call again". If this process dies before the
         // answer is saved, the next one finds the call still asked and makes it again. Both
@@ -86,7 +92,17 @@ impl Engine {
         self.launch(Msg::Thought(id, failed.into()), move || {
             let hook = |what: &str| hook.iter().for_each(|h| h(what));
             hook("before asking the AI");
-            let thought = match &question.live {
+            let (asked, hidden) = (&question.served, &question.hidden);
+            let within = Duration::from_millis(LIST.unsigned_abs());
+            let served = Served::add(&mut request, asked, hidden, (&servers, &program), within);
+            let served = match served {
+                Ok(s) => s,
+                Err(why) => {
+                    let _ = back.send(Msg::Thought(id, ModelResult::Failed(why).into()));
+                    return;
+                }
+            };
+            let mut thought = match &question.live {
                 Some(to) => {
                     // They see the real values, also when one comes in two pieces.
                     let mut held = String::new();
@@ -106,6 +122,7 @@ impl Engine {
                 }
                 None => ai.think(&request),
             };
+            served.name(&mut thought);
             hook("after asking the AI");
             let _ = back.send(Msg::Thought(id, thought));
         });

@@ -1,13 +1,13 @@
 //! Tools, `think`, and files for the AI.
 
-use super::Checker;
+use super::{Checker, Param};
 use super::deeds::{Deed, From};
 use super::fns::{FnInfo, Todo, does};
 use super::words::a;
 use crate::ai::Shape;
 use crate::ast::{self, *};
 use crate::diag::Span;
-use crate::program::{self, Ask, Op};
+use crate::program::{self, Ask, FIRST_SLOT, Op, SERVED};
 use crate::value::Type;
 
 impl<'a> Checker<'a> {
@@ -179,6 +179,21 @@ impl<'a> Checker<'a> {
                     self.wrong(item.span, format!("`{n}` is given twice"));
                 }
                 ExprKind::Name(n) if self.find_tool(n).is_some() => names.push(n.clone()),
+                ExprKind::Name(n) if self.known.servers.contains(n) => {
+                    self.add_served(&mut names, item.span, format!("{n}."));
+                }
+                ExprKind::Field(of, tool) => match &of.kind {
+                    ExprKind::Name(n) if self.known.servers.contains(n) => {
+                        self.add_served(&mut names, item.span, format!("{n}.{}", tool.text));
+                    }
+                    _ => {
+                        self.wrong_hint(
+                            item.span,
+                            "This is not a tool of an MCP server",
+                            "Write `mcp Files from ...` first, and then `Files` or `Files.read` here",
+                        );
+                    }
+                },
                 ExprKind::Name(n) => {
                     self.wrong_hint(
                         item.span,
@@ -192,6 +207,45 @@ impl<'a> Checker<'a> {
             }
         }
         names
+    }
+
+    /// Notes `Files.` or `Files.read`, and makes the function that runs such a tool.
+    fn add_served(&mut self, names: &mut Vec<String>, span: Span, name: String) {
+        let server = name.split_inclusive('.').next().unwrap_or_default();
+        if names.iter().any(|n| *n == name || *n == server) {
+            let text = format!("`{}` is given already", name.trim_end_matches('.'));
+            self.wrong(span, text);
+            return;
+        }
+        names.push(name);
+        if self.fns.iter().any(|f| f.name == SERVED) {
+            return;
+        }
+        let param = |name: &str, ty| Param {
+            name: name.into(),
+            ty,
+            default: None,
+        };
+        let ops = vec![
+            Op::Load(FIRST_SLOT),
+            Op::Load(FIRST_SLOT + 1),
+            Op::Served,
+            Op::Try,
+            Op::Field("text".into()),
+            Op::Return,
+        ];
+        self.fns.push(FnInfo {
+            name: SERVED.into(),
+            params: vec![param("tool", Type::Text), param("input", Type::Json)],
+            tool: true,
+            gives: Type::Text,
+            does: does::PAUSE | does::CHANGE,
+            calls: Vec::new(),
+            code: program::Code {
+                ops,
+                slots: FIRST_SLOT + 2,
+            },
+        });
     }
 
     /// `Image(path)` and `File(path)`.

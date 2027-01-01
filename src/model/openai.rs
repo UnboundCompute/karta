@@ -129,7 +129,7 @@ fn body(common: &Common, request: &ModelRequest, instructions: &str) -> Option<J
                 "name": t.name,
                 "description": t.what,
                 "parameters": t.inputs,
-                "strict": true,
+                "strict": !t.loose,
             }})
         });
         body["tools"] = tools.collect();
