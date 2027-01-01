@@ -62,6 +62,7 @@ pub(super) fn child() {
         clock: Arc::new(FakeClock::new(START)),
         full_sync: false,
         hook: Some(hook),
+        settings: Arc::default(),
     };
     let handle = engine::start(&dir.join("state.db"), compile(&agent(ECHO)), options).unwrap();
     std::thread::scope(|s| {

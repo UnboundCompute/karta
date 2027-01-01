@@ -10,6 +10,7 @@ use karta::check;
 use karta::diag::Source;
 use karta::engine::{self, Handle, Hook, Idle, Options};
 use karta::program::Program;
+use karta::settings::Settings;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -43,6 +44,10 @@ pub fn compile(text: &str) -> Program {
     try_compile(text, Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{e}"))
 }
 
+pub fn settings(yaml: &str) -> Arc<Settings> {
+    Arc::new(karta::settings::read(yaml).unwrap_or_else(|e| panic!("{e:?}")))
+}
+
 /// An agent for each person, with the given lines inside.
 pub fn agent(lines: &str) -> String {
     format!(
@@ -63,6 +68,7 @@ pub struct Bench {
     pub clock: Arc<FakeClock>,
     pub db: PathBuf,
     pub hook: Option<Hook>,
+    pub settings: Arc<Settings>,
     handle: Option<Handle>,
     count: AtomicUsize,
 }
@@ -71,13 +77,21 @@ impl Bench {
     pub fn new(name: &str, text: &str) -> Bench {
         Bench::with(name, text, None)
     }
+    /// With the text of a config.yaml.
+    pub fn config(name: &str, text: &str, yaml: &str) -> Bench {
+        Bench::start(name, text, None, settings(yaml))
+    }
     pub fn with(name: &str, text: &str, hook: Option<Hook>) -> Bench {
+        Bench::start(name, text, hook, Arc::default())
+    }
+    fn start(name: &str, text: &str, hook: Option<Hook>, settings: Arc<Settings>) -> Bench {
         let mut b = Bench {
             chat: Arc::default(),
             model: Arc::default(),
             clock: Arc::new(FakeClock::new(START)),
             db: folder(name).join("state.db"),
             hook,
+            settings,
             handle: None,
             count: AtomicUsize::new(0),
         };
@@ -95,6 +109,7 @@ impl Bench {
             clock: self.clock.clone(),
             full_sync: false,
             hook: self.hook.clone(),
+            settings: self.settings.clone(),
         }
     }
     pub fn handle(&self) -> &Handle {

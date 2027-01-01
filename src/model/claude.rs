@@ -159,7 +159,8 @@ fn read(reply: &Json) -> Thought {
     let texts = blocks.iter().filter(|b| b["type"] == "text");
     let text = || texts.filter_map(|b| b["text"].as_str()).collect::<String>();
     let result = match reply["stop_reason"].as_str() {
-        Some("end_turn" | "stop_sequence") => finished(&text()),
+        // With the last one the text may have the wrong form. Karta looks at it in any case.
+        Some("end_turn" | "stop_sequence" | "schema_enforcement_failed") => finished(&text()),
         Some("tool_use") => calls(&reply["content"], blocks, text()),
         Some("max_tokens" | "model_context_window_exceeded") => ModelResult::Cut,
         Some("refusal") => ModelResult::Refused,

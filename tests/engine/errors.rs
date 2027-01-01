@@ -139,7 +139,7 @@ fn an_ai_failure_ends_the_work_and_is_reported() {
 
 #[test]
 fn a_saved_ai_call_is_read_in_its_old_and_new_form() {
-    use karta::turn::Question;
+    use karta::ai::Question;
     let old = Question::read(r#"["Be kind.","Hi"]"#).unwrap();
     assert_eq!((old.role.as_str(), old.parts.len()), ("", 2));
     let new = Question::read(r#"{"role":"Be kind.","parts":["Hi"]}"#).unwrap();
