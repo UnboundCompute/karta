@@ -55,6 +55,9 @@ pub(super) struct Pending {
     pub(super) read: bool,
 }
 
+/// The flow, what its step gets, and the same for what was only read.
+pub type Arrived = (i64, Entry, Option<(String, Value)>);
+
 impl Pending {
     pub(super) fn key(&self) -> String {
         format!("{}/{}/{}", self.step, self.kind, self.n)
@@ -184,7 +187,7 @@ impl Frame {
     }
 
     /// The result it waited for, with what it belongs to.
-    pub fn arrived(&mut self) -> Option<(i64, Entry, Option<(String, Value)>)> {
+    pub fn arrived(&mut self) -> Option<Arrived> {
         let v = self.now.stack.pop();
         self.to_top();
         let log = self.flow.as_mut()?;
