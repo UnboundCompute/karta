@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 11] = [
+const ADDED: [(&str, &str, &str); 12] = [
     ("karta_events", "frame", "TEXT"),
     // the agent that another one told this, in which turn, and how many questions led to it
     ("karta_events", "target", "TEXT"),
@@ -139,6 +139,8 @@ const ADDED: [(&str, &str, &str); 11] = [
     ("karta_work", "result", "TEXT"),
     // 1 for a row that is a `cleanup`, 2 for work whose `cleanup` has a row
     ("karta_work", "cleanup", "INTEGER"),
+    // when work that no event started was seen to be over
+    ("karta_work", "over", "INTEGER"),
     ("karta_thinks", "agent", "INTEGER"),
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
@@ -149,6 +151,8 @@ const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS karta_work_moved ON karta_work(agent) WHERE state = 'moved';
 CREATE INDEX IF NOT EXISTS karta_events_moved ON karta_events(agent) WHERE stage = 'moved';
 CREATE INDEX IF NOT EXISTS karta_thinks_event ON karta_thinks(event);
+CREATE INDEX IF NOT EXISTS karta_work_over ON karta_work(over) WHERE over IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_work_alone ON karta_work(id) WHERE event IS NULL AND over IS NULL;
 CREATE INDEX IF NOT EXISTS karta_work_parent ON karta_work(parent, state)
   WHERE parent IS NOT NULL;
 ";
