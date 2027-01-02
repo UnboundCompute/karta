@@ -103,6 +103,16 @@ pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
     done.map_or_else(|| error(TOO_LARGE), Ok)
 }
 
+/// The first picture among the files of a message.
+fn first_picture(message: &Value) -> Value {
+    let Some(Value::List(files)) = message.field("files") else {
+        return Value::none();
+    };
+    let picture = |v: &&Value| matches!(v, Value::File(f) if f.media.starts_with("image/"));
+    let first = files.iter().find(picture);
+    first.cloned().map_or_else(Value::none, Value::some)
+}
+
 pub(super) fn field(v: Value, name: &str) -> Res<Value> {
     let v = match v {
         Value::Variant(n, Some(inner)) if n == "Some" => *inner,
@@ -115,7 +125,13 @@ pub(super) fn field(v: Value, name: &str) -> Res<Value> {
         (Value::Json(j), _) => return json::field(j, name).or_else(error),
         (v @ Value::Record(_), _) => match v.field(name) {
             Some(v) => v.clone(),
-            // The one field that the record of an answer can be without.
+            // A message without files is saved without this field.
+            None if name == "files" => Value::List(Vec::new()),
+            None if name == "image" => first_picture(&v),
+            // The fields that the record of an answer can be without.
+            None if name == "file" => {
+                return error("The answer of the service is no file that the AI can read");
+            }
             None if name == "json" => return error("The answer of the service is not JSON"),
             None => return error(format!("The record has no field `{name}`")),
         },

@@ -18,3 +18,5 @@ pub mod table;
 pub mod undo;
 pub mod upgrade;
 mod write;
+
+pub use names::quote;

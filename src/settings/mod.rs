@@ -13,10 +13,12 @@ pub use read::read;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::diag::{Diag, Source, Span};
 use crate::program::{HIDDEN, ModelDef, Program, Provider};
+use crate::trust::Trust;
 use crate::value::{Type, Value};
 
 /// The name of the file, next to the program.
@@ -153,6 +155,11 @@ pub struct Settings {
     pub values: BTreeMap<String, Value>,
     /// Where files that the program names are looked for.
     pub folder: PathBuf,
+    /// Files that came with the program in a built file, used when the folder has none.
+    pub files: Arc<BTreeMap<String, Vec<u8>>>,
+    /// A file with authorities to trust next to the usual ones, and what is in it.
+    pub certificates: Option<(String, Span)>,
+    pub trust: Trust,
     /// The file itself and where it names things of the program, for errors.
     text: String,
     mentions: Vec<(Mention, Span)>,
@@ -172,6 +179,9 @@ impl Default for Settings {
             groups: BTreeMap::new(),
             values: BTreeMap::new(),
             folder: PathBuf::from("."),
+            files: Arc::default(),
+            certificates: None,
+            trust: Trust::default(),
             text: String::new(),
             mentions: Vec::new(),
         }
@@ -181,28 +191,51 @@ impl Default for Settings {
 impl Settings {
     /// Reads the file in this folder, if there is one. The error is ready to be shown.
     pub fn load(folder: &Path) -> Result<Settings, String> {
+        Self::load_or(folder, None, Arc::default())
+    }
+
+    /// The same, with the text that holds if the folder has no such file, and the files that
+    /// hold where the folder has none.
+    pub fn load_or(
+        folder: &Path,
+        inside: Option<&str>,
+        files: Arc<BTreeMap<String, Vec<u8>>>,
+    ) -> Result<Settings, String> {
         let path = folder.join(FILE);
         let shown = path.display().to_string();
-        let empty = || Settings {
-            folder: folder.into(),
-            ..Settings::default()
+        let Some(text) = text_of(&path)?.or_else(|| inside.map(String::from)) else {
+            return Ok(Settings {
+                folder: folder.into(),
+                files,
+                ..Settings::default()
+            });
         };
-        let info = match std::fs::metadata(&path) {
-            Ok(info) => info,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty()),
-            Err(e) => return Err(format!("Cannot read {shown}: {e}")),
-        };
-        if info.len() > MAX_BYTES {
-            return Err(format!("{shown} is larger than 1 MB"));
-        }
-        let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
-        let text =
-            String::from_utf8(bytes).map_err(|_| format!("{shown} is not plain UTF-8 text"))?;
         let source = Source { name: shown, text };
         let mut settings = read(&source.text).map_err(|errors| source.render_all(&errors))?;
         settings.folder = folder.into();
+        settings.files = files;
+        if let Some((name, span)) = &settings.certificates {
+            settings.trust = settings.trusted(name).map_err(|why| {
+                let hint = "Name a PEM file next to config.yaml, or with its whole path. It holds the certificate of the authority, and begins with `-----BEGIN CERTIFICATE-----`";
+                let wrong = Diag::new(*span, format!("Cannot use the certificates in `{name}`: {why}"));
+                source.render_all(&[wrong.hint(hint)])
+            })?;
+        }
         settings.text = source.text;
         Ok(settings)
+    }
+
+    fn trusted(&self, name: &str) -> Result<Trust, String> {
+        let bytes = match std::fs::read(self.folder.join(name)) {
+            Ok(bytes) => bytes,
+            Err(e) => self.files.get(name).cloned().ok_or(e.to_string())?,
+        };
+        Trust::read(&bytes)
+    }
+
+    /// The file as it is written. Empty if there is none.
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// What holds for an agent, by the name of its kind.
@@ -239,6 +272,21 @@ impl Settings {
     pub fn type_of(&self, name: &str) -> Option<Type> {
         self.values.get(name).map(type_of)
     }
+}
+
+fn text_of(path: &Path) -> Result<Option<String>, String> {
+    let shown = path.display();
+    let info = match std::fs::metadata(path) {
+        Ok(info) => info,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Cannot read {shown}: {e}")),
+    };
+    if info.len() > MAX_BYTES {
+        return Err(format!("{shown} is larger than 1 MB"));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not plain UTF-8 text"))?;
+    Ok(Some(text))
 }
 
 /// The type of a value that came from the file.

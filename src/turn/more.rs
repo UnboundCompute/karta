@@ -167,6 +167,25 @@ impl<'a> Turn<'a> {
                 let file = self.file(&path, *image)?;
                 f.push(file);
             }
+            Op::Decode { image } => {
+                let (data, name) = (f.pop()?.show(), f.pop()?.show());
+                match crate::ai::decoded(&name, &data, *image) {
+                    Ok(file) => {
+                        let file = self.take(file)?;
+                        f.push(file);
+                    }
+                    Err(why) => return error(why),
+                }
+            }
+            Op::Files => {
+                let files = match f.pop()? {
+                    Value::List(files) => files,
+                    Value::Variant(_, None) => Vec::new(),
+                    Value::Variant(_, Some(file)) => vec![*file],
+                    one => vec![one],
+                };
+                f.push(Value::Context(files));
+            }
             Op::Chat => {
                 let chat = self.chat(f)?;
                 f.push(chat);

@@ -1,5 +1,4 @@
-// Asks the AI about a picture that lies next to this file. `File("...")` does the same for
-// texts and PDFs.
+// Asks the AI about a picture and a PDF that lie next to this file.
 use chat { Message, send }
 
 model Main = openai("gpt-6-luna")
@@ -10,6 +9,6 @@ agent Viewer(person: Person) uses model Main {
 
   // The answer is shown on the chat page while it is written.
   on Message(m) as look {
-    send(person, think<Stream<Text>>(Context(m.text, Image("square.png"))))
+    send(person, think<Stream<Text>>(Context(m.text, Image("square.png"), File("invoice.pdf"))))
   }
 }

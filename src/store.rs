@@ -67,11 +67,20 @@ impl From<EngineError> for Fault {
 ///
 /// `full_sync` asks the disk itself to finish each write, which protects against loss of
 /// power. Without it a commit still survives the death of the process.
-pub fn open(path: &Path, full_sync: bool) -> Result<(Connection, i64), EngineError> {
+///
+/// `commands` says where the new owner takes commands.
+pub fn open(
+    path: &Path,
+    full_sync: bool,
+    commands: Option<&str>,
+) -> Result<(Connection, i64), EngineError> {
     let conn = connect(path, full_sync)?;
     let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
     prepare(&tx)?;
     let owner = take_over(&tx)?;
+    if let Some(place) = commands {
+        tx.execute("INSERT INTO karta_meta VALUES ('commands', ?1)", [place])?;
+    }
     tx.commit()?;
     Ok((conn, owner))
 }
@@ -96,6 +105,8 @@ pub fn connect(path: &Path, full_sync: bool) -> Result<Connection, EngineError> 
 pub fn take_over(tx: &Connection) -> Result<i64, EngineError> {
     let owner = meta(tx, "owner")?.unwrap_or(0) + 1;
     set_meta(tx, "owner", owner)?;
+    // The old one takes no more commands.
+    tx.execute("DELETE FROM karta_meta WHERE name = 'commands'", [])?;
     Ok(owner)
 }
 

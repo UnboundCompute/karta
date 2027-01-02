@@ -20,7 +20,7 @@ mod tool;
 mod types;
 mod words;
 
-pub use tool::{CHAT, ROLE};
+pub use tool::{CHAT, FILES, MESSAGE, ROLE};
 pub use words::{TOP_WORDS, reserved, unit_ms, unsupported};
 
 use crate::ast::*;

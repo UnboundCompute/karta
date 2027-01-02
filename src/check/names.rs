@@ -6,7 +6,7 @@ use super::fns::does;
 use super::{Checker, Place, action_inputs, event_fields};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::parser::{CHAT, ROLE, reserved, unsupported};
+use crate::parser::{CHAT, FILES, ROLE, reserved, unsupported};
 use crate::program::Op;
 use crate::value::{Type, Value};
 
@@ -155,6 +155,7 @@ impl Checker<'_> {
                 Type::Context
             }
             ROLE => self.name("role", span),
+            FILES => self.message_files(),
             CHAT => {
                 self.op(Op::Chat);
                 Type::Context

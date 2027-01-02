@@ -11,11 +11,13 @@
 //! being saved are saved together. Each caller still hears back only once its own is saved.
 
 mod engine;
+mod files;
 mod group;
 mod live;
 mod names;
 mod pages;
 
+pub use files::MOST_FILES;
 pub use names::{MAX_NAME, clean_name, names};
 pub use pages::{Message, Messages, Person};
 
@@ -26,7 +28,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::adapters::{Clock, SystemClock, lock};
+use crate::adapters::{Attached, Clock, SystemClock, lock};
 use crate::engine::Hook;
 use crate::store::{EngineError, has_table, set_meta};
 use group::Job;
@@ -63,6 +65,8 @@ CREATE TABLE IF NOT EXISTS karta_messages (
   event TEXT UNIQUE, client TEXT UNIQUE,
   -- from an agent: the key of the action
   action TEXT UNIQUE,
+  -- the message that this one quotes, of the same person
+  about INTEGER,
   taken INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS karta_messages_person ON karta_messages(person, seq);
 CREATE INDEX IF NOT EXISTS karta_messages_open ON karta_messages(seq) WHERE taken = 0;
@@ -124,6 +128,12 @@ impl WebChat {
             "DROP INDEX IF EXISTS messages_person; DROP INDEX IF EXISTS messages_open;",
         )?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(files::SCHEMA)?;
+        let quotes = "SELECT EXISTS (SELECT 1 FROM pragma_table_info('karta_messages')
+                      WHERE name = 'about')";
+        if !tx.query_row(quotes, [], |r| r.get::<_, bool>(0))? {
+            tx.execute_batch("ALTER TABLE karta_messages ADD COLUMN about INTEGER")?;
+        }
         let gone: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('karta_people') WHERE name = 'gone')",
             [],
@@ -194,12 +204,26 @@ impl WebChat {
 
     /// Saves a typed message. Gives its number, which is the same if the page sends it again.
     pub fn accept(&self, person: i64, client: &str, text: &str) -> Result<i64, No> {
+        self.reply(person, client, text, None, Vec::new())
+    }
+
+    /// The same for a message that quotes another one in the same chat, given by its number,
+    /// or that has files.
+    pub fn reply(
+        &self,
+        person: i64,
+        client: &str,
+        text: &str,
+        about: Option<i64>,
+        attached: Vec<Attached>,
+    ) -> Result<i64, No> {
         let fits = |c: char| c.is_ascii_alphanumeric() || c == '-';
         if !(8..=64).contains(&client.len()) || !client.chars().all(fits) {
             return Err(No::Wrong("The ID of the message is wrong".into()));
         }
         let text = text.replace("\r\n", "\n");
-        if text.trim().is_empty() {
+        files::check(&attached)?;
+        if text.trim().is_empty() && attached.is_empty() {
             return Err(No::Wrong("The message is empty".into()));
         }
         if text.chars().count() > MAX_TEXT {
@@ -209,12 +233,18 @@ impl WebChat {
         }
         let client = client.to_string();
         let seq = self.write("a typed message", move |tx| {
-            let old: Option<(i64, i64, String)> = tx
-                .prepare_cached("SELECT seq, person, text FROM karta_messages WHERE client = ?1")?
-                .query_row([&client], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            type Old = (i64, i64, String, Option<i64>);
+            let old: Option<Old> = tx
+                .prepare_cached(
+                    "SELECT seq, person, text, about FROM karta_messages WHERE client = ?1",
+                )?
+                .query_row([&client], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
                 .optional()?;
-            if let Some((seq, who, what)) = old {
-                if who == person && what == text {
+            if let Some((seq, who, what, quoted)) = old {
+                let same = who == person && what == text && quoted == about;
+                if same && files::are_of(tx, seq, &attached)? {
                     return Ok(seq);
                 }
                 return Err(No::Clash("This ID was used for a different message".into()));
@@ -226,14 +256,25 @@ impl WebChat {
             if member != Some(true) {
                 return Err(No::Wrong("This person is not in the list".into()));
             }
+            if let Some(about) = about {
+                let there: bool = tx
+                    .prepare_cached(
+                        "SELECT EXISTS (SELECT 1 FROM karta_messages WHERE seq = ?1 AND person = ?2)",
+                    )?
+                    .query_row([about, person], |r| r.get(0))?;
+                if !there {
+                    return Err(No::Wrong("The quoted message is not in this chat".into()));
+                }
+            }
             // Random, and not the number of the row: if this file is deleted and the one of
             // the engine is not, a new message must never look like an old one.
             tx.prepare_cached(
-                "INSERT INTO karta_messages (person, mine, text, at, event, client, taken)
-                 VALUES (?1, 1, ?2, ?3, 'web-' || lower(hex(randomblob(16))), ?4, 0)",
+                "INSERT INTO karta_messages (person, mine, text, at, event, client, about, taken)
+                 VALUES (?1, 1, ?2, ?3, 'web-' || lower(hex(randomblob(16))), ?4, ?5, 0)",
             )?
-            .execute(params![person, text, SystemClock.now(), client])?;
+            .execute(params![person, text, SystemClock.now(), client, about])?;
             let seq = tx.last_insert_rowid();
+            files::save(tx, seq, &attached)?;
             tx.prepare_cached("UPDATE karta_people SET seen = ?2 WHERE id = ?1")?
                 .execute([person, seq])?;
             clear(tx)?;
@@ -259,13 +300,20 @@ impl WebChat {
 
 /// Deletes what is left of forgotten people, as far as they have read it.
 fn clear(tx: &Connection) -> Result<(), No> {
-    tx.prepare_cached(
-        "DELETE FROM karta_messages WHERE taken <> 0
+    let deleted = tx
+        .prepare_cached(
+            "DELETE FROM karta_messages WHERE taken <> 0
            AND person IN (SELECT id FROM karta_people WHERE gone IS NOT NULL) AND EXISTS (
            SELECT 1 FROM karta_people p WHERE p.id = person AND seq <= p.gone
              AND (mine OR seq <= p.seen))",
-    )?
-    .execute([])?;
+        )?
+        .execute([])?;
+    if deleted > 0 {
+        tx.prepare_cached(
+            "DELETE FROM karta_attached WHERE message NOT IN (SELECT seq FROM karta_messages)",
+        )?
+        .execute([])?;
+    }
     const OVER: &str = "gone IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM karta_messages m WHERE m.person = karta_people.id AND m.seq <= gone)";
     tx.prepare_cached(&format!(

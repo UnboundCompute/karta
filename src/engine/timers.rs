@@ -116,6 +116,7 @@ impl Engine {
             if !next.is_due(self.now()) {
                 self.write("old private values", |desk| -> Res<()> {
                     private::clear(desk.tx)?;
+                    crate::ai::drop_unused(desk.tx)?;
                     // Nothing tells of deleted records, so this looks at everything.
                     let (hash, program) = self.newest.borrow().clone();
                     desk.watch_all(&program, &hash)
@@ -130,6 +131,7 @@ impl Engine {
         let kept = self.options.chat.forget(&person);
         self.write("a forgotten person", |desk| -> Res<()> {
             forget::rest(desk.tx, &person)?;
+            crate::ai::drop_unused(desk.tx)?;
             if let Err(why) = &kept {
                 let text = format!("The chat could not forget a person: {why}");
                 write_report(desk.tx, desk.now, "", false, &text)?;

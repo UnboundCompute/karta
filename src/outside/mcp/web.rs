@@ -12,6 +12,7 @@ use ureq::http::{HeaderMap, HeaderName, HeaderValue, Method, Response};
 use super::super::http::{self, Gone, Request};
 use super::rpc::{self, Era, MODERN, Said};
 use super::{Link, Tool, lock};
+use crate::trust::Trust;
 
 const MAX_ANSWER: u64 = 16 << 20;
 /// For the first questions, which do nothing.
@@ -20,6 +21,7 @@ const ASK_WITHIN: Duration = Duration::from_secs(30);
 pub(super) struct Site {
     url: String,
     headers: HeaderMap,
+    trust: Trust,
     era: Era,
     session: Option<HeaderValue>,
     next: AtomicI64,
@@ -41,13 +43,19 @@ fn lost(why: &str) -> Gone {
 }
 
 impl Site {
-    pub(super) fn open(url: &str, headers: HeaderMap, end: Instant) -> Result<Site, String> {
+    pub(super) fn open(
+        url: &str,
+        headers: HeaderMap,
+        trust: &Trust,
+        end: Instant,
+    ) -> Result<Site, String> {
         let why = |g: Gone| match g {
             Gone::Never(why) | Gone::Lost(why) => why,
         };
         let mut s = Site {
             url: url.into(),
             headers,
+            trust: trust.clone(),
             era: Era::Modern,
             session: None,
             next: AtomicI64::new(1),
@@ -166,7 +174,7 @@ impl Site {
             body: Some(message.to_string().into_bytes()),
             secret: true,
         };
-        let answer = http::open(request, left)?;
+        let answer = http::open(request, left, &self.trust)?;
         Ok(Back {
             status: answer.status().as_u16(),
             session: answer.headers().get("mcp-session-id").cloned(),

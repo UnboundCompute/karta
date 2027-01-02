@@ -109,7 +109,7 @@ impl Value {
             ("Failed", Some(why)) => format!("failed: {}", why.show()),
             ("Unknown", None) => "may or may not have happened".into(),
             ("Refused", None) => "was refused by the AI".into(),
-            ("Cut", None) => "was cut off before the answer was complete".into(),
+            ("Cut", None) => "was cut off at its limit of tokens, which counts its thinking too. Raise `max_tokens` of the model, or `ai_max_tokens` in config.yaml".into(),
             ("Invalid", None) => "gave an answer that cannot be used".into(),
             _ => format!("ended as {}", self.show()),
         }
