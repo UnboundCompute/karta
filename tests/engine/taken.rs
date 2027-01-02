@@ -106,3 +106,14 @@ fn messages_keep_their_order_when_a_result_was_lost() {
     b.idle();
     assert_eq!(b.texts(), ["one", "two"]);
 }
+
+#[test]
+fn branches_act_at_the_same_time() {
+    let s = Server::start([Reply::Hang]);
+    let lines = "  on Message(m) {
+    parallel for n in [1, 2] { pay(n)? }
+  }";
+    let b = Bench::new("taken-same-time", &program(&s, lines));
+    b.say("go");
+    until("both are out", || s.count() == 2);
+}

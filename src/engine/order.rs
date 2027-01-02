@@ -14,15 +14,24 @@ fn above(action: &str) -> String {
 /// One at a time for each agent, so that a person reads messages in the right order. A message
 /// whose result was lost still comes first, until it is there or the time for trying again is
 /// over. Other actions wait for such a one only while it goes out, as it may be tried for a day.
+/// Those of different branches of one `parallel for` do not wait for each other.
 ///
 /// `?2` is the time and `?3` the ids of the actions that are out.
-pub(super) fn must_wait() -> &'static str {
-    "EXISTS (SELECT 1 FROM karta_actions b
-       WHERE b.agent = a.agent AND b.state IN ('sending','recovering')
-         AND CASE WHEN b.state = 'sending' THEN 1
-             WHEN a.action = 'send' THEN b.action = 'send'
-             ELSE b.action <> 'send' AND (b.next <= ?2
-               OR b.id IN (SELECT value FROM json_each(?3))) END)"
+pub(super) fn must_wait() -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM karta_actions b
+           WHERE b.agent = a.agent AND b.state IN ('sending','recovering')
+             AND CASE WHEN b.state = 'sending' THEN 1
+                 WHEN a.action = 'send' THEN b.action = 'send'
+                 ELSE b.action <> 'send' AND (b.next <= ?2
+                   OR b.id IN (SELECT value FROM json_each(?3))) END
+             AND (a.action = 'send' OR b.action = 'send' OR NOT EXISTS (
+               SELECT 1 FROM karta_work v JOIN karta_work w ON w.parent = v.parent
+                 AND w.turn = v.turn AND w.id <> v.id
+               WHERE v.parent IS NOT NULL AND v.id IN {} AND w.id IN {})))",
+        above("a"),
+        above("b")
+    )
 }
 
 /// Code after a `try` goes on at once, but an action with code waits until what was done before
