@@ -317,10 +317,10 @@ fn tool_name(agent: &str, name: &str) -> String {
     format!("{agent}.tool {name}")
 }
 
-/// Files that a `Context` takes one by one: a list, or one that may be missing.
+/// Files that a `Context` takes one by one: a list, or one that may be missing, or both.
 pub(super) fn is_files(t: &Type) -> bool {
     match t {
-        Type::List(t) | Type::Option(t) => is_file(t),
+        Type::List(t) | Type::Option(t) => is_file(t) || is_files(t),
         _ => false,
     }
 }

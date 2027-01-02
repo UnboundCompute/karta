@@ -48,6 +48,19 @@ fn has_file(values: &[Value]) -> bool {
     })
 }
 
+/// The files inside a value, each once.
+fn files_in(v: &Value, out: &mut Vec<FileRef>) {
+    match v {
+        Value::File(f) if out.contains(f) => {}
+        Value::File(f) => out.push(f.clone()),
+        Value::List(all) | Value::Context(all) => all.iter().for_each(|v| files_in(v, out)),
+        Value::Record(all) => all.iter().for_each(|(_, v)| files_in(v, out)),
+        Value::Map(all) => all.iter().for_each(|(_, v)| files_in(v, out)),
+        Value::Variant(_, Some(v)) => files_in(v, out),
+        _ => {}
+    }
+}
+
 impl Question {
     /// A question of Karta itself. `purpose` says what to do and stands where instructions
     /// stand. What people wrote belongs in `fact`, which the AI gets as plain content.
@@ -96,7 +109,13 @@ impl Question {
                     self.role.push_str(text);
                 }
                 Value::File(file) => self.parts.push(Piece::File(file.clone())),
-                other => self.parts.push(Piece::Text(other.show())),
+                // The text says where in it the files belong, by their names.
+                other => {
+                    self.parts.push(Piece::Text(other.show()));
+                    let mut files = Vec::new();
+                    files_in(other, &mut files);
+                    self.parts.extend(files.into_iter().map(Piece::File));
+                }
             }
         }
     }
