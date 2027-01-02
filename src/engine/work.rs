@@ -12,7 +12,8 @@ use crate::turn::{End, Frame, Turn, Who, WorkRef};
 use crate::value::Value;
 use crate::work::{Desk, Programs};
 
-/// Work with its agent, name, code, saved place, event, parent and flow, and if it is a `cleanup`.
+/// Work with its agent, name, code, saved place, event, parent and flow, if it is a `cleanup`,
+/// and if other work may still take back what it does.
 type Row = (
     i64,
     i64,
@@ -25,6 +26,7 @@ type Row = (
     Option<i64>,
     Option<i64>,
     bool,
+    bool,
 );
 
 impl Engine {
@@ -35,7 +37,7 @@ impl Engine {
                 .conn
                 .prepare_cached(
                     "SELECT id, agent, name, is_on, place, program, frame, event, parent, flow,
-                            cleanup IS 1
+                            cleanup IS 1, kept_by IS NOT NULL
                      FROM karta_work w
                      WHERE state IN ('ready','moved') AND id > ?1
                        AND (flow IS NULL OR parent IS NOT NULL OR cleanup IS 1
@@ -63,6 +65,7 @@ impl Engine {
                         r.get(8)?,
                         r.get(9)?,
                         r.get(10)?,
+                        r.get(11)?,
                     ))
                 })
                 .optional()?)
@@ -82,7 +85,7 @@ impl Engine {
     }
 
     fn run_work(&self, row: Row) -> Res<()> {
-        let (id, agent, name, is_on, place, hash, frame, event, parent, flow, cleanup) = row;
+        let (id, agent, name, is_on, place, hash, frame, event, parent, flow, cleanup, kept) = row;
         if let (Some(flow), None, false) = (flow, parent, cleanup) {
             return self.step_flow(FlowWork {
                 id,
@@ -108,6 +111,7 @@ impl Engine {
         };
         let bytes = frame.len();
         let mut frame = Frame::read(&frame)?;
+        frame.keep = kept || parent.is_some();
         let open = frame.open().map(|o| o.turn);
         let undo = frame.undo_from();
         let result = self.write("a turn", |desk| -> Result<(), Fault> {
@@ -160,7 +164,9 @@ impl Engine {
                 if parent.is_some() {
                     return desk.end_branch(id, agent, &failed(&why));
                 }
-                desk.forget(id)?;
+                if !desk.belongs(id)? {
+                    desk.forget(id)?;
+                }
                 desk.drop_thinks(id)?;
                 desk.tx
                     .prepare_cached(

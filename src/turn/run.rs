@@ -328,6 +328,10 @@ impl<'a> Turn<'a> {
                     }
                 }
                 Op::CancelName(base) => {
+                    // It may be the case that this work belongs to.
+                    if f.may_go_back() {
+                        self.write_notes(f)?;
+                    }
                     let who = self.who()?;
                     let desk = self.desk;
                     let names = desk.cancel_name(who.agent, base, who.work, self.spare()?)?;
@@ -340,7 +344,8 @@ impl<'a> Turn<'a> {
                 }
                 Op::CancelSelf => {
                     if let Some(work) = self.who()?.work {
-                        self.desk.cancel_work(work, self.spare()?)?;
+                        let names = self.desk.cancel_work(work, self.spare()?)?;
+                        self.touched.extend(names);
                     }
                     return Ok(End::Cancelled);
                 }

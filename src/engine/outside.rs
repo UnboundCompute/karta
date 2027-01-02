@@ -168,21 +168,24 @@ impl Engine {
         let names: Vec<&str> = names.map(|a| a.name.as_str()).collect();
         desk.tx
             .prepare_cached(
-                "UPDATE karta_action_code SET undo = 'ready' WHERE action = ?1
+                "UPDATE karta_action_code SET undo = 'ready', done_order =
+                   (SELECT COALESCE(MAX(done_order), 0) + 1 FROM karta_action_code
+                    WHERE done_order IS NOT NULL)
+                 WHERE action = ?1
                    AND (undo IS NULL OR undo = 'after')
                    AND (SELECT action FROM karta_actions WHERE id = ?1)
                        IN (SELECT value FROM json_each(?2))",
             )?
             .execute(params![id, json(&names)])?;
-        if after && let Err(why) = desk.undo_action(id)? {
+        if after && let Err(why) = desk.undo_action(id, desk.undo_batch(None)?)? {
             let agent = "SELECT agent FROM karta_actions WHERE id = ?1";
             desk.report(desk.tx.query_row(agent, [id], |r| r.get(0))?, &why)?;
         }
         Ok(())
     }
 
-    /// Runs the next `undo`. They go in the order they were asked for, one at a time for each
-    /// agent, so that the last action can be taken back first.
+    /// Runs the next `undo`, one at a time for each agent. Of what is taken back together, the
+    /// action that was done last goes first. So the others wait while one of them is still out.
     pub(super) fn step_undo(&self) -> Res<bool> {
         if self.sends_out() >= MAX_OUT {
             return Ok(false);
@@ -195,8 +198,13 @@ impl Engine {
                    AND ((o.undo = 'recovering' AND o.undo_next <= ?1)
                     OR (o.undo = 'asked' AND NOT EXISTS (
                          SELECT 1 FROM karta_action_code p JOIN karta_actions b ON b.id = p.action
-                         WHERE p.undo = 'sending' AND b.agent = a.agent)))
-                 ORDER BY o.undo_order LIMIT 1",
+                         WHERE p.undo IN ('sending','recovering') AND b.agent = a.agent)
+                      AND NOT EXISTS (
+                         SELECT 1 FROM karta_action_code p JOIN karta_actions b ON b.id = p.action
+                         WHERE p.undo_order <= o.undo_order AND p.undo = 'after' AND b.agent = a.agent
+                           AND (b.state = 'sending' OR (b.state = 'recovering'
+                             AND (b.stop OR p.undo_order = o.undo_order))))))
+                 ORDER BY o.undo_order, o.done_order DESC, o.action DESC LIMIT 1",
             )?
             .query_row(params![self.now(), self.outside.resting_agents()], |r| {
                 r.get(0)

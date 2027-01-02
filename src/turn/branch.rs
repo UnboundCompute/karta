@@ -65,7 +65,9 @@ impl Desk<'_> {
     pub fn end_branch(&self, id: i64, agent: i64, result: &Value) -> Result<(), EngineError> {
         let failed = matches!(result, Value::Variant(n, _) if n == "Failed");
         if failed {
-            self.take_back(agent, id, 0)?;
+            for name in self.take_back(agent, id, 0)? {
+                self.settle(agent, &name)?;
+            }
         }
         self.tx
             .prepare_cached(
@@ -142,6 +144,9 @@ impl Desk<'_> {
                 next += 1;
             }
         }
+        self.tx
+            .prepare_cached("UPDATE karta_action_code SET undo_for = ?2 WHERE undo_for = ?1")?
+            .execute([child, parent])?;
         self.forget(child)?;
         Ok(next)
     }

@@ -39,6 +39,7 @@ pub(crate) use listed::{Listed, PICKED};
 pub(crate) use open::{Due, Reminders};
 pub(crate) use questions::QUOTES;
 pub use questions::SCHEMA as QUESTIONS;
+pub(crate) use undo::Batch;
 
 type Res<T> = Result<T, EngineError>;
 
@@ -176,7 +177,9 @@ impl Desk<'_> {
                     return Ok(());
                 }
                 self.log(agent, &format!("`{name}` was interrupted by a newer event"))?;
-                self.cancel_work(id, Spare::default())?;
+                for other in self.cancel_work(id, Spare::default())? {
+                    self.settle(agent, &other)?;
+                }
                 continue;
             }
             let woken: Option<i64> = self

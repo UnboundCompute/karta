@@ -17,6 +17,8 @@ pub enum Reply {
     Hang,
     /// Reads the request and ends the connection.
     Close,
+    /// Says `{}` after so many milliseconds.
+    Late(u64),
 }
 
 #[derive(Clone)]
@@ -131,6 +133,13 @@ fn serve(stream: TcpStream, seen: &Mutex<Vec<Request>>, plan: &Mutex<VecDeque<Re
         }
     };
     // The other side may have left, so errors do not matter.
+    if let Reply::Late(ms) = reply {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+    let reply = match reply {
+        Reply::Late(_) => say(200, json!({})),
+        other => other,
+    };
     match reply {
         Reply::Say(status, more, body) => {
             let _ = write!(
@@ -142,6 +151,7 @@ fn serve(stream: TcpStream, seen: &Mutex<Vec<Request>>, plan: &Mutex<VecDeque<Re
         Reply::Raw(bytes) => {
             let _ = stream.write_all(&bytes);
         }
+        Reply::Late(_) => {}
         Reply::Hang => {
             let _ = input.read(&mut [0]);
         }

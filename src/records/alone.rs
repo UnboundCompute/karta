@@ -11,6 +11,7 @@ type Res<T> = Result<T, EngineError>;
 fn ended() -> String {
     format!(
         "w.event IS NULL AND w.state NOT IN {ACTIVE} AND w.state NOT IN ('queued','held')
+         AND w.kept_by IS NULL
          AND NOT EXISTS (SELECT 1 FROM karta_work p WHERE w.parent = p.id
              AND p.state IN {ACTIVE})
          AND NOT EXISTS (SELECT 1 FROM karta_work c WHERE c.parent = w.id

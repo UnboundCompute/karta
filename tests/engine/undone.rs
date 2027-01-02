@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::common::server::{Reply, Server, say};
 use crate::common::*;
 
-fn program(server: &Server, lines: &str) -> String {
+pub(super) fn program(server: &Server, lines: &str) -> String {
     format!(
         "action pay(n: Int) -> Text within 5.seconds keyed {{
   http.post(\"{0}/pay{{n}}\", json: {{ n: n }})?
@@ -20,11 +20,11 @@ agent Helper(person: Person) {{\n{lines}\n}}\n",
     )
 }
 
-fn ok() -> Reply {
+pub(super) fn ok() -> Reply {
     say(200, json!({}))
 }
 
-fn paths(s: &Server) -> Vec<String> {
+pub(super) fn paths(s: &Server) -> Vec<String> {
     let path = |p: String| p.split(' ').nth(1).unwrap_or_default().to_string();
     s.requests().into_iter().map(|r| path(r.path)).collect()
 }

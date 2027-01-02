@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 25] = [
+const ADDED: [(&str, &str, &str); 28] = [
     ("karta_events", "frame", "TEXT"),
     // the agent that another one told this, in which turn, and how many questions led to it
     ("karta_events", "target", "TEXT"),
@@ -163,6 +163,11 @@ const ADDED: [(&str, &str, &str); 25] = [
     // Its number in the last list of open questions, and the message that led to the list.
     ("karta_asked", "place", "INTEGER"),
     ("karta_asked", "heard", "INTEGER"),
+    // Who may still take back what this work, begun with `do`, has done. As in `karta_undo`.
+    ("karta_work", "kept_by", "INTEGER"),
+    // Counts up as actions are done, and the work that took the action back.
+    ("karta_action_code", "done_order", "INTEGER"),
+    ("karta_action_code", "undo_for", "INTEGER"),
 ];
 
 /// Indexes that use the added columns.
@@ -178,6 +183,12 @@ CREATE INDEX IF NOT EXISTS karta_work_over ON karta_work(over) WHERE over IS NOT
 CREATE INDEX IF NOT EXISTS karta_work_alone ON karta_work(id) WHERE event IS NULL AND over IS NULL;
 CREATE INDEX IF NOT EXISTS karta_work_parent ON karta_work(parent, state)
   WHERE parent IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_action_code_done ON karta_action_code(done_order)
+  WHERE done_order IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_action_code_order ON karta_action_code(undo_order)
+  WHERE undo_order IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_action_code_for ON karta_action_code(undo_for)
+  WHERE undo_for IS NOT NULL;
 ";
 
 /// The tables of the first layout, which had no prefix, and their names of today.

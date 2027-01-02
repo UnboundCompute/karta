@@ -14,6 +14,7 @@ mod choices;
 mod clock;
 mod data;
 mod each;
+mod family;
 mod fits;
 mod frame;
 mod journal;

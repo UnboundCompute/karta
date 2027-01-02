@@ -165,7 +165,9 @@ impl Engine {
                 let key = Key::new("take back", id);
                 let whose = || self.whose_row("karta_actions", id);
                 let done = self.apart(&key, whose, || {
-                    let result = self.write("asking for an undo", |desk| desk.undo_action(id));
+                    let result = self.write("asking for an undo", |desk| {
+                        desk.undo_action(id, desk.undo_batch(None)?)
+                    });
                     let result = self.or_say(result)?;
                     self.after(After::Undoing(tx.clone(), result));
                     Ok(())

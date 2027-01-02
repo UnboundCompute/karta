@@ -8,27 +8,28 @@ use crate::value::Value;
 
 impl Desk<'_> {
     /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
-    /// its name.
-    pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<()> {
+    /// its name. Gives the names of other work that was stopped with it, to be settled too.
+    pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<Vec<String>> {
         self.close_questions(id, None)?;
-        self.stop_flow(id)?;
+        let mut names = self.stop_flow(id)?;
         let undo = if spare.running == Some(id) {
             None
         } else {
             self.undo_from(id)?
         };
-        let children: Vec<(i64, i64)> = self
+        if let Some((agent, from)) = undo {
+            names.extend(self.take_back(agent, id, from)?);
+        }
+        // Those of an open `try` are stopped already.
+        let children: Vec<i64> = self
             .tx
             .prepare_cached(&format!(
-                "SELECT id, agent FROM karta_work WHERE parent = ?1 AND state IN {ACTIVE}"
+                "SELECT id FROM karta_work WHERE parent = ?1 AND state IN {ACTIVE}"
             ))?
-            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([id], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
-        for (child, agent) in children {
-            if undo.is_some() {
-                self.take_back(agent, child, 0)?;
-            }
-            self.cancel_work(child, spare)?;
+        for child in children {
+            names.extend(self.cancel_work(child, spare)?);
         }
         // Work that never began has nothing to clean up.
         let begun: Option<bool> = self
@@ -39,10 +40,8 @@ impl Desk<'_> {
         if begun == Some(true) {
             self.clean_up(id)?;
         }
-        if let Some((agent, from)) = undo {
-            self.take_back(agent, id, from)?;
-        }
-        if spare.running != Some(id) {
+        // What it belongs to may still take back what it has done.
+        if spare.running != Some(id) && !self.belongs(id)? {
             self.forget(id)?;
         }
         self.tx
@@ -55,12 +54,13 @@ impl Desk<'_> {
         self.drop_ask(id)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE work = ?1 AND state IN ('asked','held','kept','sending','recovering')";
-        self.stop_actions(sql, id, spare)
+        self.stop_actions(sql, id, spare)?;
+        Ok(names)
     }
 
     /// A case that is stopped takes back what it has done. Without a transaction that is only
     /// its unfinished step, as no more is noted.
-    fn stop_flow(&self, work: i64) -> Res<()> {
+    fn stop_flow(&self, work: i64) -> Res<Vec<String>> {
         let flow: Option<(i64, i64, String)> = self
             .tx
             .prepare_cached(&format!(
@@ -70,18 +70,15 @@ impl Desk<'_> {
             .query_row([work], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         let Some((flow, agent, step)) = flow else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         // First, so that work that it has started and that stops it finds it stopped.
         self.mark_flow(flow, "cancelled", &step, None)?;
         let taken = self.take_back_all(agent, work)?;
-        for name in taken.stopped {
-            self.settle(agent, &name)?;
-        }
         for left in taken.left {
             self.report(agent, &left)?;
         }
-        Ok(())
+        Ok(taken.stopped)
     }
 
     /// Nobody waits for the AI calls of this work any more.
@@ -214,13 +211,13 @@ impl Desk<'_> {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?
             .collect::<Result<_, _>>()?;
-        for (id, ..) in &rows {
-            self.cancel_work(*id, Spare::default())?;
+        let mut names = Vec::new();
+        for (id, agent, name) in rows {
+            let others = self.cancel_work(id, Spare::default())?;
+            names.extend(others.into_iter().map(|n| (agent, n)));
+            names.push((agent, name));
         }
-        Ok(rows
-            .into_iter()
-            .map(|(_, agent, name)| (agent, name))
-            .collect())
+        Ok(names)
     }
 
     fn cancel_where(
@@ -249,7 +246,7 @@ impl Desk<'_> {
             if me != Some(id) && spare.keeps(turn, by_case, event) {
                 continue;
             }
-            self.cancel_work(id, spare)?;
+            names.extend(self.cancel_work(id, spare)?);
             names.push(name);
         }
         names.sort();

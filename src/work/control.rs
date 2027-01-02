@@ -108,7 +108,9 @@ impl Desk<'_> {
             .tx
             .prepare_cached("SELECT name, frame FROM karta_work WHERE id = ?1")?
             .query_row([flow.work], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        self.cancel_work(flow.work, Spare::default())?;
+        for other in self.cancel_work(flow.work, Spare::default())? {
+            self.settle(flow.agent, &other)?;
+        }
         self.settle(flow.agent, &name)?;
         let mut frame = match saved {
             Some(f) => Frame::read(&f)?,

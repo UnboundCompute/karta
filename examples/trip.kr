@@ -1,0 +1,33 @@
+// A trip is booked as a whole or not at all. If the seat cannot be had, or the person stops, the
+// booked rooms, the record and the insurance are taken back, the last one first.
+use chat { Message, send }
+
+action book(what: Text) -> Text within 20.seconds keyed {
+  let r = http.post("https://booking.example/book", json: { "what": what, "key": key })?
+  return r.json["id"].text
+} undo {
+  http.post("https://booking.example/cancel", json: { "what": what })?
+}
+
+data Trip { by: Person  city: Text  seen by by }
+
+agent Travel(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  allow send(to, _) if to == customer
+
+  case exact "stop" { cancel all  send(customer, "Everything is off.") }
+
+  case exact "book" {
+    step city = ask<Text>(customer, "Where to?", exact: true)
+    step rooms {
+      // Work begun with `do` and the branches of a `parallel for` belong to this case.
+      do insure(city)
+      parallel for room in ["room 1", "room 2"] { book("{room} in {city}")? }
+      Trip.add(by: customer, city: city)
+    }
+    step sure = ask<Bool>(customer, "Book the seat too?", exact: true)
+    step seat { if sure { book("seat to {city}")? }  send(customer, "Have a good trip!") }
+  }
+
+  work insure(city: Text) { book("insurance for {city}")? }
+}

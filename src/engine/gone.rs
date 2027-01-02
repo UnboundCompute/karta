@@ -200,7 +200,8 @@ impl Engine {
             return Ok(());
         };
         let (agent, name, parent): (i64, String, Option<i64>) = (agent, name, parent);
-        desk.cancel_work(id, Spare::default())?;
+        let stopped = desk.cancel_work(id, Spare::default())?;
+        self.settle_all(desk, agent, stopped)?;
         if parent.is_some() {
             let failed = Value::variant("Failed", Some(Value::text(WHY)));
             desk.end_branch(id, agent, &failed)?;
@@ -328,6 +329,7 @@ fn end_bare(desk: &Desk, piece: Piece) -> Res<Vec<(i64, String)>> {
         format!("DELETE FROM karta_waits WHERE work {each}"),
         format!("DELETE FROM karta_asks WHERE work {each}"),
         format!("DELETE FROM karta_undo WHERE owner {each}"),
+        format!("UPDATE karta_work SET kept_by = NULL WHERE kept_by {each}"),
     ] {
         tx.execute(&sql, [&all])?;
     }

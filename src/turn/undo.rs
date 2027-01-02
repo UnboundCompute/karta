@@ -13,7 +13,7 @@ use crate::records::log::By;
 use crate::records::undo::{self, Whose};
 use crate::store::{EngineError, Fault, json, unjson};
 use crate::value::Value;
-use crate::work::{ACTIVE, Desk, Spare};
+use crate::work::{ACTIVE, Batch, Desk, Spare};
 
 type Res<T> = Result<T, EngineError>;
 
@@ -45,12 +45,15 @@ impl Desk<'_> {
                 "INSERT OR REPLACE INTO karta_undo (owner, n, what) VALUES (?1, ?2, ?3)",
             )?
             .execute(params![owner, n, json(what)])?;
+        if let Undo::Work(id) = what {
+            self.keep_for(*id, owner)?;
+        }
         Ok(())
     }
 
     /// Takes back what this owner has done from number `from` on: its records, and its actions
-    /// through their `undo`. Messages stay sent, and work that has begun goes on. Gives the
-    /// names of stopped work, which must be settled.
+    /// through their `undo`. The branches of a `parallel for` and work begun with `do` belong to
+    /// it. Messages stay sent. Gives the names of stopped work, which must be settled.
     pub fn take_back(&self, agent: i64, owner: i64, from: i64) -> Res<Vec<String>> {
         let taken = self.back(agent, owner, from, false)?;
         for why in &taken.left {
@@ -71,28 +74,29 @@ impl Desk<'_> {
         self.back(agent, owner, from, true)
     }
 
-    /// `begun`: also stops work that has begun, and names agents that were told something.
+    /// `begun`: also names agents that were told something.
     fn back(&self, agent: i64, owner: i64, from: i64, begun: bool) -> Res<Taken> {
-        let mut rows = Vec::new();
-        let mut others = Vec::new();
-        for what in self.notes(owner, from)? {
-            match what {
-                Undo::Row(seq) => rows.push(seq),
-                other => others.push(other),
-            }
-        }
-        // Branches note side by side, so only the history knows the order among them.
-        rows.sort_unstable();
+        let mut all = self.gather(owner, from)?;
         let mut taken = Taken::default();
-        for what in others.into_iter().rev() {
-            match what {
-                Undo::Act(id) => self.back_act(id, &mut taken)?,
-                Undo::Work(id) => self.back_work(id, begun, &mut taken)?,
-                Undo::Event(seq) => self.back_told(seq, begun, &mut taken)?,
-                Undo::Row(_) => {}
+        // First, so that nothing of it goes on while it is taken back.
+        for id in all.works {
+            self.back_work(id, &mut taken)?;
+        }
+        // The last one first. Work of one case notes side by side, so only the numbers know
+        // the order.
+        for list in [&mut all.acts, &mut all.told, &mut all.rows] {
+            list.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        if !all.acts.is_empty() {
+            let batch = self.undo_batch(Some(owner))?;
+            for id in all.acts {
+                self.back_act(id, batch, &mut taken)?;
             }
         }
-        for seq in rows.into_iter().rev() {
+        for seq in all.told {
+            self.back_told(seq, begun, &mut taken)?;
+        }
+        for seq in all.rows {
             // Several changes of one record give the same reason once.
             if let Some(why) = self.back_row(agent, owner, seq)?
                 && !taken.left.contains(&why)
@@ -100,21 +104,10 @@ impl Desk<'_> {
                 taken.left.push(why);
             }
         }
-        self.tx
-            .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1 AND n >= ?2")?
-            .execute([owner, from])?;
         Ok(taken)
     }
 
-    fn notes(&self, owner: i64, from: i64) -> Res<Vec<Undo>> {
-        let mut stmt = self.tx.prepare_cached(
-            "SELECT what FROM karta_undo WHERE owner = ?1 AND n >= ?2 ORDER BY n",
-        )?;
-        let rows = stmt.query_map([owner, from], |r| r.get::<_, String>(0))?;
-        rows.map(|r| unjson(&r?)).collect()
-    }
-
-    fn back_act(&self, id: i64, taken: &mut Taken) -> Res<()> {
+    fn back_act(&self, id: i64, batch: Batch, taken: &mut Taken) -> Res<()> {
         let found: Option<(String, String)> = self
             .tx
             .prepare_cached("SELECT state, action FROM karta_actions WHERE id = ?1")?
@@ -130,31 +123,33 @@ impl Desk<'_> {
             // Reading changes nothing.
             _ if ["send", "File.read", "File.list"].contains(&action.as_str()) => {}
             "done" | "sending" | "recovering" => {
-                if let Err(why) = self.undo_action(id)?
+                if let Err(why) = self.undo_action(id, batch)?
                     && !taken.left.contains(&why)
                 {
                     taken.left.push(why);
                 }
             }
             // It may still turn out that it was done.
-            "unknown" => self.undo_later(id)?,
+            "unknown" => self.undo_later(id, batch)?,
             _ => {}
         }
         Ok(())
     }
 
-    fn back_work(&self, id: i64, started: bool, taken: &mut Taken) -> Res<()> {
+    fn back_work(&self, id: i64, taken: &mut Taken) -> Res<()> {
         let sql = format!(
             "SELECT name FROM karta_work WHERE id = ?1
-               AND (state IN ('queued','held') OR (?2 AND state IN {ACTIVE}))"
+               AND (state IN ('queued','held') OR state IN {ACTIVE})"
         );
         let name: Option<String> = self
             .tx
             .prepare_cached(&sql)?
-            .query_row(params![id, started], |r| r.get(0))
+            .query_row([id], |r| r.get(0))
             .optional()?;
         if let Some(name) = name {
-            self.cancel_work(id, Spare::default())?;
+            taken
+                .stopped
+                .extend(self.cancel_work(id, Spare::default())?);
             taken.stopped.push(name);
         }
         Ok(())
@@ -206,13 +201,5 @@ impl Desk<'_> {
             Err(Fault::Engine(e)) => Err(e),
             Err(Fault::Error(why)) => Err(EngineError::Other(why)),
         }
-    }
-
-    /// The changes of this owner are final.
-    pub fn forget(&self, owner: i64) -> Res<()> {
-        self.tx
-            .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1")?
-            .execute([owner])?;
-        Ok(())
     }
 }
