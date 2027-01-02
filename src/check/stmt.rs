@@ -148,7 +148,7 @@ impl Checker<'_> {
                 if self.place != Place::Case {
                     self.wrong(s.span, "`handled` can only be used in a case");
                 }
-                self.op(Op::Handled);
+                // A case that matched takes the message anyway. Older programs still say it.
             }
             StmtKind::Do { name, args } => {
                 let works = self.agent.iter().flat_map(|a| &a.works);

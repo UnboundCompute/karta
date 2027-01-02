@@ -58,6 +58,12 @@ impl Engine {
                     kind,
                     agent,
                 };
+                // Those in it have had the message already, and passed it on.
+                let inside = format!("{} > ", plan.name);
+                let passed = desk.passed_inside(e.seq)?;
+                if passed.iter().any(|(_, name)| name.starts_with(&inside)) {
+                    return Ok(next_case(desk, e.seq, place + 1)?);
+                }
                 // The message is for one of the cases in it, if they fit.
                 if open.iter().any(|f| f.name == plan.name) || !self.open_door(desk, &on, plan)? {
                     next_case(desk, e.seq, usize::from(u16::MAX))?;

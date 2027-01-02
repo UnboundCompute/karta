@@ -131,3 +131,48 @@ fn a_case_ends_with_the_one_around_it() {
     ];
     assert_eq!(states(&b), all);
 }
+
+#[test]
+fn a_case_that_matched_takes_the_message_unless_it_continues() {
+    let b = Bench::new(
+        "takes",
+        &agent(
+            "  case exact \"oven\" {
+    step a = ask<Bool>(person, \"Is the oven off?\", exact: true)
+    step b { send(person, \"oven {a}\") }
+  }
+  case Message(m) if m.text == \"bye\" { send(person, \"bye bye\") }
+  case Message(m) if m.text == \"bye\" { send(person, \"never\") }
+  case Message(m) if m.text == \"psst\" { send(person, \"heard\")  handled  continue }
+  on Message(m) { send(person, \"nowhere\") }",
+        ),
+    );
+    b.tell("psst");
+    assert_eq!(b.texts(), ["heard", "nowhere"]);
+    b.tell("oven");
+    b.tell("bye");
+    // It is no unclear answer to the question, which would be sent again.
+    assert_eq!(b.texts()[2..], ["Is the oven off?", "bye bye"]);
+    assert_eq!(states(&b), ["exact \"oven\": open"]);
+}
+
+#[test]
+fn a_case_inside_another_passes_the_message_on_to_all_others() {
+    let b = Bench::new(
+        "inside_passes",
+        &agent(
+            "  case exact \"out\" {
+    step a = ask<Int>(person, \"How many?\", exact: true)
+    case exact \"hey\" { send(person, \"one\")  continue }
+    case if message.text == \"hey\" { send(person, \"two\")  continue }
+  }
+  case exact \"hey\" { send(person, \"three\")  continue }
+  case Message(m) if m.text == \"hey\" { send(person, \"four\") }
+  on Message(m) { send(person, \"nowhere\") }",
+        ),
+    );
+    b.tell("out");
+    b.tell("hey");
+    assert_eq!(b.texts(), ["How many?", "one", "two", "three", "four"]);
+    assert_eq!(states(&b)[0], "exact \"out\": open");
+}

@@ -1,7 +1,6 @@
 part Talking(person: Person) {
   case Message(m) if m.text.is("remind me") {
     do chase()
-    handled
   }
   on Message(m) {
     Log.add(m.text)

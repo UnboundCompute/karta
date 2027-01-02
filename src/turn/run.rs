@@ -340,6 +340,7 @@ impl<'a> Turn<'a> {
                 }
                 Op::FailAsk => return self.fail_ask(f),
                 Op::Pass => {
+                    self.handled = false;
                     if let Some(log) = &mut f.flow {
                         log.passed = true;
                     }

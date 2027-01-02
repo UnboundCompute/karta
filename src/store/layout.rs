@@ -169,6 +169,7 @@ CREATE INDEX IF NOT EXISTS karta_events_moved ON karta_events(agent) WHERE stage
 CREATE INDEX IF NOT EXISTS karta_flows_due ON karta_flows(due)
   WHERE state = 'open' AND due IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_flows_outer ON karta_flows(outer) WHERE outer IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_flows_event ON karta_flows(event) WHERE outer IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_thinks_event ON karta_thinks(event);
 CREATE INDEX IF NOT EXISTS karta_work_over ON karta_work(over) WHERE over IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_work_alone ON karta_work(id) WHERE event IS NULL AND over IS NULL;

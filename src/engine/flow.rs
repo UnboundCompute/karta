@@ -124,7 +124,7 @@ impl Engine {
                 desk.mark_flow(flow.id, state, "", None)?;
                 desk.clean_up(w.id)?;
                 match (passed, &plan.when) {
-                    (true, _) => pass_on(desk, flow.event, plan, place + 1)?,
+                    (true, _) => pass_on(desk, &flow, plan, place + 1)?,
                     (false, Takes::Time) => {}
                     (false, _) => desk.inner_done(&flow)?,
                 }
@@ -321,11 +321,22 @@ fn changed(was: Option<&Case>, now: Option<&Case>) -> Option<String> {
 }
 
 /// The message goes on as if the case had not matched.
-fn pass_on(desk: &Desk, event: i64, plan: &Plan, next: usize) -> Res<()> {
-    // All that needs no AI was looked at before those, and the AI has chosen already.
-    let stage = match plan.within.is_some() || matches!(plan.when, Takes::Meaning(_)) {
+fn pass_on(desk: &Desk, flow: &Flow, plan: &Plan, next: usize) -> Res<()> {
+    let event = flow.event;
+    let (think, step): (Option<i64>, usize) = desk
+        .tx
+        .prepare_cached("SELECT think, step FROM karta_events WHERE seq = ?1")?
+        .query_row([event], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // The AI has chosen only after all that needs no AI was looked at.
+    let stage = match think.is_some() || matches!(plan.when, Takes::Meaning(_)) {
         true => "deliver",
         false => "cases",
+    };
+    // A case inside one that was open already was looked at before all others. If this message
+    // has opened the outer one, those before it have had their turn.
+    let next = match desk.outer_of(flow.id)? {
+        Some(outer) if desk.flow(outer)?.is_none_or(|f| f.event != event) => step,
+        _ => next,
     };
     desk.tx
         .prepare_cached(

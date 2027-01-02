@@ -97,7 +97,7 @@ impl Checker<'_> {
     pub(super) fn leave_loop(&mut self, span: Span, again: bool) {
         let word = if again { "continue" } else { "break" };
         let Some(l) = self.flow.loops.last() else {
-            if again && self.flow.case.is_some() {
+            if again && (self.flow.case.is_some() || self.place == Place::Case) {
                 self.op(Op::Pass);
                 self.op(Op::Return);
                 return;

@@ -176,6 +176,7 @@ impl<'a> Checker<'a> {
         self.bind_event(&c.pattern, self.event_type(&c.pattern.event.text));
         self.condition(c.cond.as_ref());
         let skip = self.op(Op::JumpIfFalse(0));
+        self.op(Op::Handled);
         self.block(&c.body);
         self.patch(skip);
         self.op(Op::Return);

@@ -149,9 +149,11 @@ impl Engine {
 
     /// Looks if a case inside one of these open cases takes the message without an AI.
     fn inner_by_code(&self, desk: &Desk, on: &On, flows: &[(i64, String)]) -> Res<bool> {
+        let passed = desk.passed_inside(on.e.seq)?;
         for (flow, name) in flows {
             for plan in on.plans(Some(name)) {
-                let by_code = matches!(plan.when, Takes::Exact(_) | Takes::If);
+                let by_code = matches!(plan.when, Takes::Exact(_) | Takes::If)
+                    && !passed.iter().any(|(f, n)| f == flow && *n == plan.name);
                 if by_code && says(plan, &on.e.payload) && self.fits(desk, on, plan, Some(*flow))? {
                     self.begin(desk, on, Some(*flow), std::slice::from_ref(plan))?;
                     return Ok(true);
@@ -183,6 +185,10 @@ impl Engine {
             return Ok(false);
         }
         self.write("the cases inside open ones", |desk| {
+            // Once is enough, unless one of them has passed the message on to the others.
+            if e.step > 0 && desk.passed_inside(e.seq)?.is_empty() {
+                return Ok(false);
+            }
             let flows = desk.open_flows(agent, &e.sender)?;
             let flows: Vec<_> = flows.into_iter().map(|f| (f.id, f.name)).collect();
             self.inner_by_code(desk, &on, &flows)

@@ -48,6 +48,17 @@ impl Desk<'_> {
         Ok(found.flatten())
     }
 
+    /// The cases inside others that had this message and ended with `continue`, each with the
+    /// case around it.
+    pub(crate) fn passed_inside(&self, event: i64) -> Res<Vec<(i64, String)>> {
+        let mut stmt = self.tx.prepare_cached(
+            "SELECT outer, name FROM karta_flows
+             WHERE event = ?1 AND outer IS NOT NULL AND state = 'passed'",
+        )?;
+        let all = stmt.query_map([event], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(all.collect::<Result<_, _>>()?)
+    }
+
     pub(crate) fn remember(&self, flow: i64, ms: i64) -> Res<()> {
         self.tx
             .prepare_cached("UPDATE karta_flows SET remember = ?2 WHERE id = ?1")?
