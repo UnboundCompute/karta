@@ -110,6 +110,39 @@ fn forget_deletes_a_person_everywhere() {
     }
 }
 
+#[test]
+fn what_was_told_to_an_agent_forgets_the_person_too() {
+    let b = Bench::new(
+        "forget-told",
+        "data Friend { who: Person }
+event Note(t: Text)
+agent Helper(person: Person) {
+  on Note(n) { report(\"n\") }
+  on Message(m) if m.text == \"forget\" { forget(person) }
+  on Message(m) if m.text == \"ann\" {
+    for f in Friend.all { tell Helper(f.who), Note(t: \"hello\") }
+  }
+  on Message(m) if m.text == \"add\" { Friend.add(who: person) }
+  on Message(m) { tell Helper(person), Note(t: \"lives in Goa\") }
+}
+",
+    );
+    b.tell("add");
+    b.tell("note");
+    b.say_as("bo", "ann");
+    b.say_as("bo", "note");
+    b.tell("forget");
+    b.idle();
+    let named = "SELECT count(*) FROM karta_events
+                 WHERE sender = 'ann' OR target LIKE '%ann%' OR payload LIKE '%ann%'";
+    // Only the word that bo typed.
+    assert_eq!(b.rows(named), ["1"]);
+    assert_eq!(
+        b.rows("SELECT count(*) FROM karta_events WHERE payload LIKE '%Goa%'"),
+        ["1"]
+    );
+}
+
 struct NoPrograms;
 impl Programs for NoPrograms {
     fn get(&self, _: &rusqlite::Connection, _: &str) -> Result<Arc<Program>, EngineError> {

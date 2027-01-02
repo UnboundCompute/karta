@@ -161,14 +161,19 @@ impl Desk<'_> {
         if self.tx.prepare_cached(sql)?.execute([seq])? > 0 || !seen {
             return Ok(());
         }
-        let row: Option<(String, String)> = self
+        let row: Option<(String, Option<String>)> = self
             .tx
             .prepare_cached("SELECT kind, target FROM karta_events WHERE seq = ?1")?
             .query_row([seq], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         if let Some((event, target)) = row {
-            let (kind, key): (String, Value) = unjson(&target)?;
-            let name = format!("`{kind}({})`", key.show());
+            let name = match target {
+                Some(target) => {
+                    let (kind, key): (String, Value) = unjson(&target)?;
+                    format!("`{kind}({})`", key.show())
+                }
+                None => "The agent of a forgotten person".into(),
+            };
             taken.left.push(match event.is_empty() {
                 true => format!("{name} was already started"),
                 false => format!("{name} was already told `{event}`"),
