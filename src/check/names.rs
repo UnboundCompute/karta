@@ -66,7 +66,12 @@ impl Checker<'_> {
                 "`{name}` belongs to one agent. Move it outside the agent to share it"
             ))
         } else {
+            // What a message is often called in an `on`, or a part of it.
+            let usual = matches!(name, "m" | "msg" | "mail" | "text" | "from");
             match self.closest(name) {
+                _ if usual && self.find_var("message").is_some() => {
+                    d.hint("The message is called `message` here")
+                }
                 Some(near) => d.hint(format!("Did you mean `{near}`?")),
                 None => d,
             }

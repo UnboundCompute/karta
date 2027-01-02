@@ -40,7 +40,7 @@ pub(super) fn join(parts: Vec<Value>) -> Value {
     if parts.iter().any(|p| matches!(p, Value::Hidden(_))) {
         return Value::Hidden(Hidden::join(parts));
     }
-    Value::Text(parts.iter().map(Value::show).collect())
+    Value::Text(parts.iter().map(Value::line).collect())
 }
 
 pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {

@@ -168,3 +168,24 @@ fn work_that_forgets_its_person_goes_on_with_its_branches() {
     b.tell("bye");
     assert_eq!(b.texts(), ["Goodbye", "branch", "end"]);
 }
+
+#[test]
+fn a_list_in_a_text_takes_one_line() {
+    let top = "type Row { a: Int, b: List<Int> }\n";
+    let lines = "let l = [1, 2]
+    send(person, \"{l} {[l]}\")
+    send(person, \"{[Row(a: 1, b: l)]}\")
+    let map = {\"a\": 1, \"b\": 2}
+    let t = \"{map}, {l}\"
+    send(person, t)
+    send(person, l.join(\" \"))";
+    assert_eq!(
+        sent("line", top, lines),
+        [
+            "1, 2 [1, 2]",
+            "(a: 1, b: [1, 2])",
+            "a: 1, b: 2, 1, 2",
+            "1 2"
+        ]
+    );
+}

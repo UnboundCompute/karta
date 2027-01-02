@@ -74,13 +74,31 @@ fn load(path: &Path) -> Result<(Program, Settings), String> {
         let plural = if n == 1 { "" } else { "s" };
         format!("{}\n{n} mistake{plural} found", source.render_all(&errors))
     })?;
-    settings.check(&program)?;
+    // The settings are for the program that uses a file without an agent.
+    if program.can_run() {
+        settings.check(&program)?;
+    }
+    Ok((program, settings))
+}
+
+/// Like `load`, for a program that is to do something.
+fn load_to_run(path: &Path) -> Result<(Program, Settings), String> {
+    let (program, settings) = load(path)?;
+    if !program.can_run() {
+        let shown = path.display();
+        return Err(format!(
+            "{shown} has no agent, so there is nothing to run. Add an `agent`, or run the file that imports this one"
+        ));
+    }
     Ok((program, settings))
 }
 
 fn check_file(path: &Path) -> Result<(), String> {
     let (program, _) = load(path)?;
     println!("{} is correct.", path.display());
+    if !program.can_run() {
+        println!("It has no agent, so it cannot run by itself.");
+    }
     let first = |text: &str| {
         let line = text.lines().next().unwrap_or("").trim_end();
         clean(line.strip_suffix('{').unwrap_or(line).trim_end())
@@ -114,7 +132,7 @@ fn database(program: &Path) -> PathBuf {
 }
 
 fn change_over(file: &Path, db: Option<&Path>) -> Result<(), String> {
-    let (program, _) = load(file)?;
+    let (program, _) = load_to_run(file)?;
     let db = db.map_or_else(|| database(file), Path::to_path_buf);
     let shown = db.display();
     if !db.is_file() {
@@ -204,7 +222,7 @@ fn run_options(args: &[&str]) -> Result<Run, String> {
 
 fn run(options: Run) -> Result<(), String> {
     let path = &options.file;
-    let (program, settings) = load(path)?;
+    let (program, settings) = load_to_run(path)?;
     let settings = Arc::new(settings);
     let way = listen::way(&program, options.web.is_some())?;
     if options.port.is_some() && options.web.is_none() && program.outside.hooks.is_empty() {

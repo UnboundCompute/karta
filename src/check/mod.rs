@@ -342,9 +342,6 @@ impl<'a> Checker<'a> {
             .zip(&own)
             .map(|(w, t)| self.agent(w, t))
             .collect();
-        if file.agents.is_empty() && self.errors.is_empty() {
-            self.wrong(Span::default(), "The program has no agent");
-        }
         self.overlaps(&agents);
         self.check_calls();
         let types = self.own_types();

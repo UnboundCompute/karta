@@ -75,6 +75,16 @@ impl std::fmt::Display for RowId {
     }
 }
 
+/// The form in which a value is written.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// A line for each part, for what stands alone.
+    Blocks,
+    Line,
+    /// On one line, inside another value.
+    Inside,
+}
+
 impl Value {
     pub fn text(s: impl Into<String>) -> Value {
         Value::Text(s.into())
@@ -98,7 +108,14 @@ impl Value {
     /// How a person or an AI reads the value inside a text.
     pub fn show(&self) -> String {
         let mut out = String::new();
-        self.write(&mut out);
+        self.write(&mut out, How::Blocks);
+        out
+    }
+
+    /// How it reads in the middle of a text: a list or a map takes one line.
+    pub fn line(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out, How::Line);
         out
     }
 
@@ -126,13 +143,18 @@ impl Value {
         }
     }
 
-    fn write(&self, out: &mut String) {
+    fn write(&self, out: &mut String, how: How) {
+        // A list or a record inside something else needs its brackets to be seen.
+        let inner = match how {
+            How::Blocks => How::Blocks,
+            _ => How::Inside,
+        };
         let list = |out: &mut String, items: &[Value], sep: &str| {
             for (i, v) in items.iter().enumerate() {
                 if i > 0 {
                     out.push_str(sep);
                 }
-                v.write(out);
+                v.write(out, inner);
             }
         };
         let _ = match self {
@@ -146,7 +168,15 @@ impl Value {
             Value::Duration(ms) => write!(out, "{}", show_duration(*ms)),
             Value::Time(ms) => write!(out, "{}", show_time(*ms)),
             Value::List(items) => {
-                list(out, items, "\n");
+                match how {
+                    How::Blocks => list(out, items, "\n"),
+                    How::Line => list(out, items, ", "),
+                    How::Inside => {
+                        out.push('[');
+                        list(out, items, ", ");
+                        out.push(']');
+                    }
+                }
                 Ok(())
             }
             Value::Context(items) => {
@@ -154,23 +184,36 @@ impl Value {
                 Ok(())
             }
             Value::Record(fields) if fields.len() == 1 => {
-                fields[0].1.write(out);
+                fields[0].1.write(out, how);
+                Ok(())
+            }
+            Value::Record(_) if how == How::Inside => {
+                out.push('(');
+                self.write(out, How::Line);
+                out.push(')');
                 Ok(())
             }
             Value::Record(fields) => {
                 for (i, (name, v)) in fields.iter().enumerate() {
                     let _ = write!(out, "{}{name}: ", if i > 0 { ", " } else { "" });
-                    v.write(out);
+                    v.write(out, inner);
                 }
                 Ok(())
             }
             Value::Decimal(n) => write!(out, "{n}"),
+            Value::Map(_) if how == How::Inside => {
+                out.push('(');
+                self.write(out, How::Line);
+                out.push(')');
+                Ok(())
+            }
             Value::Map(items) => {
                 for (i, (k, v)) in items.iter().enumerate() {
-                    out.push_str(if i > 0 { "\n" } else { "" });
-                    k.write(out);
+                    let sep = if how == How::Blocks { "\n" } else { ", " };
+                    out.push_str(if i > 0 { sep } else { "" });
+                    k.write(out, inner);
                     out.push_str(": ");
-                    v.write(out);
+                    v.write(out, inner);
                 }
                 Ok(())
             }
@@ -181,7 +224,8 @@ impl Value {
             Value::Variant(name, None) => write!(out, "{name}"),
             Value::Variant(name, Some(v)) => {
                 let _ = write!(out, "{name}(");
-                v.write(out);
+                // It has brackets already.
+                v.write(out, if how == How::Blocks { how } else { How::Line });
                 write!(out, ")")
             }
         };

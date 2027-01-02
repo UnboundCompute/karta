@@ -104,7 +104,7 @@ impl<'a> Turn<'a> {
             };
             *text = Value::Text(match self.open_for(f, v, person.as_deref())? {
                 // The parts of one text.
-                Value::Context(parts) => parts.iter().map(Value::show).collect(),
+                Value::Context(parts) => parts.iter().map(Value::line).collect(),
                 v => v.show(),
             });
         } else {

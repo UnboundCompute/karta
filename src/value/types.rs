@@ -64,7 +64,7 @@ impl Type {
             Type::Unit => "nothing".into(),
             Type::Never => "nothing".into(),
             Type::List(t) => format!("List<{}>", t.show()),
-            Type::Option(t) => format!("Option<{}>", t.show()),
+            Type::Option(t) => format!("{}?", t.show()),
             Type::Record(name, _) if !name.is_empty() => name.clone(),
             Type::Record(_, fields) => {
                 let fs: Vec<String> = fields

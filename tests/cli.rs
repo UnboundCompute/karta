@@ -179,6 +179,24 @@ fn check_shows_rules_or_mistakes() {
 }
 
 #[test]
+fn a_file_without_an_agent_can_be_checked_but_not_run() {
+    let dir = folder("library");
+    let text = "fn twice(n: Int) -> Int { return n * 2 }\n";
+    std::fs::write(dir.join("numbers.kr"), text).unwrap();
+    // The settings are for the program that uses it.
+    std::fs::write(
+        dir.join("config.yaml"),
+        "agents: { Shop: { model: Main } }\n",
+    )
+    .unwrap();
+    let (out, err, ok) = karta(&dir, &["check", "numbers.kr"], "");
+    assert!(ok, "{err}");
+    assert!(out.contains("It has no agent"), "{out}");
+    let (_, err, ok) = karta(&dir, &["run", "numbers.kr"], "");
+    assert!(!ok && err.contains("has no agent"), "{err}");
+}
+
+#[test]
 fn wrong_use_gives_a_plain_message() {
     let dir = folder("cli-use");
     std::fs::write(

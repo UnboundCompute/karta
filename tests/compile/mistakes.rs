@@ -173,3 +173,33 @@ fn a_wrong_form_of_a_time_is_found_early() {
         "A `Time` is made of a year, a month and a day",
     );
 }
+
+#[test]
+fn a_mark_at_the_start_of_a_file_is_no_part_of_it() {
+    one(
+        &format!("\u{feff}{}", on("let a = b")),
+        "8:9",
+        "There is no name",
+    );
+    one("\u{feff}agents", "1:1", "Expected");
+}
+
+#[test]
+fn a_value_that_may_be_missing_is_called_as_it_is_written() {
+    one(
+        &on("let a: Int = [1].first"),
+        "8:14",
+        "This value must be an Int, not an Int?",
+    );
+}
+
+#[test]
+fn a_case_says_what_its_message_is_called() {
+    let got = errors(&inside(
+        "case if message.text == \"a\" { send(person, m.text) }",
+    ));
+    assert!(
+        got.contains("The message is called `message` here"),
+        "{got}"
+    );
+}
