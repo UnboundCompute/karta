@@ -229,3 +229,30 @@ fn a_case_cleans_up_after_it_was_taken_back_or_cancelled() {
     change(&b, Change::Cancel).unwrap();
     assert!(b.texts().contains(&"Over with 0".to_string()));
 }
+
+#[test]
+fn a_flow_goes_on_once_its_case_is_back() {
+    let with = agent(
+        "  case exact \"go\" {
+    step q = ask<Int>(person, \"How many?\", exact: true)
+    step b { send(person, \"got {q}\") }
+  }
+  on Message(m) { send(person, \"other\") }",
+    );
+    let without = agent("  on Message(m) { send(person, \"other\") }");
+    for early in [true, false] {
+        let mut b = Bench::new(&format!("case-back-{early}"), &with);
+        b.tell("go");
+        b.restart(&without);
+        if early {
+            b.tell("5");
+        }
+        b.restart(&with);
+        b.idle();
+        if !early {
+            b.tell("5");
+        }
+        assert_eq!(b.texts(), ["How many?", "got 5"]);
+        assert_eq!(b.rows("SELECT state FROM karta_flows"), ["done"]);
+    }
+}
