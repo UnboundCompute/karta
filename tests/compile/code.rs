@@ -108,6 +108,13 @@ fn files_that_import_each_other_in_a_circle_are_an_error() {
 }
 
 #[test]
+fn a_mark_at_the_start_of_an_imported_file_is_no_part_of_it() {
+    let dir = folder("marked");
+    std::fs::write(dir.join("a.kr"), "\u{feff}fn one() -> Int { return 1 }\n").unwrap();
+    try_compile("import \"a.kr\"\n", &dir).unwrap();
+}
+
+#[test]
 fn every_example_compiles() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let mut folders = vec![dir.clone()];

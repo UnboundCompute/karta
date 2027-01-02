@@ -134,18 +134,16 @@ impl Desk<'_> {
                 q.form()
             )));
         };
-        if !self.can_be_chosen(&q, &v)? {
-            return Ok(Err(format!(
-                "The one who was asked in question {id} can see no such record"
-            )));
+        if let Err(why) = self.can_be_chosen(&q, &v)? {
+            return Ok(Err(why));
         }
         self.end_question(&q, None, Value::variant("Done", Some(v)))?;
         Ok(Ok(()))
     }
 
-    fn can_be_chosen(&self, q: &Asked, v: &Value) -> Res<bool> {
+    fn can_be_chosen(&self, q: &Asked, v: &Value) -> Res<Result<(), String>> {
         if q.shape.rows().is_empty() {
-            return Ok(true);
+            return Ok(Ok(()));
         }
         let who = Who {
             agent: q.agent,
@@ -155,14 +153,20 @@ impl Desk<'_> {
             turn: 0,
         };
         let mut turn = Turn::new(self, self.newest, self.newest, Some(who));
+        let mut why = format!(
+            "The one who was asked in question {} can see no such record",
+            q.id
+        );
         for person in super::asked::people(self.tx, q.id)? {
             match turn.may_choose(v, &person, None) {
-                Ok(false) | Err(Fault::Error(_)) => {}
-                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                // Such as another database that cannot be reached from here.
+                Err(Fault::Error(e)) => why = e,
+                Ok(true) => return Ok(Ok(())),
                 Err(Fault::Engine(e)) => return Err(e),
             }
         }
-        Ok(false)
+        Ok(Err(why))
     }
 }
 

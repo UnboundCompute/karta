@@ -83,6 +83,7 @@ impl Asked {
     pub fn form(&self) -> String {
         match (&self.shape, self.items) {
             (Shape::List(of), Some(n)) => format!("{n} answers in order, each {}", of.describe()),
+            (Shape::Row { short, .. }, _) => format!("the id of one {short}"),
             (shape, _) => shape.describe(),
         }
     }

@@ -65,3 +65,16 @@ fn the_ai_chooses_from_the_records_that_the_person_may_see() {
     assert!(all.contains("id: 3, ") && all.contains("id: 1, "), "{all}");
     assert!(!all.contains("milk") && !all.contains("sesame99"), "{all}");
 }
+
+#[test]
+fn a_record_given_by_hand_must_be_one_that_the_person_may_see() {
+    let b = Bench::new("asked_hand", &program(""));
+    orders(&b);
+    for (said, why) in [("the tea", "the id of one Order"), ("2", "no such record")] {
+        let wrong = b.handle().answer(1, said).unwrap().unwrap_err();
+        assert!(wrong.contains(why), "{wrong}");
+    }
+    b.handle().answer(1, "3").unwrap().unwrap();
+    b.idle();
+    assert_eq!(last(&b), "refund buy cake");
+}

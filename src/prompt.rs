@@ -2,6 +2,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::lexer::MARK;
+
 const MAX_BYTES: u64 = 1_000_000;
 
 #[derive(Debug, PartialEq)]
@@ -53,7 +55,9 @@ pub fn load(folder: &Path, path: &str) -> Result<String, String> {
         return Err(format!("The file `{path}` is larger than 1 MB"));
     }
     let bytes = std::fs::read(&real).map_err(missing)?;
-    String::from_utf8(bytes).map_err(|_| format!("The file `{path}` is not plain UTF-8 text"))
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("The file `{path}` is not plain UTF-8 text"))?;
+    Ok(text.strip_prefix(MARK).map(String::from).unwrap_or(text))
 }
 
 /// Splits the text at each `{name}`. `{{` gives one brace. A closing brace alone is plain text.
