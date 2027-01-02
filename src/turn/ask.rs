@@ -186,14 +186,15 @@ impl Turn<'_> {
         let (Some(work), Some(event), true) = (who.work, who.event, f.callers.is_empty()) else {
             return Ok(None);
         };
-        let is_reply: bool = self
+        let (is_on, place): (bool, usize) = self
             .desk
             .tx
-            .prepare_cached("SELECT is_on AND base = 'reply' FROM karta_work WHERE id = ?1")?
-            .query_row([work], |r| r.get(0))?;
-        match is_reply {
-            true => Ok(self.desk.message(event, who.agent)?),
-            false => Ok(None),
+            .prepare_cached("SELECT is_on, place FROM karta_work WHERE id = ?1")?
+            .query_row([work], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let ons = self.program.agent(who.kind).map_or(&[][..], |a| &a.ons);
+        match ons.get(place) {
+            Some(on) if is_on && on.is_reply => Ok(self.desk.message(event, who.agent)?),
+            _ => Ok(None),
         }
     }
 

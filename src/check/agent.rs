@@ -237,6 +237,7 @@ impl<'a> Checker<'a> {
             code,
             cleanup,
             whole,
+            is_reply: o.is_reply,
         }
     }
 

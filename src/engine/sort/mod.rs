@@ -231,6 +231,10 @@ impl Engine {
         }
         let (program, agent) = self.bound(e)?;
         let kind = self.kind(agent)?;
+        let ons = program.agent(&kind).map_or(&[][..], |a| &a.ons);
+        let Some(reply) = ons.iter().find(|on| on.is_reply) else {
+            return Ok(false);
+        };
         let newest = self.newest();
         self.write("who takes a message", |desk| {
             // Work that waits for a message gets it before a `reply` does. And while a `reply`
@@ -243,9 +247,9 @@ impl Engine {
                        OR EXISTS (SELECT 1 FROM karta_questions q JOIN karta_work w ON w.id = q.work
                                   LEFT JOIN karta_work p ON p.id = w.parent
                                   WHERE q.state = 'open' AND q.agent = ?1
-                                    AND 'reply' IN (w.base, COALESCE(p.base, '')))",
+                                    AND w.agent = ?1 AND ?3 IN (w.base, COALESCE(p.base, '')))",
                 )?
-                .query_row(params![agent, e.kind], |r| r.get(0))?;
+                .query_row(params![agent, e.kind, reply.name], |r| r.get(0))?;
             if busy {
                 return Ok(false);
             }
@@ -256,9 +260,8 @@ impl Engine {
                 event: Some(e.seq),
                 turn: next_turn(desk.tx)?,
             };
-            let ons = program.agent(&kind).map_or(&[][..], |a| &a.ons);
             for on in ons.iter().filter(|on| on.event == e.kind) {
-                if on.name == "reply" {
+                if on.is_reply {
                     return Ok(true);
                 }
                 let mut frame = desk.event_frame(agent, on.cond.slots, &e.payload)?;

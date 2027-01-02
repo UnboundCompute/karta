@@ -211,6 +211,9 @@ pub struct On {
     /// older versions, whose work goes on by the rule that it began with.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// Written as `reply`, so its AI call can also start cases and answer questions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_reply: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -169,7 +169,11 @@ impl Checker<'_> {
                 self.op(Op::Const(Value::Context(vec![])));
                 Type::Context
             }
-            ROLE => self.name("role", span),
+            ROLE => {
+                let role = self.name("role", span);
+                self.op(Op::AsRole);
+                role
+            }
             FILES => self.message_files(),
             CHAT => {
                 self.op(Op::Chat);

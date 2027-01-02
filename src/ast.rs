@@ -245,6 +245,8 @@ pub struct On {
     pub policy: Policy,
     pub body: Block,
     pub cleanup: Option<Block>,
+    /// Written as `reply`.
+    pub is_reply: bool,
     pub span: Span,
 }
 
