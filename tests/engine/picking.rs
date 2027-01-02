@@ -23,27 +23,13 @@ const ASKS: &str = "agent Helper(person: Person) {
 }
 ";
 
-const WHICH: &str = "Which of these do you mean?\n1. B?\n2. A?";
-
 #[test]
-fn a_person_picks_the_question_that_was_meant() {
-    let mut b = Bench::new("pick", ASKS);
+fn what_fits_several_questions_goes_on_like_any_other_message() {
+    let b = Bench::new("pick", ASKS);
     for text in ["a", "b", "4"] {
         b.tell(text);
     }
-    b.restart_after_a_crash(ASKS);
-    b.tell("2");
-    b.tell("hello");
-    assert_eq!(b.texts(), ["A?", "B?", WHICH, "A was 4", "B was hello"]);
-}
-
-#[test]
-fn a_picked_question_is_asked_again_if_the_first_message_was_no_answer() {
-    let b = Bench::new("pick-again", ASKS);
-    for text in ["a", "b", "hello", "2", "1", "2"] {
-        b.tell(text);
-    }
-    assert_eq!(b.texts()[2..], [WHICH, "A?", "A was 1", "B was 2"]);
+    assert_eq!(b.texts(), ["A?", "B?", "other 4"]);
 }
 
 #[test]

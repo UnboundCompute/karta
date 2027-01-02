@@ -1,9 +1,15 @@
 //! Which question, case or `on` a message goes to, and the times of open cases.
 
+use karta::adapters::ModelResult;
 use serde_json::{Value as Json, json};
 
-use crate::common::fakes::{moves, said};
+use crate::common::fakes::{Script, moves, said};
 use crate::common::*;
+
+/// The AI found nothing that fits.
+fn said_none() -> Script {
+    Script::Say(ModelResult::Answer("none".into()))
+}
 
 /// The AI makes these moves for this message.
 fn tell(b: &Bench, message: &str, all: &[(&str, Json)]) {
@@ -11,8 +17,10 @@ fn tell(b: &Bench, message: &str, all: &[(&str, Json)]) {
     b.tell(message);
 }
 
-fn value(question: i64, value: Json) -> (&'static str, Json) {
-    ("answer", json!({ "question": question, "value": value }))
+/// The whole message is the answer.
+fn value(question: i64, value: Json, words: &str) -> (&'static str, Json) {
+    let input = json!({ "question": question, "value": value, "words": words });
+    ("answer", input)
 }
 
 const BOOK: &str = "start_they_want_to_book";
@@ -40,13 +48,14 @@ fn a_bare_yes_is_never_put_to_one_of_two_questions() {
     let b = Bench::new("bare_yes", &two_questions());
     b.tell("oven");
     b.tell("door");
+    b.model
+        .plan([moves("", &[value(2, json!(true), "yes")]), said_none()]);
     b.tell("yes");
-    assert!(b.model.asked().is_empty());
     let texts = b.texts();
     assert_eq!(texts.len(), 3);
-    assert!(texts[2].contains("Is the oven off?") && texts[2].contains("Is the door shut?"));
+    assert_eq!(texts[2], "nowhere");
     assert_eq!(states(&b), ["exact \"oven\": open", "exact \"door\": open"]);
-    tell(&b, "the oven, I mean", &[value(1, json!(true))]);
+    tell(&b, "the oven is", &[value(1, json!(true), "the oven is")]);
     assert_eq!(b.texts()[3], "oven true");
     assert_eq!(states(&b), ["exact \"oven\": done", "exact \"door\": open"]);
 }
@@ -82,14 +91,14 @@ fn a_case_by_its_meaning_and_one_inside_it() {
     // Nobody who is not meant by the `for` sees that case, not even the AI.
     let asked = b.model.asked().remove(0);
     let names: Vec<_> = asked.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["answer", "open", BOOK]);
+    assert_eq!(names, ["answer", "cancel", "open", BOOK]);
     let words = said(&asked).join("\n");
     assert!(!words.contains("only for the staff"), "{words}");
     b.restart_after_a_crash(&booking());
     let price = ("start_they_ask_for_the_price", json!({}));
     tell(&b, "what does it cost", &[price]);
     assert_eq!(b.texts()[1], "Ten");
-    tell(&b, "Friday", &[value(1, json!("Friday"))]);
+    tell(&b, "Friday", &[value(1, json!("Friday"), "Friday")]);
     assert_eq!(b.texts()[2], "Booked for Friday");
 }
 
@@ -130,7 +139,7 @@ fn a_case_ends_with_the_one_around_it() {
     let b = Bench::new("around", &program);
     b.tell("out");
     b.tell("in");
-    tell(&b, "3", &[value(1, json!(3))]);
+    tell(&b, "3", &[value(1, json!(3), "3")]);
     let all = [
         "exact \"out\": reverted",
         "exact \"out\" > exact \"in\": cancelled",

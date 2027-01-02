@@ -28,8 +28,6 @@ fn asks() -> String {
     )
 }
 
-const WHICH: &str = "Which of these do you mean?\n1. B?\n2. A?";
-
 #[test]
 fn a_plain_answer_is_not_lost_with_the_call() {
     let b = Bench::new("unsorted-plain", &asks());
@@ -42,16 +40,13 @@ fn a_plain_answer_is_not_lost_with_the_call() {
 }
 
 #[test]
-fn two_questions_get_the_numbered_list() {
-    let mut b = Bench::new("unsorted-two", &asks());
+fn what_fits_two_questions_answers_none() {
+    let b = Bench::new("unsorted-two", &asks());
     b.tell("a");
     b.tell("b");
+    nothing(&b);
     b.tell("4");
-    b.restart_after_a_crash(&asks());
-    b.tell("2");
-    assert_eq!(b.texts(), ["A?", "B?", WHICH, "A was 4"]);
-    // A bare number fits both, so there is nothing that the AI could tell.
-    assert!(b.model.asked().is_empty());
+    assert_eq!(b.texts(), ["A?", "B?", "nowhere"]);
 }
 
 #[test]

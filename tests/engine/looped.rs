@@ -27,8 +27,9 @@ fn text(words: &str) -> Script {
     Script::Say(ModelResult::Answer(words.into()))
 }
 
-fn answer(question: i64, value: Json) -> (&'static str, Json) {
-    ("answer", json!({ "question": question, "value": value }))
+fn answer(question: i64, value: Json, words: &str) -> (&'static str, Json) {
+    let input = json!({ "question": question, "value": value, "words": words });
+    ("answer", input)
 }
 
 fn bench(name: &str) -> Bench {
@@ -68,7 +69,10 @@ fn an_answer_and_a_start_fit_in_one_message() {
     let b = bench("loop-mixed");
     b.model.plan([
         moves("", &[(REFUND, json!({}))]),
-        moves("", &[answer(1, json!(true)), (VISIT, json!({}))]),
+        moves(
+            "",
+            &[answer(1, json!(true), "I am sure"), (VISIT, json!({}))],
+        ),
     ]);
     b.tell("a refund");
     b.tell("yes, I am sure, and a visit please");
@@ -91,7 +95,7 @@ fn a_result_of_a_tool_goes_back_and_the_text_before_it_is_dropped() {
 fn a_bare_word_answers_none_of_two_questions_also_if_the_ai_guesses() {
     let b = both("loop-bare");
     b.model.plan([
-        moves("Noted!", &[answer(2, json!(true))]),
+        moves("Noted!", &[answer(2, json!(true), "yes")]),
         text("The refund or the gift?"),
     ]);
     b.tell("yes");
@@ -104,14 +108,36 @@ fn a_bare_word_answers_none_of_two_questions_also_if_the_ai_guesses() {
 }
 
 #[test]
+fn a_bare_word_is_an_answer_if_the_chat_says_to_what() {
+    let b = both("loop-chat");
+    b.model.plan([
+        text("Gifts are wrapped in paper, do you want that?"),
+        moves("", &[answer(2, json!(true), "Gifts are wrapped")]),
+        moves("", &[answer(2, json!(true), "a gift is free")]),
+        text("Is it about the gift?"),
+        moves("", &[answer(2, json!(true), "yes")]),
+        moves("", &[answer(2, json!(true), "about the gift")]),
+    ]);
+    b.tell("how do you wrap");
+    b.tell("yes");
+    assert_eq!(b.texts()[3..], ["Is it about the gift?"]);
+    b.tell("yes");
+    assert_eq!(b.texts()[4..], ["gift true"]);
+}
+
+#[test]
 fn a_refused_move_goes_back_with_the_reason() {
     let b = both("loop-refused");
     b.model.plan([
         moves(
             "Done!",
-            &[answer(1, json!("often")), answer(9, json!(true))],
+            &[
+                answer(1, json!("often"), "for sure"),
+                answer(9, json!(true), "for sure"),
+                answer(1, json!(true), "I do want it"),
+            ],
         ),
-        moves("", &[answer(1, json!(true))]),
+        moves("", &[answer(1, json!(true), "for sure")]),
     ]);
     b.tell("the refund, for sure");
     let told = told(&b.model.asked()[2]);
@@ -123,7 +149,7 @@ fn a_refused_move_goes_back_with_the_reason() {
 fn refusals_without_end_stop_with_a_report() {
     let b = both("loop-endless");
     b.model
-        .plan((0..9).map(|_| moves("", &[answer(9, json!(true))])));
+        .plan((0..9).map(|_| moves("", &[answer(9, json!(true), "what")])));
     b.tell("hm, what now");
     assert_eq!(b.model.asked().len(), 1 + 4);
     assert_eq!(b.reports().len(), 1);
