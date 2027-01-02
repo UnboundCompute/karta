@@ -18,7 +18,7 @@ impl<'a> Turn<'a> {
                 f.push(v);
             }
             Op::Random { range } => {
-                let v = super::random::random(f, *range)?;
+                let v = super::random::random(f, *range, self.desk.outside)?;
                 f.push(v);
             }
             Op::Tell { agent, event } => self.tell(f, agent, event.as_deref())?,

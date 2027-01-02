@@ -3,10 +3,11 @@
 
 use super::frame::Frame;
 use super::{Res, error};
+use crate::records::outside::Outsides;
 use crate::value::Value;
 
 /// `random(1, 6)`, or `list.random` if there is no range.
-pub(super) fn random(f: &mut Frame, range: bool) -> Res<Value> {
+pub(super) fn random(f: &mut Frame, range: bool, dice: &Outsides) -> Res<Value> {
     if range {
         let (to, from) = (f.pop()?, f.pop()?);
         let (Value::Int(from), Value::Int(to)) = (from, to) else {
@@ -17,7 +18,7 @@ pub(super) fn random(f: &mut Frame, range: bool) -> Res<Value> {
                 "`random({from}, {to})` has no number to give: the first must not be larger than the second"
             ));
         }
-        let n = i128::from(from) + below(i128::from(to) - i128::from(from) + 1)?;
+        let n = i128::from(from) + below(i128::from(to) - i128::from(from) + 1, dice)?;
         return Ok(Value::Int(i64::try_from(n).unwrap_or(to)));
     }
     let Value::List(mut l) = f.pop()? else {
@@ -27,17 +28,15 @@ pub(super) fn random(f: &mut Frame, range: bool) -> Res<Value> {
         return Ok(Value::none());
     }
     let size = i128::try_from(l.len()).unwrap_or(1);
-    let at = usize::try_from(below(size)?).unwrap_or(0);
+    let at = usize::try_from(below(size, dice)?).unwrap_or(0);
     Ok(Value::some(l.swap_remove(at)))
 }
 
 /// From 0 up to, but not with, `size`. Every number is as likely as the others.
-fn below(size: i128) -> Res<i128> {
-    let mut bytes = [0; 15];
-    if aws_lc_rs::rand::fill(&mut bytes).is_err() {
+fn below(size: i128, dice: &Outsides) -> Res<i128> {
+    let Some(n) = dice.random() else {
         return error("There are no random numbers to be had");
-    }
+    };
     // 120 bits against at most 64: what the rest of the division favours is too small to see.
-    let n = bytes.iter().fold(0, |n, b| n << 8 | i128::from(*b));
-    Ok(n % size.max(1))
+    Ok(n as i128 % size.max(1))
 }
