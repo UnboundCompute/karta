@@ -5,21 +5,26 @@ use super::words::plural;
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::program::*;
-use crate::value::Type;
+use crate::value::{Type, Value};
 
 impl Checker<'_> {
     /// Says whether the block always leaves early.
     pub(super) fn block(&mut self, b: &Block) -> bool {
         self.scopes.push(Vec::new());
+        let left = self.stmts(&b.stmts);
+        self.scopes.pop();
+        left
+    }
+
+    pub(super) fn stmts(&mut self, all: &[Stmt]) -> bool {
         let mut left = false;
-        for s in &b.stmts {
+        for s in all {
             if left {
                 self.wrong(s.span, "This line can never run");
                 break;
             }
             left = self.stmt(s);
         }
-        self.scopes.pop();
         left
     }
 
@@ -199,7 +204,12 @@ impl Checker<'_> {
                 let name = self.as_action(f).unwrap_or_default();
                 self.action(&name, f, args, false)
             }
-            ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, false),
+            ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, None),
+            ExprKind::If(s) => {
+                let left = self.stmts(std::slice::from_ref(s));
+                self.op(Op::Const(Value::Unit));
+                if left { Type::Never } else { Type::Unit }
+            }
             ExprKind::AskAgent(..) => {
                 self.expr(e);
                 self.wrong_hint(

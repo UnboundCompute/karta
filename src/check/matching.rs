@@ -1,19 +1,20 @@
 //! `match`: its patterns, and if they cover every value.
 
+use super::Checker;
 use super::words::{a, capital, plural};
-use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::Span;
 use crate::program::*;
 use crate::value::{Type, Value};
 
 impl Checker<'_> {
+    /// `want` is what the lines should give, or `None` if nothing looks at it.
     pub(super) fn match_expr(
         &mut self,
         span: Span,
         subject: &Expr,
         arms: &[Arm],
-        read: bool,
+        want: Option<&Type>,
     ) -> Type {
         let ty = self.value(subject);
         let slot = self.slot();
@@ -59,39 +60,27 @@ impl Checker<'_> {
                 self.condition(Some(g));
                 self.op(Op::JumpIfFalse(0))
             });
-            let (t, at) = match &arm.body {
-                ArmBody::Expr(e) if read => (self.expr(e), e.span),
-                ArmBody::Expr(e) => {
+            let (t, at) = match (&arm.body, want) {
+                (ArmBody::Expr(e), Some(want)) => (self.expr_as(e, want), e.span),
+                (ArmBody::Expr(e), None) => {
                     let left = self.discard(e) == Type::Never;
                     self.op(Op::Const(Value::Unit));
                     (if left { Type::Never } else { Type::Unit }, e.span)
                 }
-                ArmBody::Block(b) => {
-                    if self.lambda > 0
-                        || !matches!(
-                            self.place,
-                            Place::Case | Place::Work | Place::Fn | Place::Outside
-                        )
-                    {
-                        self.wrong(arm.span, "A condition cannot hold a block of code");
-                    }
-                    let left = self.block(b);
-                    self.op(Op::Const(Value::Unit));
-                    (if left { Type::Never } else { Type::Unit }, arm.span)
+                (ArmBody::Block(b), _) => {
+                    self.can_hold_code(arm.span);
+                    let t = match want {
+                        Some(want) => self.block_value(b, want),
+                        None => {
+                            let left = self.block(b);
+                            self.op(Op::Const(Value::Unit));
+                            if left { Type::Never } else { Type::Unit }
+                        }
+                    };
+                    (t, arm.span)
                 }
             };
-            if t.fits(&gives) {
-                gives = gives.join(t);
-            } else {
-                self.wrong(
-                    at,
-                    format!(
-                        "This line gives {}, but the ones above give {}",
-                        a(&t),
-                        a(&gives)
-                    ),
-                );
-            }
+            gives = self.joined(gives, t, at);
             ends.push(self.op(Op::Jump(0)));
             if let Some(f) = fail {
                 self.patch(f);

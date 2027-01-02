@@ -191,6 +191,8 @@ pub enum ExprKind {
     AnyOf(Box<Expr>),
     Think(TypeName, Vec<Arg>),
     Match(Box<Expr>, Vec<Arm>),
+    /// An `if` or `if let` that gives a value.
+    If(Box<Stmt>),
     /// `ask Agent(key), "..."`.
     AskAgent(Name, Box<Expr>, Box<Expr>),
 }

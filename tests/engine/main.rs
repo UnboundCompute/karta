@@ -1,6 +1,7 @@
 //! What the engine promises, one behaviour a test.
 
 mod agents;
+mod branches;
 mod code;
 #[path = "../common/mod.rs"]
 mod common;

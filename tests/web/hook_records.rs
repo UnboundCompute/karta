@@ -31,7 +31,7 @@ fn an_id_from_a_service_finds_the_record() {
     let dir = folder("hook-records");
     std::fs::write(dir.join("chat.kr"), SHOP).unwrap();
     let web = Web::start(&dir, &[]);
-    web.say("Ana", "tea");
+    web.say("Ann", "tea");
     until("added", || web.reports(false).len() == 1);
     let status = |path: &str, body: &str| {
         let got = request(

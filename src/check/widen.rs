@@ -13,6 +13,8 @@ impl Checker<'_> {
     pub(super) fn expr_as(&mut self, e: &Expr, ty: &Type) -> Type {
         match (&e.kind, ty) {
             (ExprKind::List(items), Type::List(of)) if has_decimal(of) => self.list_of(items, of),
+            (ExprKind::If(s), _) => self.if_value(s, ty),
+            (ExprKind::Match(subject, arms), _) => self.match_expr(e.span, subject, arms, Some(ty)),
             _ => {
                 let t = self.expr(e);
                 self.widen(t, ty)

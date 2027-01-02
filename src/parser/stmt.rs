@@ -111,7 +111,7 @@ impl Parser {
             }
             "return" => {
                 self.next();
-                let value = if self.is("}") || self.token().fresh {
+                let value = if self.is("}") || self.is(",") || self.token().fresh {
                     None
                 } else {
                     Some(self.expr()?)

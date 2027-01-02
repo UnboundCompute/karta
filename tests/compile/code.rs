@@ -134,3 +134,13 @@ fn every_example_compiles() {
         }
     }
 }
+
+#[test]
+fn an_if_that_gives_no_value() {
+    let text = "This `if` gives no value when its condition does not hold";
+    one(
+        &on("let a = if m.text == \"x\" { 1 }\nsend(person, \"{a}\")"),
+        "8:9",
+        text,
+    );
+}

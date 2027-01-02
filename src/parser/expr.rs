@@ -249,10 +249,11 @@ impl Parser {
                     span,
                     "Prompt files are only supported in `role file(...)` for now",
                 )),
-                "if" => self.error(
-                    Diag::new(span, "`if` cannot be used as a value")
-                        .hint("Use `match`, or a `var`"),
-                ),
+                "if" => {
+                    let (stmt, d) = self.stmt()?;
+                    let span = stmt.span;
+                    self.make(ExprKind::If(Box::new(stmt)), span, d)
+                }
                 w if unsupported(w).is_some() && w != "from" => self.unexpected("a value"),
                 w if reserved(w)
                     && !matches!(

@@ -194,7 +194,10 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Think(ty, args) => self.think(e.span, ty, args),
-            ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, true),
+            ExprKind::Match(subject, arms) => {
+                self.match_expr(e.span, subject, arms, Some(&Type::Any))
+            }
+            ExprKind::If(s) => self.if_value(s, &Type::Any),
         }
     }
 
