@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use crate::adapters::Attached;
 use crate::ai::{self, FileRef};
 use crate::program::Program;
-use crate::value::Value;
+use crate::value::{RowId, Value};
 use mcp::Servers;
 
 /// The inputs of a call, each with its name.
@@ -77,6 +77,8 @@ pub struct Hands {
     unreached: bool,
     /// The code itself said that it failed.
     pub(crate) said: bool,
+    /// Where in the program its code failed, in words.
+    place: String,
     /// The files that the code has in its hands, until its result is saved.
     files: Vec<Attached>,
 }
@@ -104,6 +106,7 @@ impl Hands {
             changed: false,
             unreached: false,
             said: false,
+            place: String::new(),
             files: Vec::new(),
         }
     }
@@ -140,6 +143,15 @@ impl Hands {
         }
         if what == "person" {
             return Ok(person(&args.text("id")));
+        }
+        if what == "record" {
+            let (id, data) = (args.text("id"), args.text("data"));
+            let whole = args.take("text") != Some(Value::Bool(true));
+            let id = RowId::from_outside(&id, whole);
+            return match id {
+                Some(id) => Ok(Value::Ref(data, id)),
+                None => Err("The id of a record must be a whole number here".into()),
+            };
         }
         let (reply, changes) = match what.split_once('.') {
             _ if left.is_zero() => (Reply::Failed(LATE.into()), false),

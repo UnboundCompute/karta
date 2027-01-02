@@ -151,8 +151,9 @@ impl Engine {
             Err(Fault::Engine(e)) => Err(e),
             Err(Fault::Error(why)) => {
                 let text = format!(
-                    "The `for` or `if` of the case `{}` failed: {why}",
-                    plan.name
+                    "The `for` or `if` of the case `{}` failed: {why}{}",
+                    plan.name,
+                    desk.place()
                 );
                 desk.report(on.agent, &text)?;
                 Ok(false)

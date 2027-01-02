@@ -6,6 +6,7 @@ mod crash;
 mod files;
 mod flows;
 mod groups;
+mod hook_records;
 mod hooks;
 mod page;
 mod people;

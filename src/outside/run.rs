@@ -77,7 +77,7 @@ pub fn evaluate(
     given: Given,
     within: Duration,
 ) -> Result<(Value, Vec<Attached>), String> {
-    attempt(program, servers, code, given, within).map_err(|(_, why)| why)
+    attempt(program, servers, code, given, within).map_err(|(hands, why)| why + &hands.place)
 }
 
 fn attempt(
@@ -92,6 +92,7 @@ fn attempt(
         Ok(db) => db,
         Err(e) => return Err((Box::new(hands), format!("Out of memory: {e}"))),
     };
+    let spot = crate::work::Spot::default();
     let desk = Desk {
         tx: &db,
         programs: &NoPrograms,
@@ -100,6 +101,7 @@ fn attempt(
         now: crate::adapters::Clock::now(&crate::adapters::SystemClock),
         stop: &std::sync::atomic::AtomicBool::new(false),
         settings: &servers.settings,
+        spot: &spot,
     };
     let mut turn = Turn::new(&desk, program, program, None);
     turn.outside = Some(Box::new(hands));
@@ -114,13 +116,14 @@ fn attempt(
             let files = hands.map_or(Vec::new(), |h| h.files);
             Ok((clean.value(v.clone()), ai::used(&v, files)))
         }
-        (Err(e), Some(hands)) => Err((
-            hands,
-            clean.text(match e {
+        (Err(e), Some(mut hands)) => {
+            hands.place = desk.place();
+            let why = clean.text(match e {
                 Fault::Error(e) => e,
                 Fault::Engine(e) => e.to_string(),
-            }),
-        )),
+            });
+            Err((hands, why))
+        }
         (Err(_), None) => unreachable!("only this function takes it"),
     }
 }

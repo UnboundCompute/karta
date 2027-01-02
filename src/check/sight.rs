@@ -17,9 +17,17 @@ impl Checker<'_> {
             })
         };
         let all = self.scopes.iter().flatten();
-        all.filter(|v| v.slot < slot && v.mutable && sets(v.slot))
-            .map(|v| (v.name.clone(), v.slot, v.ty.clone()))
-            .collect()
+        let mut found: Vec<(String, usize, Type)> = Vec::new();
+        for v in all.filter(|v| v.slot < slot && v.mutable && sets(v.slot)) {
+            // It is saved by its name, so one that hides another needs a number.
+            let same = |f: &&(String, usize, Type)| f.0.split(' ').next() == Some(&v.name);
+            let name = match found.iter().filter(same).count() {
+                0 => v.name.clone(),
+                n => format!("{} {}", v.name, n + 1),
+            };
+            found.push((name, v.slot, v.ty.clone()));
+        }
+        found
     }
 
     /// Keeps what can be shown of the step.

@@ -80,6 +80,7 @@ pub(super) fn default_route(kind: RouteKind) -> program::Route {
     let code = |ops| Code {
         ops,
         slots: FIRST_SLOT + 1,
+        ..Code::default()
     };
     program::Route {
         kind,

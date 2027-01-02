@@ -16,6 +16,8 @@ const MAX_FILES: usize = 200;
 pub struct At {
     start: usize,
     source: Arc<Source>,
+    /// Where its lines begin.
+    lines: Vec<usize>,
     /// From the folder of the program to the folder of this file.
     folder: PathBuf,
     real: PathBuf,
@@ -36,7 +38,14 @@ impl At {
     }
 
     pub fn line(&self, at: usize) -> usize {
-        self.source.line_col(at.saturating_sub(self.start)).0
+        let at = at.saturating_sub(self.start);
+        self.lines.partition_point(|begin| *begin <= at).max(1)
+    }
+
+    /// Its name, as seen from the folder of the program.
+    pub fn shown(&self) -> String {
+        let name = Path::new(&self.source.name).file_name().unwrap_or_default();
+        self.path(&name.to_string_lossy())
     }
 }
 
@@ -45,6 +54,11 @@ pub struct Loaded {
     pub places: Vec<At>,
     pub file: File,
     pub errors: Vec<Diag>,
+}
+
+fn lines(text: &str) -> Vec<usize> {
+    let after = text.match_indices('\n').map(|(i, _)| i + 1);
+    std::iter::once(0).chain(after).collect()
 }
 
 /// The file that holds this place.
@@ -58,6 +72,7 @@ pub fn load(source: &Source, project: &Project) -> Loaded {
     let main = At {
         start: 0,
         source: Arc::new(source.clone()),
+        lines: lines(&source.text),
         folder: PathBuf::new(),
         real: project.real(Path::new(name)),
     };
@@ -117,6 +132,7 @@ impl Loaded {
         self.places.push(At {
             start,
             folder: folder.into(),
+            lines: lines(&text),
             source: Arc::new(Source {
                 name: path.clone(),
                 text,

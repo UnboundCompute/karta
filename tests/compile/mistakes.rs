@@ -117,7 +117,9 @@ agent Reader(person: Person) {
 fn duplicate_names() {
     let data = "data A(x: Text) writer Helper keep forever\n";
     one(&top(&data.repeat(2)), "10:6", "`A` is already defined");
-    one(&on("let a = 1\nlet a = 2"), "9:5", "`a` is already defined");
+    let twice =
+        "type P = Two(a: Int, b: Int)\nfn f(p: P) -> Int { match p { Two(x, x) => return x } }";
+    assert!(errors(&top(twice)).contains("`x` is already defined"));
     one(
         &inside("work w() {}\nwork w() {}"),
         "9:6",
@@ -131,4 +133,73 @@ fn duplicate_names() {
     let agents = agent("  on Message(m) {}");
     let twice = format!("{agents}{}", agents.split_once("days\n").unwrap().1);
     assert!(errors(&twice).contains("`Helper` is already defined"));
+}
+
+#[test]
+fn a_rule_keeps_the_key_of_the_agent_in_reach() {
+    let rule = inside("allow send(person, _) if person == person");
+    assert!(errors(&rule).contains("`person` is the key of this agent"));
+}
+
+#[test]
+fn a_rule_or_a_condition_draws_no_random_number() {
+    one(
+        &inside("forbid send if random(1, 2) == 1"),
+        "8:16",
+        "A rule cannot draw a random number",
+    );
+    one(
+        &inside("on Message(m) if random(1, 2) == 1 { }"),
+        "8:18",
+        "A condition cannot draw a random number",
+    );
+    one(
+        &on("let a = random(6)"),
+        "8:9",
+        "`random` takes two whole numbers",
+    );
+}
+
+#[test]
+fn a_wrong_form_of_a_time_is_found_early() {
+    one(
+        &on("let a = now.format(\"%H %\")"),
+        "8:20",
+        "`%H %` is no form of a time",
+    );
+    one(
+        &on("let a = Time(2026, 1)"),
+        "8:9",
+        "A `Time` is made of a year, a month and a day",
+    );
+}
+
+#[test]
+fn a_mark_at_the_start_of_a_file_is_no_part_of_it() {
+    one(
+        &format!("\u{feff}{}", on("let a = b")),
+        "8:9",
+        "There is no name",
+    );
+    one("\u{feff}agents", "1:1", "Expected");
+}
+
+#[test]
+fn a_value_that_may_be_missing_is_called_as_it_is_written() {
+    one(
+        &on("let a: Int = [1].first"),
+        "8:14",
+        "This value must be an Int, not an Int?",
+    );
+}
+
+#[test]
+fn a_case_says_what_its_message_is_called() {
+    let got = errors(&inside(
+        "case if message.text == \"a\" { send(person, m.text) }",
+    ));
+    assert!(
+        got.contains("The message is called `message` here"),
+        "{got}"
+    );
 }

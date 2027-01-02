@@ -55,7 +55,11 @@ impl Engine {
                     Err(Fault::Error(why)) => {
                         desk.report(
                             agent,
-                            &format!("The event {} could not be delivered: {why}", e.id),
+                            &format!(
+                                "The event {} could not be delivered: {why}{}",
+                                e.id,
+                                desk.place()
+                            ),
                         )?;
                         return end_event(desk, e.seq, "failed");
                     }

@@ -58,6 +58,7 @@ impl Checker<'_> {
         self.code = Code {
             ops: Vec::new(),
             slots: FIRST_SLOT,
+            ..Code::default()
         };
         let mut base = Vec::new();
         if let Some(a) = &self.agent {
@@ -85,8 +86,31 @@ impl Checker<'_> {
     }
 
     pub(super) fn op(&mut self, op: Op) -> usize {
+        let (step, line) = (self.code.ops.len(), self.at_line);
+        let lines = &mut self.code.lines;
+        // Steps may have been taken back.
+        while lines.last().is_some_and(|(first, _)| *first >= step) {
+            lines.pop();
+        }
+        if line > 0 && lines.last().is_none_or(|(_, l)| *l != line) {
+            lines.push((step, line));
+            if self.code.file.is_empty() {
+                self.code.file.clone_from(&self.at_file);
+            }
+        }
         self.code.ops.push(op);
-        self.code.ops.len() - 1
+        step
+    }
+
+    /// Steps that are made from now on belong to this place. Gives the one before.
+    pub(super) fn go_to(&mut self, at: usize) -> usize {
+        let before = std::mem::replace(&mut self.at, at);
+        if before != at {
+            let file = crate::import::find(self.places, at);
+            self.at_line = file.line(at);
+            self.at_file = file.shown();
+        }
+        before
     }
 
     pub(super) fn here(&self) -> usize {
@@ -115,18 +139,16 @@ impl Checker<'_> {
 
     pub(super) fn declare(&mut self, n: &Name, ty: Type, mutable: bool) -> usize {
         self.free_name(n);
-        let taken = self.scopes.iter().flatten().any(|v| v.name == n.text)
-            || self.used.contains(&n.text)
-            || self.find_data(&n.text).is_some()
-            || self.find_fn(&n.text).is_some();
-        if taken {
+        // A rule is about the agent, so its key must stay in reach.
+        let key = self.agent.as_ref().is_some_and(|a| a.key.0 == n.text);
+        if key && matches!(self.place, Place::Rule | Place::Plain(_)) {
             self.wrong_hint(
                 n.span,
-                format!("`{}` is already defined", n.text),
-                "Two things with one name are easy to mix up. Choose another name",
+                format!("`{}` is the key of this agent", n.text),
+                "A rule compares with the key, so choose another name here",
             );
         }
-        let slot = self.slot();
+        let (slot, ty) = (self.slot(), self.open(ty));
         if let Some(scope) = self.scopes.last_mut() {
             scope.push(Var {
                 name: n.text.clone(),
@@ -150,10 +172,11 @@ impl Checker<'_> {
         }
     }
 
-    /// Where a name of this code or of the code around it can be read from here.
+    /// Where a name of this code or of the code around it can be read from here. The name that
+    /// was given last hides the others.
     pub(super) fn var(&mut self, name: &str) -> Option<(usize, Type)> {
-        let (scope, slot, ty) = self.scopes.iter().enumerate().find_map(|(i, s)| {
-            let v = s.iter().find(|v| v.name == name)?;
+        let (scope, slot, ty) = self.scopes.iter().enumerate().rev().find_map(|(i, s)| {
+            let v = s.iter().rev().find(|v| v.name == name)?;
             Some((i, v.slot, v.ty.clone()))
         })?;
         Some((self.captured(self.outer.len(), scope, slot), ty))

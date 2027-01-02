@@ -2,6 +2,12 @@
 
 /// The time in milliseconds. Without an offset it is meant as UTC.
 pub fn read_time(text: &str) -> Option<i64> {
+    let (shown, offset) = read_parts(text)?;
+    Some(shown - offset.unwrap_or(0))
+}
+
+/// What the clock shows, as if it were UTC, and how far it is ahead of UTC if the text says so.
+pub fn read_parts(text: &str) -> Option<(i64, Option<i64>)> {
     let text = text.trim();
     let (date, rest) = text.split_at_checked(10)?;
     let mut parts = date.splitn(3, '-').map(number);
@@ -27,7 +33,8 @@ pub fn read_time(text: &str) -> Option<i64> {
     };
     let secs = next(23)? * 3600 + next(59)? * 60 + next(59)?;
     let shift = match zone.trim() {
-        "" | "Z" | "z" | "UTC" => 0,
+        "" => None,
+        "Z" | "z" | "UTC" => Some(0),
         zone => {
             let (sign, of) = zone.split_at(1);
             let of = of.replace(':', "");
@@ -37,18 +44,14 @@ pub fn read_time(text: &str) -> Option<i64> {
                 4 => n / 100 * 60 + n % 100,
                 _ => return None,
             };
-            if sign == "-" {
-                -minutes * 60
-            } else {
-                minutes * 60
-            }
+            Some(if sign == "-" { -minutes } else { minutes } * 60_000)
         }
     };
     // Counted from March, so that the leap day comes last.
     let y = if month > 2 { year } else { year - 1 };
     let m = (month + 9) % 12;
     let days = y * 365 + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 1 - 719_468;
-    Some((days * 86_400 + secs - shift) * 1000)
+    Some(((days * 86_400 + secs) * 1000, shift))
 }
 
 fn number(text: &str) -> Option<i64> {

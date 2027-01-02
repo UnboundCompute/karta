@@ -66,7 +66,10 @@ impl Desk<'_> {
                     Err(Fault::Error(why)) => {
                         self.report(
                             agent,
-                            &format!("The condition of a `wait` in `{name}` failed: {why}"),
+                            &format!(
+                                "The condition of a `wait` in `{name}` failed: {why}{}",
+                                self.place()
+                            ),
                         )?;
                         continue;
                     }

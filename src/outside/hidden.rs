@@ -24,7 +24,7 @@ impl Hidden {
         use crate::value::Value;
         let parts = parts.into_iter().map(|p| match p {
             Value::Hidden(h) => h.0,
-            other => other.show(),
+            other => other.line(),
         });
         Hidden(parts.collect())
     }

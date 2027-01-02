@@ -50,7 +50,7 @@ fn mistakes_in_code() {
         "8:25",
         "An Int has no field `z`",
     );
-    one(&top("type T { next: T }"), "9:16", "`T` holds itself");
+    one(&top("type T { next: T }"), "9:6", "No `T` can ever be made");
     one(
         &top("type P { x: Int }\nfn f() { let p = P(x: 1)\np.x = 2 }"),
         "11:1",
@@ -108,6 +108,13 @@ fn files_that_import_each_other_in_a_circle_are_an_error() {
 }
 
 #[test]
+fn a_mark_at_the_start_of_an_imported_file_is_no_part_of_it() {
+    let dir = folder("marked");
+    std::fs::write(dir.join("a.kr"), "\u{feff}fn one() -> Int { return 1 }\n").unwrap();
+    try_compile("import \"a.kr\"\n", &dir).unwrap();
+}
+
+#[test]
 fn every_example_compiles() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let mut folders = vec![dir.clone()];
@@ -133,4 +140,14 @@ fn every_example_compiles() {
             }
         }
     }
+}
+
+#[test]
+fn an_if_that_gives_no_value() {
+    let text = "This `if` gives no value when its condition does not hold";
+    one(
+        &on("let a = if m.text == \"x\" { 1 }\nsend(person, \"{a}\")"),
+        "8:9",
+        text,
+    );
 }

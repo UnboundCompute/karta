@@ -40,7 +40,7 @@ pub(super) fn join(parts: Vec<Value>) -> Value {
     if parts.iter().any(|p| matches!(p, Value::Hidden(_))) {
         return Value::Hidden(Hidden::join(parts));
     }
-    Value::Text(parts.iter().map(Value::show).collect())
+    Value::Text(parts.iter().map(Value::line).collect())
 }
 
 pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
@@ -103,6 +103,11 @@ pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
     done.map_or_else(|| error(TOO_LARGE), Ok)
 }
 
+/// These ask about the value that may be missing, and not about what is in it.
+pub(super) fn is_about_missing(name: &str) -> bool {
+    matches!(name, "is_some" | "is_none")
+}
+
 /// The first picture among the files of a message.
 fn first_picture(message: &Value) -> Value {
     let Some(Value::List(files)) = message.field("files") else {
@@ -114,6 +119,9 @@ fn first_picture(message: &Value) -> Value {
 }
 
 pub(super) fn field(v: Value, name: &str) -> Res<Value> {
+    if is_about_missing(name) && matches!(v, Value::Variant(..)) {
+        return method(v, name, &[]);
+    }
     let v = match v {
         Value::Variant(n, Some(inner)) if n == "Some" => *inner,
         Value::Variant(n, None) if n == "None" => {

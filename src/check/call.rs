@@ -89,6 +89,7 @@ impl Checker<'_> {
                     }
                     Type::Context
                 }
+                "Time" => self.make_time(span, args),
                 "Image" | "File" => self.file_value(span, n, args),
                 "Some" => {
                     let args = self.plain(args);
@@ -99,7 +100,7 @@ impl Checker<'_> {
                     self.op(Op::Some);
                     Type::option(t)
                 }
-                "min" | "max" if args.len() > 1 => {
+                "min" | "max" if args.len() > 1 && self.find_fn(n).is_none() => {
                     let args = self.plain(args);
                     let mut ty = Type::Any;
                     for e in &args {
@@ -115,13 +116,28 @@ impl Checker<'_> {
                     self.op(Op::Try);
                     ty
                 }
-                "min" | "max" => {
+                "min" | "max" if self.find_fn(n).is_none() => {
                     self.op(Op::Const(Value::Unit));
                     self.wrong_hint(
                         f.span,
                         format!("`{n}` needs at least two values"),
                         format!("The {n} of a list is `list.{n}`"),
                     )
+                }
+                "random" if self.find_fn(n).is_none() => {
+                    let args = self.plain(args);
+                    if let [from, to] = args.as_slice() {
+                        self.want(from, &Type::Int, "The smallest number");
+                        self.want(to, &Type::Int, "The largest number");
+                    } else {
+                        self.wrong_hint(
+                            f.span,
+                            "`random` takes two whole numbers, and gives one from the first to the second",
+                            "Write `random(1, 6)`, for example. One of a list is `list.random`",
+                        );
+                    }
+                    self.random(f.span, true);
+                    Type::Int
                 }
                 "new_id" => {
                     self.op(Op::Const(Value::Unit));
@@ -164,6 +180,14 @@ impl Checker<'_> {
                     self.unknown(f.span, n, "function")
                 }
             },
+            ExprKind::Name(n) => {
+                self.op(Op::Const(Value::Unit));
+                self.wrong_hint(
+                    f.span,
+                    format!("`{n}` is a value here, and cannot be called"),
+                    "To call a function of this name, give the value another name",
+                )
+            }
             _ => {
                 self.op(Op::Const(Value::Unit));
                 self.wrong(f.span, "This cannot be called")

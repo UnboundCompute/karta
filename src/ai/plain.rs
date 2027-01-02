@@ -1,7 +1,7 @@
 //! Forms of an answer in plain words, and the answers that need no AI to be read.
 
 use super::Shape;
-use crate::value::Value;
+use crate::value::{RowId, Value};
 
 impl Shape {
     /// What a person is asked for.
@@ -16,7 +16,10 @@ impl Shape {
             Shape::Decimal => "a number".into(),
             Shape::Bool => "yes or no".into(),
             Shape::Time => "a date and a time".into(),
-            Shape::Id | Shape::Row { .. } => "an id".into(),
+            Shape::Id => "an id".into(),
+            Shape::Row { short, .. } => {
+                format!("one {short}, by its id or by what tells it apart from the others")
+            }
             Shape::Person => "the name of a person".into(),
             Shape::List(of) => format!("one or more of these: {}", of.describe()),
             Shape::Option(of) => format!("{}, or nothing", of.describe()),
@@ -32,10 +35,24 @@ impl Shape {
         }
     }
 
+    /// The data of all records that an answer can hold.
+    pub fn rows(&self) -> Vec<&str> {
+        match self {
+            Shape::Row { data, .. } => vec![data],
+            Shape::List(of) | Shape::Option(of) => of.rows(),
+            Shape::Record(all) => all.iter().flat_map(|(_, s)| s.rows()).collect(),
+            Shape::Variant(all) => {
+                let inner = all.iter().filter_map(|(_, s)| s.as_ref());
+                inner.flat_map(Shape::rows).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Can code read an answer that is written as expected.
     pub fn is_plain(&self) -> bool {
         match self {
-            Shape::Text | Shape::Int | Shape::Decimal | Shape::Bool => true,
+            Shape::Text | Shape::Int | Shape::Decimal | Shape::Bool | Shape::Row { .. } => true,
             Shape::Variant(all) => all.iter().all(|(_, s)| s.is_none()),
             _ => false,
         }
@@ -55,6 +72,15 @@ impl Shape {
                 "no" | "n" | "false" => Some(Value::Bool(false)),
                 _ => None,
             },
+            // People also write `#12`.
+            Shape::Row { data, text, .. } => {
+                let id = word.strip_prefix('#').unwrap_or(word);
+                let id = match text {
+                    true => (!id.contains(char::is_whitespace)).then(|| RowId::Text(id.into())),
+                    false => id.parse().ok().map(RowId::Int),
+                };
+                id.map(|id| Value::Ref(data.clone(), id))
+            }
             Shape::Variant(all) => {
                 let fits = |n: &str| n.to_lowercase() == word.to_lowercase();
                 let (name, _) = all.iter().find(|(n, s)| s.is_none() && fits(n))?;

@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use rusqlite::Connection;
 
+use super::dice::Dice;
 use super::line::Line;
 use super::steps::{Key, PATIENCE, Whose};
 use super::{Outsides, Res, pending};
@@ -30,6 +31,15 @@ impl Outsides {
     /// The time of the step that runs, which is the same each time.
     pub fn now(&self) -> Option<i64> {
         self.steps.borrow().now.as_ref().map(|s| s.now)
+    }
+
+    /// 120 random bits, which are the same each time that the step runs. `None` if the system
+    /// has none.
+    pub fn random(&self) -> Option<u128> {
+        match &mut self.steps.borrow_mut().now {
+            Some(step) => step.dice.draw(),
+            None => Dice::default().draw(),
+        }
     }
 
     /// Ends the step that runs. Says no if it must be undone and put aside.

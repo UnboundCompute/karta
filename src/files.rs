@@ -22,6 +22,24 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
     Ok((program, settings))
 }
 
+/// Like `load`, for a program that is to do something.
+pub fn load_to_run(path: &Path) -> Result<Loaded, String> {
+    let (program, settings) = load(path)?;
+    runs(path, &program)?;
+    Ok((program, settings))
+}
+
+fn runs(path: &Path, program: &Program) -> Result<(), String> {
+    match program.can_run() {
+        true => Ok(()),
+        false => Err(format!(
+            "{} has no agent, so there is nothing to run. Add an `agent`, or run the file that \
+             imports this one",
+            path.display()
+        )),
+    }
+}
+
 /// The program as a drawing. Mistakes are shown instead, as in `karta check`.
 pub fn show(path: &Path) -> Result<String, String> {
     load(path)?;
@@ -54,7 +72,10 @@ fn compile(source: &Source, project: &Project, settings: &Settings) -> Result<Pr
         let plural = if n == 1 { "" } else { "s" };
         format!("{}\n{n} mistake{plural} found", source.render_all(&errors))
     })?;
-    settings.check(&program)?;
+    // The settings are for the program that uses a file without an agent.
+    if program.can_run() {
+        settings.check(&program)?;
+    }
     Ok(program)
 }
 
@@ -103,6 +124,7 @@ pub fn build(path: &Path, out: &Path) -> Result<(), String> {
     let settings = Settings::load(folder)?;
     let project = Project::at(folder);
     let program = compile(&source, &project, &settings)?;
+    runs(path, &program)?;
     let used = project.used();
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let mut bundle = Bundle {

@@ -263,55 +263,6 @@ impl Checker<'_> {
         )))
     }
 
-    /// `Paid(order: ...)`: the event that a webhook gives, with all its fields by name.
-    fn make_event(&mut self, event: &str, span: Span, args: &[Arg]) -> Type {
-        let ty = self.event_type(event);
-        let Type::Record(_, fields) = &ty else {
-            return ty;
-        };
-        for arg in args {
-            let at = arg.name.as_ref().map_or(arg.value.span, |n| n.span);
-            let known = |n: &Name| fields.iter().any(|(f, _)| *f == n.text);
-            if !arg.name.as_ref().is_some_and(known) {
-                let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
-                self.wrong_hint(
-                    at,
-                    format!("This is no field of `{event}`"),
-                    format!("Write each with its name. They are: {}", names.join(", ")),
-                );
-            }
-        }
-        for (n, t) in fields {
-            let mut given = args
-                .iter()
-                .filter(|a| a.name.as_ref().is_some_and(|m| m.text == *n));
-            match (given.next(), given.next()) {
-                (Some(arg), None) if *t == Type::Person => {
-                    // A service knows a person by an id.
-                    let got = self.expr(&arg.value);
-                    if !matches!(got, Type::Id | Type::Text | Type::Person | Type::Any) {
-                        let why =
-                            format!("The field `{n}` needs the id of a person, not {}", a(&got));
-                        self.wrong(arg.value.span, why);
-                    }
-                    self.op(Op::Reach {
-                        what: "person".into(),
-                        names: vec!["id".into()],
-                    });
-                }
-                (Some(arg), None) => self.want(&arg.value, t, &format!("The field `{n}`")),
-                (Some(_), Some(again)) => {
-                    self.wrong(again.value.span, format!("The field `{n}` is given twice"));
-                }
-                (None, _) => {
-                    self.wrong(span, format!("The field `{n}` of `{event}` is missing"));
-                }
-            }
-        }
-        self.op(Op::Record(fields.iter().map(|(n, _)| n.clone()).collect()));
-        ty
-    }
-
     /// The fields of a JSON value.
     pub(super) fn json_field(&mut self, name: &Name) -> Type {
         match name.text.as_str() {

@@ -177,6 +177,31 @@ pub fn index(of: Value, i: &Value) -> Result<Value, String> {
 }
 
 /// `value.has("name")`: there, and not null.
+/// Like `index`, but what the service has left out is `null`.
+pub fn find(of: Value, i: &Value) -> Result<Value, String> {
+    match (&of, i) {
+        (Value::Json(Json::Null), _) => Ok(of),
+        (Value::Json(Json::Object(map)), Value::Text(k) | Value::Id(k)) if !map.contains_key(k) => {
+            Ok(Value::Json(Json::Null))
+        }
+        (Value::Json(Json::Array(items)), Value::Int(n))
+            if usize::try_from(*n).is_ok_and(|n| n >= items.len()) =>
+        {
+            Ok(Value::Json(Json::Null))
+        }
+        _ => index(of, i),
+    }
+}
+
+/// A field of a JSON value, or the value itself, which is `None` if it is `null`.
+pub fn maybe(of: Value, name: Option<&str>) -> Result<Value, String> {
+    Ok(match (of, name) {
+        (Value::Json(Json::Null), _) => Value::none(),
+        (Value::Json(j), Some(name)) => Value::some(field(j, name)?),
+        (v, _) => Value::some(v),
+    })
+}
+
 pub fn has(of: &Value, name: &str) -> bool {
     match of {
         Value::Json(j) => j.get(name).is_some_and(|v| !v.is_null()),

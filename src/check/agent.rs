@@ -23,14 +23,14 @@ impl<'a> Checker<'a> {
         let handler_names = w.ons.iter().filter_map(|(_, o)| o.name.as_ref());
         let handler_names = handler_names.map(|n| &n.0);
         for n in handler_names.clone() {
-            self.free_name(n);
+            self.free_to_call(n);
         }
         let callable = w.works.iter().map(|(_, w)| &w.name);
         let callable = callable.chain(w.fns.iter().map(|(_, f)| &f.name));
         self.unique(callable.chain(w.tools.iter().map(|(_, t)| &t.fun.name)));
         let mut works = Vec::new();
         for (_, w) in &w.works {
-            self.free_name(&w.name);
+            self.free_to_call(&w.name);
             self.unique(w.params.iter().map(|(n, _)| n));
             let types = w.params.iter().map(|(_, t)| self.type_of(t)).collect();
             works.push((w.name.text.clone(), types));

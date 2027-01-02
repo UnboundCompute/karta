@@ -2,7 +2,7 @@
 
 use super::expr::too_deep;
 use super::words::reserved;
-use super::{MAX_DEPTH, Parser, Res};
+use super::{MAX_DEPTH, NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::{Piece, Tok};
@@ -164,11 +164,11 @@ impl Parser {
             step.except = Some((name, block));
         }
         let span = span.to(self.last_span());
-        if d + 1 > MAX_DEPTH {
+        if d + NEST > MAX_DEPTH {
             return self.error(too_deep(span));
         }
         let kind = StmtKind::Step(Box::new(step));
-        Ok((Stmt { kind, span }, d + 1))
+        Ok((Stmt { kind, span }, d + NEST))
     }
 
     /// `ask<T>(...)` and `any of GROUP`. `None` if the word is a name here.

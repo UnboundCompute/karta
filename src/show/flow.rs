@@ -13,7 +13,7 @@ const WIDTH: usize = 100;
 
 /// A line, and what hangs below it.
 pub struct Node {
-    text: String,
+    pub(super) text: String,
     kids: Vec<Node>,
 }
 
@@ -165,7 +165,7 @@ impl<'a> Flow<'a> {
 
     /// Each kind with a block of its own is a branch. A new kind of statement is shown as it
     /// is written until it gets a line here.
-    fn stmt(&mut self, s: &Stmt) -> Vec<Node> {
+    pub(super) fn stmt(&mut self, s: &Stmt) -> Vec<Node> {
         let head = || self.head(s.span);
         match &s.kind {
             StmtKind::Break | StmtKind::Continue => Vec::new(),
@@ -183,13 +183,13 @@ impl<'a> Flow<'a> {
                 self.branches(vec![("try".into(), body), except], None)
             }
             StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
-                self.value(s, value, false)
+                self.value(s.span, value, false)
             }
-            StmtKind::Expr(value) => self.value(s, value, false),
-            StmtKind::Return(Some(value)) => self.value(s, value, true),
+            StmtKind::Expr(value) => self.value(s.span, value, false),
+            StmtKind::Return(Some(value)) => self.value(s.span, value, true),
             StmtKind::Step(step) => {
                 let mut nodes = match &step.does {
-                    StepDoes::Value(_) => vec![Node::leaf(self.whole(step.head))],
+                    StepDoes::Value(e) => self.value(step.head, e, true),
                     StepDoes::Block(b) => vec![Node::new(self.whole(step.head), self.block(b))],
                 };
                 if let Some(b) = &step.other {
@@ -252,12 +252,13 @@ impl<'a> Flow<'a> {
         }
     }
 
-    fn value(&mut self, s: &Stmt, value: &Expr, always: bool) -> Vec<Node> {
+    /// The line that stands at `span` and works out a value.
+    pub(super) fn value(&mut self, span: Span, value: &Expr, always: bool) -> Vec<Node> {
         let mut inner = value;
         while let ExprKind::Try(of) = &inner.kind {
             inner = of;
         }
-        let does = self.does(s.span);
+        let does = self.does(span);
         let kids = match &inner.kind {
             _ if !does && !always => return Vec::new(),
             ExprKind::Match(_, arms) => {
@@ -265,16 +266,24 @@ impl<'a> Flow<'a> {
                 for arm in arms {
                     let body = match &arm.body {
                         ArmBody::Block(block) => self.block(block),
-                        ArmBody::Expr(e) => vec![Node::leaf(self.whole(e.span))],
+                        ArmBody::Expr(e) => self.value(e.span, e, true),
                     };
                     kids.push(Node::new(self.pattern(arm.span), body));
                 }
                 kids
             }
             ExprKind::Parallel(_, _, body) => self.block(body),
-            _ => return vec![Node::leaf(self.whole(s.span))],
+            ExprKind::If(choice) => {
+                let before = self.whole(Span::new(span.start, inner.span.start));
+                let kids = self.chosen(choice);
+                return match before.is_empty() {
+                    true => kids,
+                    false => vec![Node::new(before, kids)],
+                };
+            }
+            _ => return vec![Node::leaf(self.whole(span))],
         };
-        vec![Node::new(self.head(s.span), kids)]
+        vec![Node::new(self.head(span), kids)]
     }
 
     /// An arm of a `match` up to its `=>`.

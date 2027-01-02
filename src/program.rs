@@ -44,6 +44,9 @@ pub struct Program {
     #[serde(default)]
     pub models: Vec<ModelDef>,
     pub data: Vec<DataDef>,
+    /// The types that hold themselves. All others stand where they are used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<(String, Type)>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<AgentDef>,
     /// Every function, also those of agents. Code calls them by their place in this list.
@@ -219,6 +222,10 @@ pub struct Work {
 impl Program {
     pub fn agent(&self, name: &str) -> Option<&AgentDef> {
         self.agents.iter().find(|a| a.name == name)
+    }
+    /// A file with only types, functions or parts is for other programs.
+    pub fn can_run(&self) -> bool {
+        !self.agents.is_empty()
     }
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("a program is plain data")

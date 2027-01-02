@@ -329,11 +329,12 @@ impl Engine {
                 })
             }
             Err(Fault::Error(why)) => self.write("a failed case", |desk| {
+                let at = desk.place();
                 undo(desk)?;
                 desk.report(
                     agent,
                     &format!(
-                        "The case on line {} failed for the event {}, which was not passed on: {why}",
+                        "The case on line {} failed for the event {}, which was not passed on: {why}{at}",
                         case.line, e.id
                     ),
                 )?;

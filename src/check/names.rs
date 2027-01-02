@@ -6,7 +6,7 @@ use super::fns::does;
 use super::{Checker, Place, action_inputs, event_fields};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::parser::{CHAT, FILES, ROLE, reserved, unsupported};
+use crate::parser::{CHAT, FILES, ROLE, called, reserved, unsupported};
 use crate::program::Op;
 use crate::value::{Type, Value};
 
@@ -21,7 +21,16 @@ impl Checker<'_> {
     }
 
     pub(super) fn free_name(&mut self, n: &Name) {
-        if reserved(&n.text) {
+        self.no_word(n, reserved(&n.text));
+    }
+
+    /// For what the program calls.
+    pub(super) fn free_to_call(&mut self, n: &Name) {
+        self.no_word(n, called(&n.text));
+    }
+
+    fn no_word(&mut self, n: &Name, taken: bool) {
+        if taken {
             self.wrong(
                 n.span,
                 format!(
@@ -57,7 +66,12 @@ impl Checker<'_> {
                 "`{name}` belongs to one agent. Move it outside the agent to share it"
             ))
         } else {
+            // What a message is often called in an `on`, or a part of it.
+            let usual = matches!(name, "m" | "msg" | "mail" | "text" | "from");
             match self.closest(name) {
+                _ if usual && self.find_var("message").is_some() => {
+                    d.hint("The message is called `message` here")
+                }
                 Some(near) => d.hint(format!("Did you mean `{near}`?")),
                 None => d,
             }
@@ -87,6 +101,7 @@ impl Checker<'_> {
         self.scopes
             .iter()
             .flatten()
+            .rev()
             .find(|v| v.name == name)
             .map(|v| (v.slot, v.ty.clone()))
     }

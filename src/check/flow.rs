@@ -122,19 +122,24 @@ impl Checker<'_> {
         then: &Block,
         other: Option<&Block>,
     ) -> bool {
-        let ty = self.value(value);
-        let slot = self.slot();
-        self.op(Op::Store(slot));
         self.scopes.push(Vec::new());
-        let pattern = self.pattern(pattern, &ty);
-        let skip = self.op(Op::Match {
-            slot,
-            pattern,
-            fail: 0,
-        });
+        let skip = self.if_pattern(pattern, value);
         let left = self.block(then);
         self.scopes.pop();
         self.otherwise(skip, left, other)
+    }
+
+    /// The step that goes on only if the value is like the pattern.
+    pub(super) fn if_pattern(&mut self, pattern: &Pattern, value: &Expr) -> usize {
+        let ty = self.value(value);
+        let slot = self.slot();
+        self.op(Op::Store(slot));
+        let pattern = self.pattern(pattern, &ty);
+        self.op(Op::Match {
+            slot,
+            pattern,
+            fail: 0,
+        })
     }
 
     /// The `else` after code that `skip` jumps over.

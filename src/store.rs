@@ -12,6 +12,8 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::records::cells;
+
 #[derive(Debug)]
 pub enum EngineError {
     /// Another engine has taken over this file.
@@ -92,6 +94,7 @@ pub fn open(
 pub fn connect(path: &Path, full_sync: bool) -> Result<Connection, EngineError> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
+    conn.create_collation(cells::NUMBERS, cells::in_order)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "FULL")?;
     // What is deleted must not stay in the unused parts of the file.
@@ -117,6 +120,7 @@ pub fn take_over(tx: &Connection) -> Result<i64, EngineError> {
 pub fn read_only(path: &Path) -> Result<Connection, EngineError> {
     let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(Duration::from_secs(5))?;
+    conn.create_collation(cells::NUMBERS, cells::in_order)?;
     Ok(conn)
 }
 

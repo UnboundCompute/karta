@@ -10,6 +10,7 @@
 
 mod aside;
 mod away;
+mod dice;
 mod line;
 mod link;
 mod lite;

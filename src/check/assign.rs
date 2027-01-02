@@ -10,8 +10,8 @@ use crate::value::Type;
 impl Checker<'_> {
     /// `name = value`, `cart.items[0].count += 1` and so on.
     pub(super) fn assign(&mut self, name: &Name, path: &[Step], op: Option<BinOp>, value: &Expr) {
-        let found = self.scopes.iter().enumerate().find_map(|(i, s)| {
-            let v = s.iter().find(|v| v.name == name.text)?;
+        let found = self.scopes.iter().enumerate().rev().find_map(|(i, s)| {
+            let v = s.iter().rev().find(|v| v.name == name.text)?;
             Some((i, v.slot, v.ty.clone(), v.mutable))
         });
         let Some((scope, slot, whole, mutable)) = found else {
@@ -79,6 +79,7 @@ impl Checker<'_> {
             .scopes
             .iter_mut()
             .flatten()
+            .rev()
             .find(|v| v.name == name.text)
         {
             refine(&mut v.ty, &steps, &keys, new);

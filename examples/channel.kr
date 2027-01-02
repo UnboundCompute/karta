@@ -7,17 +7,22 @@ event Message(id: Id, from: Person, text: Text)
   return Message(id: body["id"].id, from: body["from"].id, text: body["text"].text)
 }
 
-event Paid(id: Id, by: Person, order: Text)
+event Paid(id: Id, by: Person, order: Text, note: Text?)
   from webhook "/paid" signed hmac("X-Signature", secret("SHOP_KEY")) {
   // Other kinds of events are not for us.
-  if body["type"].text != "paid" { return }
-  return Paid(id: body["id"].id, by: body["customer"].id, order: body["order"]["name"].text)
+  if not body.has("type") or body["type"].text != "paid" { return }
+  // The shop leaves out the note if there is none. Then it is `None` here.
+  return Paid(id: body["id"].id, by: body["customer"].id, order: body["order"]["name"].text,
+    note: body["note"].text)
 }
 
 action send(to: Person, text: Text) within 10.seconds keyed {
-  http.post("http://127.0.0.1:8801/messages",
+  let answer = http.post("http://127.0.0.1:8801/messages",
     form: { to: to.id, text: text },
     headers: { "Authorization": "Bearer {secret("CHANNEL_KEY")}", "Idempotency-Key": key })?
+  // `?` only fails if there was no answer. A service that says 400 or 500 has answered, so
+  // without this line the message would count as sent.
+  if answer.status >= 400 { fail "The channel answered {answer.status}: {answer.text}" }
 }
 
 agent Desk(customer: Person) {
@@ -26,5 +31,5 @@ agent Desk(customer: Person) {
   allow send(to, _) if to == customer
 
   on Message(m) as reply { send(customer, "You wrote: {m.text}") }
-  on Paid(p) as thanks { send(customer, "Thank you for paying for {p.order}.") }
+  on Paid(p) as thanks { send(customer, "Thank you for paying for {p.order}.{match p.note { Some(n) => " We have read: {n}" None => "" }}") }
 }

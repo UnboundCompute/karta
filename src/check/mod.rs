@@ -7,8 +7,10 @@
 mod agent;
 mod asks;
 mod assign;
+mod branches;
 mod call;
 mod called;
+mod clock;
 mod code;
 mod data;
 mod deeds;
@@ -17,12 +19,15 @@ mod fields;
 mod filter;
 mod flow;
 mod fns;
+mod gives;
 mod matching;
+mod maybe;
 mod methods;
 mod model;
 mod names;
 mod operators;
 mod outside;
+mod own;
 mod parallel;
 mod reach;
 mod records;
@@ -38,6 +43,7 @@ mod types;
 mod uses;
 mod whenever;
 mod whole;
+mod widen;
 mod within;
 mod words;
 
@@ -89,6 +95,9 @@ pub fn compile_with(
     compile_from(source, &Project::at(folder), settings)
 }
 
+/// What walking a program takes in bytes, for the deepest that the parser lets through.
+pub const STACK: usize = 64 << 20;
+
 pub fn compile_from(
     source: &Source,
     project: &Project,
@@ -98,7 +107,7 @@ pub fn compile_from(
     // stack of its own makes it safe from every caller, also from a small thread.
     std::thread::scope(|s| {
         std::thread::Builder::new()
-            .stack_size(16 << 20)
+            .stack_size(STACK)
             .spawn_scoped(s, || compile_here(source, project, settings))
             .map_err(|e| vec![Diag::new(Span::new(0, 0), format!("Out of memory: {e}"))])?
             .join()
@@ -115,6 +124,9 @@ fn compile_here(
     let mut c = Checker {
         source: &loaded.source,
         places: &loaded.places,
+        at: 0,
+        at_line: 0,
+        at_file: String::new(),
         project,
         settings,
         errors: loaded.errors.clone(),
@@ -128,6 +140,8 @@ fn compile_here(
         scopes: Vec::new(),
         home: String::new(),
         types: BTreeMap::new(),
+        loops: BTreeSet::new(),
+        in_type: false,
         variants: BTreeMap::new(),
         fns: Vec::new(),
         calls: Vec::new(),
@@ -195,6 +209,10 @@ struct Param<'a> {
 struct Checker<'a> {
     source: &'a Source,
     places: &'a [import::At],
+    /// The place in the text that is looked at, for the lines in reports.
+    at: usize,
+    at_line: usize,
+    at_file: String,
     project: &'a Project,
     settings: &'a Settings,
     errors: Vec<Diag>,
@@ -209,6 +227,10 @@ struct Checker<'a> {
     /// The agent whose own names can be used, also before its code is checked.
     home: String,
     types: BTreeMap<String, UserType<'a>>,
+    /// The types that hold themselves.
+    loops: BTreeSet<String>,
+    /// The fields of a type are being read.
+    in_type: bool,
     /// The types that have a variant of this name.
     variants: BTreeMap<String, Vec<String>>,
     fns: Vec<FnInfo<'a>>,
@@ -267,7 +289,7 @@ impl<'a> Checker<'a> {
             .chain(file.types.iter().map(|t| t.name.text.as_str()))
             .collect();
         for n in &names {
-            self.free_name(n);
+            self.free_to_call(n);
             if self.used.contains(&n.text) {
                 self.wrong(n.span, format!("`{}` is already in use", n.text));
             }
@@ -321,6 +343,7 @@ impl<'a> Checker<'a> {
             let name = agent.map_or(d.name.text.clone(), |a| format!("{a}.{}", d.name.text));
             self.add_type(name, Decl::Data);
         }
+        self.find_loops();
         self.known(&file.outside);
         let names: Vec<&str> = file.agents.iter().map(|a| a.name.text.as_str()).collect();
         self.data_names(&data);
@@ -329,6 +352,7 @@ impl<'a> Checker<'a> {
         }
         let (shared, own) = self.signatures(file, &agents);
         self.check_types();
+        self.can_be_made();
         for t in &shared {
             self.compile_fn(t);
         }
@@ -339,16 +363,15 @@ impl<'a> Checker<'a> {
             .zip(&own)
             .map(|(w, t)| self.agent(w, t))
             .collect();
-        if file.agents.is_empty() && self.errors.is_empty() {
-            self.wrong(Span::default(), "The program has no agent");
-        }
         self.overlaps(&agents);
         self.check_calls();
+        let types = self.own_types();
         let mut program = Program {
             format: FORMAT,
             name: self.source.name.clone(),
             models,
             data: std::mem::take(&mut self.data),
+            types,
             forbids,
             agents: defs,
             outside,

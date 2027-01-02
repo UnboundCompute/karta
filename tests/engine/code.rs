@@ -108,6 +108,49 @@ agent Helper(person: Person) { parts Talk  data Log(line: Text) }
 }
 
 #[test]
+fn words_of_the_language_are_names_where_nothing_else_is_meant() {
+    let top = "type Box { count: Int, if: Text, fn: Int }
+fn twice(count: Int) -> Int { return count * 2 }
+fn tell(start: Text) -> Text { return \"told {start}\" }
+fn max(a: Int, b: Int) -> Int { return 42 }";
+    let lines = "let count = 3
+var start = 1
+start += 1
+var tell = [1]
+tell[0] = 4
+let b = Box(count: count, if: \"x\", fn: 2)
+let end = b.count + b.fn
+send(person, \"{b.if} {start} {twice(count)} {tell.sum} {end} {max(1, 2)}\")
+send(person, \"{[1, 2].map(end => end + 1).sum}\")";
+    assert_eq!(sent("soft_words", top, lines), ["x 2 6 4 5 42", "5"]);
+    let lines = "send(person, tell(\"me\"))";
+    assert_eq!(sent("soft_words_2", top, lines), ["told me"]);
+}
+
+#[test]
+fn a_long_sum_is_no_nesting() {
+    let sum = |term: &str| [term; 500].join(" + ");
+    let lines = format!(
+        "let n = 2\nsend(person, \"{{{}}}\")\nlet t = {}\nsend(person, \"{{t.size}}\")",
+        sum("n"),
+        sum("\"ab\""),
+    );
+    assert_eq!(sent("long_sum", "", &lines), ["1000", "1000"]);
+}
+
+#[test]
+fn a_long_choice_is_no_nesting() {
+    let more: Vec<String> = (1..150)
+        .map(|n| format!(" else if m.text.size == {n} {{ send(person, \"is {n}\") }}"))
+        .collect();
+    let lines = format!(
+        "if m.text == \"\" {{ send(person, \"empty\") }}{}",
+        more.concat()
+    );
+    assert_eq!(sent("long_choice", "", &lines), ["is 7"]);
+}
+
+#[test]
 fn work_that_forgets_its_person_goes_on_with_its_branches() {
     let b = Bench::new(
         "forget-branch",
@@ -124,4 +167,25 @@ fn work_that_forgets_its_person_goes_on_with_its_branches() {
     );
     b.tell("bye");
     assert_eq!(b.texts(), ["Goodbye", "branch", "end"]);
+}
+
+#[test]
+fn a_list_in_a_text_takes_one_line() {
+    let top = "type Row { a: Int, b: List<Int> }\n";
+    let lines = "let l = [1, 2]
+    send(person, \"{l} {[l]}\")
+    send(person, \"{[Row(a: 1, b: l)]}\")
+    let map = {\"a\": 1, \"b\": 2}
+    let t = \"{map}, {l}\"
+    send(person, t)
+    send(person, l.join(\" \"))";
+    assert_eq!(
+        sent("line", top, lines),
+        [
+            "1, 2 [1, 2]",
+            "(a: 1, b: [1, 2])",
+            "a: 1, b: 2, 1, 2",
+            "1 2"
+        ]
+    );
 }

@@ -234,10 +234,10 @@ impl Parser {
         let span = self.span();
         let allow = self.is_word("allow");
         self.next();
-        let mut action = match self.word().and_then(unsupported) {
-            Some(_) => return self.unexpected("an action"),
-            None => self.name("the name of an action")?,
-        };
+        if self.word().and_then(unsupported).is_some() && !self.ahead_is(1, "(") {
+            return self.unexpected("an action");
+        }
+        let mut action = self.name("the name of an action")?;
         // `File.write`, or a tool of an MCP server.
         if self.eat(".") {
             let tool = self.name("the name of an action")?;

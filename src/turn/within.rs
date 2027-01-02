@@ -19,7 +19,7 @@ impl Turn<'_> {
                     Some(outer) => self.desk.kept(outer, step, "value", 0)?,
                     None => None,
                 };
-                let fits = |v: &Value| super::fits::fits(v, ty, &self.program.data);
+                let fits = |v: &Value| super::fits::fits(v, ty, self.program);
                 let v = self.checked(v.filter(fits).unwrap_or(Value::Unit))?;
                 f.push(v);
             }

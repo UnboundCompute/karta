@@ -82,6 +82,7 @@ impl Engine {
                     &format!("{}\n{}", q.purpose, q.text),
                 )?;
                 about.push_str(&describe(i, q));
+                about.push_str(&self.records_for(desk, e, q)?);
             }
             let chat = history(
                 desk,

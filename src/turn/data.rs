@@ -1,7 +1,7 @@
 //! Reads and writes saved records.
 
 use super::frame::Frame;
-use super::values::field;
+use super::values::{field, is_about_missing};
 use super::{Res, Turn, error, weigh};
 use crate::ast::BinOp;
 use crate::program::{DataDef, DataOp, Filter, Pick, RowOp, With};
@@ -9,7 +9,7 @@ use crate::records::book::{ANYONE, Book, gone};
 use crate::records::log::{self, By};
 use crate::records::table::{Row, Which};
 use crate::store::json;
-use crate::value::{RowId, Value};
+use crate::value::{RowId, Type, Value};
 
 /// More than a turn could look at, so nothing is lost by not reading on.
 const MANY: usize = 250_000;
@@ -106,9 +106,14 @@ impl<'a> Turn<'a> {
     /// A field of any value. That of a saved record is read from the file.
     pub(super) fn part_of(&mut self, f: &mut Frame, of: Value, name: &str) -> Res<Value> {
         match of {
-            Value::Variant(n, Some(v)) if n == "Some" => self.part_of(f, *v, name),
+            Value::Variant(n, Some(v)) if n == "Some" && !is_about_missing(name) => {
+                self.part_of(f, *v, name)
+            }
             Value::Ref(data, id) => self.read_field(f, &data, &id, name),
-            of => field(of, name),
+            of => match self.clocked(&of, name, &[]) {
+                Some(v) => v,
+                None => field(of, name),
+            },
         }
     }
 
@@ -206,7 +211,15 @@ impl<'a> Turn<'a> {
             RowOp::ById => {
                 let id = match f.pop()? {
                     Value::Int(n) => RowId::Int(n),
-                    Value::Text(s) | Value::Id(s) | Value::Person(s) => RowId::Text(s),
+                    Value::Id(s) => {
+                        let whole = def.always("id") == Some(Type::Int);
+                        let Some(id) = RowId::from_outside(&s, whole) else {
+                            f.push(Value::none());
+                            return Ok(());
+                        };
+                        id
+                    }
+                    Value::Text(s) | Value::Person(s) => RowId::Text(s),
                     _ => return error("This is no id"),
                 };
                 let owner = self.owner(def)?;

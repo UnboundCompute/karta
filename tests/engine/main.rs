@@ -1,6 +1,7 @@
 //! What the engine promises, one behaviour a test.
 
 mod agents;
+mod branches;
 mod code;
 #[path = "../common/mod.rs"]
 mod common;
@@ -8,6 +9,7 @@ mod errors;
 mod failures;
 mod flows;
 mod groups;
+mod hiding;
 mod joined;
 mod limits;
 mod long;
@@ -15,6 +17,7 @@ mod lost;
 mod names;
 mod outside;
 mod picking;
+mod random;
 mod rules;
 mod sorting;
 mod stopping;
@@ -22,6 +25,7 @@ mod streams;
 mod time;
 mod told;
 mod tools;
+mod trees;
 mod undone;
 mod unsorted;
 mod versions;

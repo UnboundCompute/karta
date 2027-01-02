@@ -1,6 +1,6 @@
 //! `wait`: for a time, or for an event.
 
-use super::{Parser, Res};
+use super::{NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::{Piece, Tok};
@@ -174,7 +174,7 @@ impl Parser {
                 false => None,
             };
             let depth = |e: &Option<Expr>| e.as_ref().map_or(0, |e| e.depth);
-            let d = depth(&cond).max(depth(&time)) + 1;
+            let d = depth(&cond).max(depth(&time)) + NEST;
             let wait = WaitEvent {
                 pattern,
                 cond,

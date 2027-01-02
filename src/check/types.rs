@@ -10,8 +10,6 @@ use crate::value::{Type, Value};
 pub(super) struct UserType<'a> {
     pub decl: Decl<'a>,
     ty: Option<Type>,
-    /// It is being worked out. Meeting it again means that it holds itself.
-    busy: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -27,7 +25,7 @@ impl<'a> Checker<'a> {
         {
             self.unique(all.iter().map(|(n, _)| n));
             for (n, _) in all {
-                self.free_name(n);
+                self.free_to_call(n);
                 if matches!(n.text.as_str(), "Some" | "None" | "Context") {
                     self.wrong(n.span, format!("`{}` already has a meaning", n.text));
                 }
@@ -35,11 +33,9 @@ impl<'a> Checker<'a> {
                 owners.push(name.clone());
             }
         }
-        self.types.entry(name).or_insert(UserType {
-            decl,
-            ty: None,
-            busy: false,
-        });
+        self.types
+            .entry(name)
+            .or_insert(UserType { decl, ty: None });
     }
 
     /// The full name of a type, which for data inside an agent begins with the agent.
@@ -52,22 +48,18 @@ impl<'a> Checker<'a> {
 
     /// A type of the program by its full name.
     pub(super) fn user_type(&mut self, name: &str, span: Span) -> Type {
-        let Some(t) = self.types.get_mut(name) else {
+        let Some(t) = self.types.get(name) else {
             return Type::Any;
         };
+        if self.in_type && self.loops.contains(name) {
+            return Type::Own(name.into());
+        }
         if let Some(ty) = &t.ty {
             return ty.clone();
         }
-        if t.busy {
-            return self.wrong_hint(
-                span,
-                format!("`{name}` holds itself, and such a type is not supported"),
-                "Give each thing an id, and hold the id",
-            );
-        }
-        t.busy = true;
         let decl = t.decl;
         let short = name.rsplit('.').next().unwrap_or(name).to_string();
+        let outer = std::mem::replace(&mut self.in_type, true);
         let ty = match decl {
             // Only its name, so that data can point to itself and to each other.
             Decl::Data => Type::Data(name.into()),
@@ -87,9 +79,9 @@ impl<'a> Checker<'a> {
                 }
             },
         };
+        self.in_type = outer;
         let ty = self.sized(ty, span);
         if let Some(t) = self.types.get_mut(name) {
-            t.busy = false;
             t.ty = Some(ty.clone());
         }
         ty
@@ -127,9 +119,6 @@ impl<'a> Checker<'a> {
             };
             for fields in all {
                 self.unique(fields.iter().map(|f| &f.name));
-                for f in fields {
-                    self.free_name(&f.name);
-                }
                 let params = self.params(fields);
                 self.defaults(&params);
             }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, params_from_iter};
 
-use super::super::cells::Cell;
+use super::super::cells::{Cell, NUMBERS, in_order};
 use super::link::{Columns, Dialect, Opened, Out, Session, Why};
 use crate::value::Type;
 
@@ -30,6 +30,7 @@ pub(super) fn open(url: &str, own: &Path) -> Result<Opened, String> {
     let conn = Connection::open_with_flags(&real, flags).map_err(|e| e.to_string())?;
     let ready = conn
         .busy_timeout(Duration::from_secs(5))
+        .and_then(|()| conn.create_collation(NUMBERS, in_order))
         .and_then(|()| conn.pragma_update(None, "foreign_keys", true))
         .and_then(|()| conn.pragma_update(None, "synchronous", "FULL"));
     ready.map_err(|e| e.to_string())?;
@@ -110,6 +111,14 @@ impl Dialect for Sql {
                   ELSE {column} END)"
             ),
             _ => column.into(),
+        }
+    }
+
+    fn test(&self, column: &str, kind: &str, ty: &Type) -> String {
+        match ty {
+            // The column may hold real numbers, which would be compared with less digits.
+            Type::Decimal => format!("CAST({column} AS TEXT) COLLATE {NUMBERS}"),
+            _ => self.read(column, kind, ty),
         }
     }
 

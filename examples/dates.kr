@@ -1,0 +1,34 @@
+// Takes bookings for a day, and knows when the shop is closed.
+use chat { Message, send }
+
+data Booking { at: Time, who: Person }
+
+agent Desk(guest: Person) {
+  starts and receives Message(m) if m.from == guest
+  allow send(to, _) if to == guest
+
+  // The parts of a time are those of the `time_zone` in `config.yaml`.
+  on Message(m) if m.text.is("open?") {
+    if now.weekday == "sunday" or now.hour < 9 or now.hour >= 18 {
+      send(guest, "We are closed. It is {now.format("%A, %H:%M")}")
+    } else {
+      send(guest, "Come in")
+    }
+  }
+
+  // "Book 31.01.2027 18:30". Without a form, `to_time` reads "2027-01-31 18:30".
+  on Message(m) if m.text.starts_with("Book ") {
+    match m.text.replace("Book ", "").to_time("%d.%m.%Y %H:%M") {
+      Some(at) => {
+        Booking.add(at: at, who: guest)
+        send(guest, "See you on {at.format("%A, %d %B")}")
+      }
+      None => send(guest, "Write the day as 31.01.2027 18:30")
+    }
+  }
+
+  on Message(m) if m.text.is("new year") {
+    let today = Time(now.year, now.month, now.day)
+    send(guest, "{Time(now.year + 1, 1, 1) - today} to go")
+  }
+}

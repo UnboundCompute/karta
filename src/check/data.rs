@@ -219,7 +219,14 @@ impl<'a> Checker<'a> {
 
     /// A value for a field. One for an optional field needs no `Some`.
     pub(super) fn field_value(&mut self, e: &Expr, ty: &Type, what: &str) {
-        let t = self.value(e);
+        let wanted = match ty {
+            Type::Option(t) => t,
+            t => t,
+        };
+        let t = match self.maybe(e, ty).unwrap_or_else(|| self.expr_as(e, wanted)) {
+            Type::Unit => self.wrong(e.span, "This gives no value"),
+            t => t,
+        };
         match ty {
             _ if t.fits(ty) => {}
             Type::Option(inner) if t.fits(inner) => {

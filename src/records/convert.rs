@@ -1,6 +1,7 @@
 //! Brings saved values into the form that a changed program gives them.
 
 use rusqlite::{Connection, params};
+use rust_decimal::{Decimal, prelude::ToPrimitive};
 
 use super::log::Past;
 use super::shape::{Source, fail};
@@ -56,6 +57,7 @@ fn convert(from: &Type, to: &Type, v: &Value) -> Option<Value> {
     let text = |v: &Value| match v {
         Value::Text(s) | Value::Person(s) | Value::Id(s) => Some(s.clone()),
         Value::Int(n) => Some(n.to_string()),
+        Value::Decimal(n) => Some(n.to_string()),
         Value::Bool(b) => Some(b.to_string()),
         _ => None,
     };
@@ -72,6 +74,11 @@ fn convert(from: &Type, to: &Type, v: &Value) -> Option<Value> {
         (_, Type::Text, v) => text(v).map(Value::Text),
         (_, Type::Person, v) => text(v).map(Value::Person),
         (_, Type::Id, v) => text(v).map(Value::Id),
+        (_, Type::Decimal, Value::Int(n)) => Some(Value::Decimal((*n).into())),
+        (_, Type::Decimal, Value::Text(s)) => {
+            Decimal::from_str_exact(s.trim()).ok().map(Value::Decimal)
+        }
+        (_, Type::Int, Value::Decimal(n)) if n.is_integer() => n.to_i64().map(Value::Int),
         (_, Type::Int, Value::Text(s)) => s.trim().parse().ok().map(Value::Int),
         _ => None,
     }

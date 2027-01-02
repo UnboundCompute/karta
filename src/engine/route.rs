@@ -62,8 +62,10 @@ impl Engine {
     ) -> Res<Found> {
         let failed = |why: String| -> Res<Found> {
             let text = format!(
-                "Could not tell if the event {} is for `{}`: {why}",
-                e.id, def.name
+                "Could not tell if the event {} is for `{}`: {why}{}",
+                e.id,
+                def.name,
+                desk.place()
             );
             write_report(desk.tx, desk.now, "", false, &text)?;
             Ok(Found::No)

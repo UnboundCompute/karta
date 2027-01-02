@@ -1,5 +1,6 @@
 //! Compile errors: where, what, and how to fix it.
 
+use crate::lexer::MARK;
 use crate::secret;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -64,7 +65,8 @@ impl Source {
         let before = &self.text[..at];
         let line = before.matches('\n').count() + 1;
         let start = before.rfind('\n').map_or(0, |i| i + 1);
-        (line, before[start..].chars().count() + 1)
+        let before = before[start..].trim_start_matches(MARK);
+        (line, before.chars().count() + 1)
     }
 
     /// `source` is the text with everything hidden that may be a key.
@@ -72,6 +74,7 @@ impl Source {
         let (line, col) = self.line_col(d.span.start);
         let text = source.split('\n').nth(line - 1).unwrap_or("");
         let text = text.strip_suffix('\r').unwrap_or(text);
+        let text = text.trim_start_matches(MARK);
         let (end_line, end_col) = self.line_col(d.span.end);
         let line_len = text.chars().count();
         let width = if end_line == line {

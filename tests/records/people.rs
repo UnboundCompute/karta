@@ -178,6 +178,7 @@ fn work_is_taken_back_except_what_others_changed_since() {
         settings: &Settings::default(),
         outside: &outside,
         now: START,
+        spot: &Default::default(),
     };
     let work = "SELECT work FROM karta_changes WHERE new LIKE '%\"Int\":3%'";
     let work: i64 = conn.query_row(work, [], |r| r.get(0)).unwrap();

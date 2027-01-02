@@ -68,7 +68,7 @@ fn command(args: &[&str]) -> Result<(), String> {
         }
         ["run", rest @ ..] => {
             let options = run_options(rest, None)?;
-            let loaded = files::load(&options.file)?;
+            let loaded = files::load_to_run(&options.file)?;
             run(options, loaded)
         }
         ["build", file, "-o", name] | ["build", "-o", name, file] => {
@@ -105,6 +105,9 @@ fn built_command(args: &[&str], built: files::Built) -> Result<(), String> {
 fn check_file(path: &Path) -> Result<(), String> {
     let (program, _) = files::load(path)?;
     println!("{} is correct.", path.display());
+    if !program.can_run() {
+        println!("It has no agent, so it cannot run by itself.");
+    }
     let first = |text: &str| {
         let line = text.lines().next().unwrap_or("").trim_end();
         clean(line.strip_suffix('{').unwrap_or(line).trim_end())
@@ -138,7 +141,7 @@ fn database(program: &Path) -> PathBuf {
 }
 
 fn change_over(file: &Path, db: Option<&Path>) -> Result<(), String> {
-    let (program, _) = files::load(file)?;
+    let (program, _) = files::load_to_run(file)?;
     let db = db.map_or_else(|| database(file), Path::to_path_buf);
     let shown = db.display();
     if !db.is_file() {

@@ -1,6 +1,6 @@
 //! Writes to one table, and the questions that come before a write.
 
-use super::cells::{Cell, id_cell, id_from, inner, is_single};
+use super::cells::{Cell, id_cell, id_from, inner, is_single, to_cell};
 use super::names::quote;
 use super::table::{Row, Table, Which};
 use crate::ast::BinOp;
@@ -14,7 +14,7 @@ impl Table<'_> {
     pub fn cells(&self, values: &[Value]) -> Res<Vec<Cell>> {
         let mut cells = Vec::new();
         for ((name, ty), v) in self.def.fields.iter().zip(values) {
-            match self.cell(ty, v) {
+            match to_cell(ty, v) {
                 Ok(c) => cells.push(c),
                 Err(why) => return self.bad(name, &why),
             }
@@ -103,7 +103,7 @@ impl Table<'_> {
                 let ty = &self.def.fields[i].1;
                 still.push_str(&format!(
                     " AND {} {} {}",
-                    self.reads(&column, ty)?,
+                    self.tests(&column, ty)?,
                     self.db.same(),
                     self.compares(&column, ty, args.len())?
                 ));

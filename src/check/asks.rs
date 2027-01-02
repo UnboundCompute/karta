@@ -15,13 +15,6 @@ impl Checker<'_> {
     pub(super) fn ask(&mut self, span: Span, ty: &TypeName, args: &[Arg]) -> Type {
         let gives = self.type_of(ty);
         let answer = self.shape(&gives, ty.name.span);
-        if !can_say(&answer) {
-            self.wrong_hint(
-                ty.name.span,
-                "A person cannot give a saved record",
-                "Ask for its id, as a Text or an Int, and look for it with that",
-            );
-        }
         let asking = self.addressed(span, "ask", args, Some((answer, &gives)));
         self.op(Op::Words(Box::new(asking.clone())));
         self.op(Op::AskPerson(Box::new(asking)));
@@ -183,7 +176,7 @@ impl Checker<'_> {
         if no_model && !(asking.exact && by_code) {
             let hint = match asking.exact {
                 true => {
-                    "Add `uses model Main` after the agent's key, or ask for a Text, Int or Bool"
+                    "Add `uses model Main` after the agent's key, or ask for a Text, Int, Bool or a record"
                 }
                 false => {
                     "Add `uses model Main` after the agent's key, or `exact: true` to send the text as it is"
@@ -235,16 +228,5 @@ impl Checker<'_> {
         let names = deed.inputs.iter().map(|i| i.0.clone()).collect();
         let more = deed.inputs.iter().skip(2).filter_map(|i| i.2.clone());
         Some((names, more.collect()))
-    }
-}
-
-/// Nobody can type a record that is saved in the program.
-fn can_say(shape: &Shape) -> bool {
-    match shape {
-        Shape::Row { .. } => false,
-        Shape::List(of) | Shape::Option(of) => can_say(of),
-        Shape::Record(all) => all.iter().all(|(_, s)| can_say(s)),
-        Shape::Variant(all) => all.iter().all(|(_, s)| s.as_ref().is_none_or(can_say)),
-        _ => true,
     }
 }

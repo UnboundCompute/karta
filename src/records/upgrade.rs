@@ -2,32 +2,48 @@
 
 use rusqlite::{Connection, params};
 
+use super::cells::inner;
 use super::log::{self, By, Change, Kind};
-use super::shape::{create, set_last_id};
+use super::shape::{create, renew, set_last_id};
 use super::table::{Own, Row, Table};
 use crate::program::DataDef;
-use crate::store::{EngineError, Fault, has_table, unjson};
-use crate::value::{RowId, Value};
+use crate::store::{EngineError, Fault, has_table, meta, set_meta, unjson};
+use crate::value::{RowId, Type, Value};
 
 /// Runs inside the transaction that changes the file over.
 pub fn move_records(tx: &Connection) -> Result<(), EngineError> {
-    if !has_table(tx, "karta_data")? {
-        return Ok(());
-    }
-    let done = move_all(tx);
-    done.map_err(|e| match e {
+    let old = has_table(tx, "karta_data")?;
+    let moved = if old { move_all(tx) } else { Ok(()) };
+    moved.and_then(|()| plain_numbers(tx)).map_err(|e| match e {
         Fault::Engine(e) => e,
         Fault::Error(why) => EngineError::Other(why),
     })
 }
 
-fn move_all(tx: &Connection) -> Result<(), Fault> {
+/// Numbers with a point were kept as JSON once. Now each is the plain text of the number.
+fn plain_numbers(tx: &Connection) -> Result<(), Fault> {
+    const DONE: &str = "plain_numbers";
+    if meta(tx, DONE)?.is_some() {
+        return Ok(());
+    }
+    for def in shapes(tx)? {
+        if def.fields.iter().any(|(_, t)| *inner(t).0 == Type::Decimal) {
+            renew(tx, &def)?;
+        }
+    }
+    Ok(set_meta(tx, DONE, 1)?)
+}
+
+fn shapes(tx: &Connection) -> Result<Vec<DataDef>, Fault> {
     let defs: Vec<String> = tx
         .prepare("SELECT def FROM karta_shapes ORDER BY name")?
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
-    for def in defs {
-        let def: DataDef = unjson(&def)?;
+    Ok(defs.iter().map(|d| unjson(d)).collect::<Result<_, _>>()?)
+}
+
+fn move_all(tx: &Connection) -> Result<(), Fault> {
+    for def in shapes(tx)? {
         create(tx, &def)?;
         move_table(tx, &def)?;
     }

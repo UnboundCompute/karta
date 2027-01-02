@@ -18,13 +18,28 @@ impl<'a> Turn<'a> {
             match self.go(main, f) {
                 Err(Fault::Error(why)) => {
                     self.keep_failure(f, &why)?;
-                    if let Some(end) = self.caught(f, why)? {
+                    let place = self.place(main, f);
+                    let caught = self.caught(f, why);
+                    if caught.is_err() {
+                        self.desk.spot.replace(place);
+                    }
+                    if let Some(end) = caught? {
                         return Ok(end);
                     }
                 }
                 end => return end,
             }
         }
+    }
+
+    /// Where the step stands that has just failed.
+    fn place(&self, main: &Code, f: &Frame) -> String {
+        let code = self.code(f, main).ok();
+        code.and_then(|c| {
+            let line = c.line(f.now.pc.saturating_sub(1))?;
+            Some(format!(" ({}, line {line})", c.file))
+        })
+        .unwrap_or_default()
     }
 
     fn go(&mut self, main: &Code, f: &mut Frame) -> Res<End> {
@@ -146,7 +161,11 @@ impl<'a> Turn<'a> {
                     let args = f.pop_many(*n)?;
                     let of = f.pop()?;
                     self.spend(weigh(&of).0)?;
-                    f.push(method(of, name, &args)?);
+                    let v = match self.clocked(&of, name, &args) {
+                        Some(v) => v?,
+                        None => method(of, name, &args)?,
+                    };
+                    f.push(v);
                 }
                 Op::Each { how, param, end } => {
                     let Value::List(items) = f.pop()? else {

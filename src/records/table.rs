@@ -1,8 +1,6 @@
 //! Reads and writes one table, whichever database it is in.
 
-use super::cells::{
-    Cell, decimal_from, decimal_to, from_cell, id_cell, id_from, inner, is_decimal, to_cell,
-};
+use super::cells::{Cell, NUMBERS, from_cell, id_cell, id_from, inner, to_cell};
 use super::names::{quote, quote_path};
 use crate::ast::BinOp;
 use crate::program::{DataDef, Filter, With};
@@ -32,11 +30,15 @@ pub trait Db {
     fn read(&self, _table: &str, column: &str, _ty: &Type) -> Res<String> {
         Ok(quote(column))
     }
+    /// The SQL that reads a column to compare it.
+    fn test(&self, table: &str, column: &str, ty: &Type) -> Res<String> {
+        self.read(table, column, ty)
+    }
     /// The SQL that turns the value at `n` into what the column holds.
     fn write(&self, _table: &str, _column: &str, _ty: &Type, n: usize) -> Res<String> {
         Ok(self.arg(n))
     }
-    /// The SQL that turns the value at `n` into what `read` gives.
+    /// The SQL that turns the value at `n` into what `test` gives.
     fn compare(&self, _table: &str, _column: &str, _ty: &Type, n: usize) -> Res<String> {
         Ok(self.arg(n))
     }
@@ -46,6 +48,12 @@ pub trait Db {
 pub struct Own<'a>(pub &'a rusqlite::Connection);
 
 impl Db for Own<'_> {
+    fn test(&self, _table: &str, column: &str, ty: &Type) -> Res<String> {
+        Ok(match ty {
+            Type::Decimal => format!("{} COLLATE {NUMBERS}", quote(column)),
+            _ => quote(column),
+        })
+    }
     fn query(&self, sql: &str, args: &[Cell]) -> Res<Vec<Vec<Cell>>> {
         let mut stmt = self.0.prepare_cached(sql)?;
         let n = stmt.column_count();
@@ -124,31 +132,21 @@ impl Table<'_> {
         self.def.always("id").unwrap_or(Type::Int)
     }
 
-    /// What the column itself holds.
-    fn held<'t>(&self, ty: &'t Type) -> &'t Type {
-        match !self.is_own() && is_decimal(ty) {
-            true => &Type::Decimal,
-            false => inner(ty).0,
-        }
-    }
-
-    pub(super) fn cell(&self, ty: &Type, v: &Value) -> Result<Cell, String> {
-        match !self.is_own() && is_decimal(ty) {
-            true => decimal_to(v),
-            false => to_cell(ty, v),
-        }
-    }
-
     pub(super) fn reads(&self, column: &str, ty: &Type) -> Res<String> {
-        self.db.read(self.def.table(), column, self.held(ty))
+        self.db.read(self.def.table(), column, inner(ty).0)
+    }
+
+    /// Like `reads`, but to compare it with something.
+    pub(super) fn tests(&self, column: &str, ty: &Type) -> Res<String> {
+        self.db.test(self.def.table(), column, inner(ty).0)
     }
 
     pub(super) fn writes(&self, column: &str, ty: &Type, n: usize) -> Res<String> {
-        self.db.write(self.def.table(), column, self.held(ty), n)
+        self.db.write(self.def.table(), column, inner(ty).0, n)
     }
 
     pub(super) fn compares(&self, column: &str, ty: &Type, n: usize) -> Res<String> {
-        self.db.compare(self.def.table(), column, self.held(ty), n)
+        self.db.compare(self.def.table(), column, inner(ty).0, n)
     }
 
     /// The records, in the order in which they were added.
@@ -209,11 +207,7 @@ impl Table<'_> {
         }
         let mut values = Vec::new();
         for (name, ty) in &self.def.fields {
-            let value = match !self.is_own() && is_decimal(ty) {
-                true => decimal_from(ty, next()),
-                false => from_cell(ty, next()),
-            };
-            match value {
+            match from_cell(ty, next()) {
                 Ok(v) => values.push(v),
                 Err(why) => return self.bad(name, &why),
             }
@@ -268,7 +262,7 @@ impl Table<'_> {
                     With::Field(other) => self.tested(other)?.0,
                     With::Arg(n) => {
                         let v = values.get(*n).unwrap_or(&Value::Unit);
-                        let cell = self.cell(&ty, v).or_else(|why| self.bad(name, &why))?;
+                        let cell = to_cell(&ty, v).or_else(|why| self.bad(name, &why))?;
                         args.push(cell);
                         self.compares(&column, &ty, args.len())?
                     }
@@ -288,12 +282,12 @@ impl Table<'_> {
     fn tested(&self, name: &str) -> Res<(String, Type, String)> {
         if let Some(i) = self.def.field_or_old(name) {
             let (ty, column) = (self.def.fields[i].1.clone(), self.def.column(i));
-            return Ok((self.reads(&column, &ty)?, ty, column));
+            return Ok((self.tests(&column, &ty)?, ty, column));
         }
         match self.def.always(name) {
             Some(ty) if name == "id" => {
                 let column = self.id_column();
-                Ok((self.reads(column, &ty)?, ty, column.into()))
+                Ok((self.tests(column, &ty)?, ty, column.into()))
             }
             Some(ty) => Ok((quote(name), ty, name.into())),
             None => self.bad(name, "it is no longer there"),

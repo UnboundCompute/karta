@@ -1,6 +1,7 @@
 //! Expressions. Each leaves exactly one value on the stack.
 
 use super::fns::does;
+use super::methods::draws;
 use super::words::{a, capital};
 use super::{Checker, Place};
 use crate::ast::*;
@@ -11,10 +12,9 @@ use crate::value::{Type, Value};
 
 impl Checker<'_> {
     pub(super) fn want(&mut self, e: &Expr, ty: &Type, what: &str) {
-        let t = self.expr(e);
-        if (&t, ty) == (&Type::Int, &Type::Decimal) {
-            self.op(Op::Method("to_decimal".into(), 0));
-        } else if !t.fits(ty) {
+        let ty = &self.open(ty.clone());
+        let t = self.expr_as(e, ty);
+        if !t.fits(ty) {
             self.wrong(e.span, format!("{what} must be {}, not {}", a(ty), a(&t)));
         }
     }
@@ -77,7 +77,10 @@ impl Checker<'_> {
     }
 
     pub(super) fn expr(&mut self, e: &Expr) -> Type {
+        let before = self.go_to(e.span.start);
         let t = self.expr_inner(e);
+        self.go_to(before);
+        let t = self.open(t);
         self.sized(t, e.span)
     }
 
@@ -136,19 +139,7 @@ impl Checker<'_> {
                 if secret { Type::Secret } else { Type::Text }
             }
             ExprKind::Name(n) => self.name(n, e.span),
-            ExprKind::List(items) => {
-                let mut ty = Type::Any;
-                for i in items {
-                    let t = self.value(i);
-                    if t.fits(&ty) {
-                        ty = ty.join(t);
-                    } else {
-                        self.wrong(i.span, format!("This list holds {}, not {}", a(&ty), a(&t)));
-                    }
-                }
-                self.op(Op::List(items.len()));
-                Type::list(ty)
-            }
+            ExprKind::List(items) => self.list(items),
             ExprKind::Record(fields) => {
                 self.unique(fields.iter().map(|(n, _)| n));
                 let types = fields
@@ -206,7 +197,10 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Think(ty, args) => self.think(e.span, ty, args),
-            ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, true),
+            ExprKind::Match(subject, arms) => {
+                self.match_expr(e.span, subject, arms, Some(&Type::Any))
+            }
+            ExprKind::If(s) => self.if_value(s, &Type::Any),
         }
     }
 
@@ -229,17 +223,29 @@ impl Checker<'_> {
             }
             return Type::Duration;
         }
-        let mut t = match self.plain_var(of) {
-            Some((slot, t)) => {
+        match self.plain_var(of) {
+            Some((slot, t)) if !draws(&t, &name.text) => {
                 self.op(Op::Part(slot, name.text.clone()));
-                t
+                self.type_of_part(t, name)
             }
-            None => {
+            _ => {
                 let t = self.value(of);
-                self.op(Op::Field(name.text.clone()));
-                t
+                self.part_of(t, name)
             }
-        };
+        }
+    }
+
+    /// A field of the value on top of the stack.
+    pub(super) fn part_of(&mut self, t: Type, name: &Name) -> Type {
+        if draws(&t, &name.text) {
+            self.random(name.span, false);
+            return super::methods::part(&t, "random").unwrap_or(Type::Any);
+        }
+        self.op(Op::Field(name.text.clone()));
+        self.type_of_part(t, name)
+    }
+
+    fn type_of_part(&mut self, mut t: Type, name: &Name) -> Type {
         // In a rule a missing record is an error, and the gate decides what an error means.
         if let (Type::Option(inner), Place::Rule) = (&t, self.place)
             && matches!(**inner, Type::Record(..) | Type::Data(_))

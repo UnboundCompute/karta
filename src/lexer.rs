@@ -37,11 +37,16 @@ const SYMBOLS: [&str; 31] = [
 /// Texts inside values inside texts, and so on.
 const MAX_TEXT_DEPTH: usize = 8;
 
+/// The byte order mark.
+pub const MARK: char = '\u{FEFF}';
+
 /// Reads `text` from the place `from` on. The places of its tokens count from the start.
 pub fn lex(text: &str, from: usize) -> (Vec<Token>, Vec<Diag>) {
+    // Some editors put a mark at the start of a file. It is no part of the program.
+    let mark = from == 0 && text.starts_with(MARK);
     let mut lx = Lexer {
         text,
-        at: from,
+        at: if mark { MARK.len_utf8() } else { from },
         fresh: true,
         errors: Vec::new(),
     };

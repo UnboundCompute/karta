@@ -12,7 +12,7 @@ use crate::program::Program;
 use crate::records::outside::Outsides;
 use crate::settings::Settings;
 use crate::store::{self, EngineError, unjson};
-use crate::work::{Change, Desk};
+use crate::work::{Change, Desk, Spot};
 
 /// Something that is asked of a flow from outside.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +61,7 @@ fn direct(conn: &Connection, ask: &Ask) -> Res<Result<(), String>> {
         now: SystemClock.now(),
         stop: &AtomicBool::new(false),
         settings: &Settings::default(),
+        spot: &Spot::default(),
     };
     match ask {
         Ask::Flow(id, change) => desk.change_flow(*id, change),

@@ -1,7 +1,7 @@
 //! Lines of a case that are about the whole case, or that tell the AI what to do.
 
 use super::expr::too_deep;
-use super::{MAX_DEPTH, Parser, Res};
+use super::{MAX_DEPTH, NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::Tok;
@@ -58,7 +58,7 @@ impl Parser {
                     .hint("Write `case \"what they want\" { ... }`, `case exact \"...\"` or `case if ...`"),
             );
         }
-        let d = case.body.depth + 1;
+        let d = case.body.depth + NEST;
         let span = span.to(self.last_span());
         if d > MAX_DEPTH {
             return self.error(too_deep(span));

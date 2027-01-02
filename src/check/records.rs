@@ -137,6 +137,13 @@ impl Checker<'_> {
             None => (def.always("id").unwrap_or(Type::Int), "The id"),
         };
         match args.as_slice() {
+            [e] if field.is_none() => {
+                // An id from another service is an `Id`, whatever it looks like.
+                let t = self.expr_as(e, &ty);
+                if !t.fits(&ty) && t != Type::Id {
+                    self.wrong(e.span, format!("{what} must be {}, not {}", a(&ty), a(&t)));
+                }
+            }
             [e] => self.want(e, &ty, what),
             _ => {
                 self.wrong(name.span, format!("`{}` takes one value", name.text));

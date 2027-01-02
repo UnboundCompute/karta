@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+use super::dice::Dice;
 use super::line::{Line, Log};
 
 /// How long everybody waits for one step. A fast database always answers in this time.
@@ -60,6 +61,7 @@ pub(super) struct Wait {
     restarts: u32,
     /// Its time stays the same, or it would ask for something else.
     now: Option<i64>,
+    dice: Dice,
     since: Instant,
 }
 
@@ -74,6 +76,7 @@ impl Wait {
 pub(super) struct Step {
     pub key: Key,
     pub now: i64,
+    pub dice: Dice,
     /// What is left of the patience with it, or `None` if it has to get through.
     pub left: Option<Duration>,
     /// It cannot go on, and everything that it did is undone.
@@ -115,12 +118,14 @@ impl Steps {
         let (restarts, since) = old
             .as_ref()
             .map_or((0, Instant::now()), |w| (w.restarts, w.since));
+        let dice = old.as_ref().map(|w| w.dice.again()).unwrap_or_default();
         for line in lines.values_mut().filter(|l| owner(l) == Some(key)) {
             line.rewind();
         }
         self.now = Some(Step {
             key: key.clone(),
             now: old.and_then(|w| w.now).unwrap_or(now),
+            dice,
             left: (restarts < RESTARTS).then_some(PATIENCE),
             aside: false,
             fresh: false,
@@ -236,6 +241,7 @@ impl Steps {
             rounds: 0,
             restarts: step.restarts,
             now: (!step.fresh).then_some(step.now),
+            dice: step.dice,
             since: step.since,
         };
         let place = self.waits.iter().position(|w| w.since > wait.since);

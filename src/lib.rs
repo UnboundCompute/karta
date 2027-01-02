@@ -7,6 +7,7 @@ pub mod ai;
 pub mod ast;
 pub mod bundle;
 pub mod check;
+mod clock;
 pub mod command;
 pub mod diag;
 pub mod http;

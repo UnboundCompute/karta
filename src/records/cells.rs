@@ -3,6 +3,8 @@
 //! One value goes into one column that other programs can read too. Lists and the like are
 //! kept as JSON.
 
+use std::cmp::Ordering;
+
 use rust_decimal::Decimal;
 
 use crate::store::json;
@@ -33,6 +35,7 @@ pub fn is_single(ty: &Type) -> bool {
             | Type::Person
             | Type::Id
             | Type::Int
+            | Type::Decimal
             | Type::Duration
             | Type::Time
             | Type::Bool
@@ -46,44 +49,6 @@ pub fn inner(ty: &Type) -> (&Type, bool) {
         Type::Option(t) if is_single(t) => (t, true),
         other => (other, false),
     }
-}
-
-/// Is this an exact number, or one that may be empty? Karta's own tables keep these as JSON,
-/// and the tables of others as what they are.
-pub fn is_decimal(ty: &Type) -> bool {
-    match ty {
-        Type::Option(t) => **t == Type::Decimal,
-        t => *t == Type::Decimal,
-    }
-}
-
-/// A number for the table of another program.
-pub fn decimal_to(v: &Value) -> Result<Cell, String> {
-    match v {
-        Value::Variant(n, None) if n == "None" => Ok(Cell::Null),
-        Value::Variant(n, Some(v)) if n == "Some" => decimal_to(v),
-        Value::Decimal(n) => Ok(Cell::Text(n.to_string())),
-        Value::Int(n) => Ok(Cell::Text(n.to_string())),
-        v => Err(format!("it must be Decimal, not `{}`", v.show())),
-    }
-}
-
-pub fn decimal_from(ty: &Type, c: Cell) -> Result<Value, String> {
-    let text = match c {
-        Cell::Null if matches!(ty, Type::Option(_)) => return Ok(Value::none()),
-        Cell::Null => return from_cell(ty, c),
-        Cell::Integer(n) => n.to_string(),
-        Cell::Real(n) => n.to_string(),
-        Cell::Text(s) => s,
-        Cell::Blob(_) => String::new(),
-    };
-    let n: Result<Decimal, _> = text.parse().or_else(|_| Decimal::from_scientific(&text));
-    let n = n.map_err(|_| "the database holds something that is no Decimal".to_string())?;
-    let n = Value::Decimal(n);
-    Ok(match ty {
-        Type::Option(_) => Value::some(n),
-        _ => n,
-    })
 }
 
 pub fn sql_type(ty: &Type) -> &'static str {
@@ -107,6 +72,8 @@ pub fn to_cell(ty: &Type, v: &Value) -> Result<Cell, String> {
         (Type::Person, Value::Person(s)) => Cell::Text(s.clone()),
         (Type::Id, Value::Id(s)) => Cell::Text(s.clone()),
         (Type::Int, Value::Int(n)) => Cell::Integer(*n),
+        (Type::Decimal, Value::Decimal(n)) => Cell::Text(n.to_string()),
+        (Type::Decimal, Value::Int(n)) => Cell::Text(n.to_string()),
         (Type::Duration, Value::Duration(n)) => Cell::Integer(*n),
         (Type::Time, Value::Time(n)) => Cell::Integer(*n),
         (Type::Bool, Value::Bool(b)) => Cell::Integer(i64::from(*b)),
@@ -155,6 +122,18 @@ pub fn from_cell(ty: &Type, c: Cell) -> Result<Value, String> {
         (Type::Id, Cell::Text(s)) => Value::Id(s),
         (Type::Id, Cell::Integer(n)) => Value::Id(n.to_string()),
         (Type::Int, Cell::Integer(n)) => Value::Int(n),
+        (Type::Decimal, Cell::Integer(n)) => Value::Decimal(n.into()),
+        (Type::Decimal, Cell::Real(n)) => exact(&n.to_string())?,
+        (Type::Decimal, Cell::Text(s)) => match exact(&s) {
+            Err(why) => match serde_json::from_str(&s) {
+                // An older file has it as JSON, and then also the optional around it.
+                Ok(v @ Value::Decimal(_)) => v,
+                Ok(Value::Variant(_, None)) if optional => return Ok(Value::none()),
+                Ok(v @ Value::Variant(_, Some(_))) if optional => return Ok(v),
+                _ => return Err(why),
+            },
+            Ok(v) => v,
+        },
         (Type::Duration, Cell::Integer(n)) => Value::Duration(n),
         (Type::Time, Cell::Integer(n)) => Value::Time(n),
         (Type::Bool, Cell::Integer(n)) => Value::Bool(n != 0),
@@ -170,4 +149,34 @@ pub fn from_cell(ty: &Type, c: Cell) -> Result<Value, String> {
         }
     };
     Ok(if optional { Value::some(v) } else { v })
+}
+
+/// Reads a number with a point as it is written. Other programs also write `1e-7`.
+fn number(s: &str) -> Option<Decimal> {
+    let s = s.trim();
+    let n = Decimal::from_str_exact(s).ok();
+    n.or_else(|| {
+        Decimal::from_scientific(s)
+            .ok()
+            .filter(|_| s.contains(['e', 'E']))
+    })
+}
+
+fn exact(s: &str) -> Result<Value, String> {
+    number(s).map(Value::Decimal).ok_or_else(|| {
+        format!("the database holds `{s}`, which is no number that a Decimal can keep exactly")
+    })
+}
+
+/// The name under which SQLite knows `in_order`.
+pub const NUMBERS: &str = "karta_decimal";
+
+/// The order of numbers that are kept as texts: 9 comes before 10, and 3.0 is the same as 3.
+pub fn in_order(a: &str, b: &str) -> Ordering {
+    match (number(a), number(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => a.cmp(b),
+    }
 }

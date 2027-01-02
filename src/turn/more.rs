@@ -4,7 +4,9 @@ use super::frame::Frame;
 use super::methods::as_list;
 use super::parts::{append, cost, index, put, sort_by};
 use super::time::came;
+use super::values::is_about_missing;
 use super::{Res, Turn, error, weigh};
+use crate::outside::json;
 use crate::program::Op;
 use crate::value::Value;
 
@@ -13,6 +15,10 @@ impl<'a> Turn<'a> {
         match op {
             Op::Came(event) => {
                 let v = came(event, f.pop()?)?;
+                f.push(v);
+            }
+            Op::Random { range } => {
+                let v = super::random::random(f, *range, self.desk.outside)?;
                 f.push(v);
             }
             Op::Tell { agent, event } => self.tell(f, agent, event.as_deref())?,
@@ -40,6 +46,16 @@ impl<'a> Turn<'a> {
                 let v = index(&of, &at)?;
                 f.push(v);
             }
+            Op::Find => {
+                let at = f.pop()?;
+                let of = f.pop()?;
+                self.spend(cost(&of))?;
+                f.push(json::find(of, &at).or_else(error)?);
+            }
+            Op::Maybe(name) => {
+                let of = f.pop()?;
+                f.push(json::maybe(of, name.as_deref()).or_else(error)?);
+            }
             Op::Item(slot) => {
                 let at = f.pop()?;
                 let v = {
@@ -58,6 +74,7 @@ impl<'a> Turn<'a> {
                 let mut of = f.now.locals.get(*slot).unwrap_or(&Value::Unit);
                 if let Value::Variant(n, Some(v)) = of
                     && n == "Some"
+                    && !is_about_missing(name)
                 {
                     of = v;
                 }
@@ -79,7 +96,10 @@ impl<'a> Turn<'a> {
                     }
                     _ => {
                         self.spend(weigh(of).0)?;
-                        super::values::field(of.clone(), name)?
+                        match self.clocked(of, name, &[]) {
+                            Some(v) => v?,
+                            None => super::values::field(of.clone(), name)?,
+                        }
                     }
                 };
                 self.spend(weigh(&v).0)?;
@@ -134,7 +154,7 @@ impl<'a> Turn<'a> {
                 let places = f.pop_many(path.iter().filter(|p| p.is_none()).count())?;
                 let (parts, depth) = weigh(&new);
                 self.spend(parts)?;
-                if depth + path.len() > super::MAX_DEPTH {
+                if depth + 3 * path.len() > super::MAX_DEPTH {
                     return error(super::TOO_DEEP);
                 }
                 let Some(of) = f.now.locals.get_mut(*slot) else {

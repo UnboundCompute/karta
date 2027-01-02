@@ -16,7 +16,7 @@ pub(super) fn part(of: &Type, name: &str) -> Option<Type> {
         (T::Text, "lines" | "words") => T::list(T::Text),
         (T::Text, "to_int") => T::option(T::Int),
         (T::Text, "to_decimal") => T::option(T::Decimal),
-        (T::List(t), "first" | "last" | "min" | "max") => T::Option(t.clone()),
+        (T::List(t), "first" | "last" | "min" | "max" | "random") => T::Option(t.clone()),
         (T::List(_), "sort" | "reverse" | "unique") => of.clone(),
         (T::List(t), "sum") => match **t {
             T::Any => T::Int,
@@ -28,8 +28,16 @@ pub(super) fn part(of: &Type, name: &str) -> Option<Type> {
         (T::Int | T::Decimal, "abs") => of.clone(),
         (T::Int, "to_decimal") => T::Decimal,
         (T::Decimal, "round" | "floor" | "ceil") => T::Int,
+        (T::Text, "to_time") => T::option(T::Time),
+        (T::Time, "year" | "month" | "day" | "hour" | "minute" | "second") => T::Int,
+        (T::Time, "weekday") => T::Text,
         _ => return None,
     })
+}
+
+/// `list.random` is remembered, so it is an instruction of its own.
+pub(super) fn draws(of: &Type, name: &str) -> bool {
+    name == "random" && matches!(of, Type::List(_))
 }
 
 /// The inputs of everything else, and what it gives.
@@ -56,6 +64,8 @@ fn with_inputs(of: &Type, name: &str) -> Option<(Vec<Type>, Type)> {
         (T::Record(h, _), "has") if h == "Headers" => (vec![T::Text], T::Bool),
         (T::Option(t), "or") => (vec![(**t).clone()], (**t).clone()),
         (T::Decimal, "round") => (vec![T::Int], T::Decimal),
+        (T::Time, "format") => (vec![T::Text], T::Text),
+        (T::Text, "to_time") => (vec![T::Text], T::option(T::Time)),
         _ => return None,
     })
 }
@@ -122,6 +132,7 @@ impl Checker<'_> {
             };
             self.wrong(name.span, format!("`{n}` takes {many}"));
         }
+        self.time_form(n, &args);
         self.op(Op::Method(n.into(), args.len()));
         gives
     }
@@ -134,6 +145,8 @@ impl Checker<'_> {
         }
         if n == "sum" {
             self.sum(&gives);
+        } else if draws(of, n) {
+            self.random(name.span, false);
         } else {
             self.op(Op::Method(n.into(), 0));
         }
@@ -172,10 +185,13 @@ impl Checker<'_> {
         let n = &name.text;
         let hint = match t {
             Type::Text => {
-                "A text has is, has, has_word, contains, starts_with, ends_with, split, replace, find, slice, repeat, size, is_empty, lower, upper, trim, lines, words, to_int and to_decimal"
+                "A text has is, has, has_word, contains, starts_with, ends_with, split, replace, find, slice, repeat, size, is_empty, lower, upper, trim, lines, words, to_int, to_decimal and to_time"
+            }
+            Type::Time => {
+                "A time has year, month, day, hour, minute, second and weekday, and `format(\"%d.%m.%Y %H:%M\")`"
             }
             Type::List(_) => {
-                "A list has size, is_empty, first, last, has, index_of, take, skip, slice, sort, reverse, unique, sum, min, max, join, any, all, where, map and find. Add to it with `list += [x]`"
+                "A list has size, is_empty, first, last, has, index_of, take, skip, slice, sort, reverse, unique, sum, min, max, random, join, any, all, where, map and find. Add to it with `list += [x]`"
             }
             Type::Map(..) => {
                 "A map has size, is_empty, keys, values, has, get and without. Set a value with `map[key] = value`"

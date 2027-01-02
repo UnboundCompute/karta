@@ -1,14 +1,19 @@
 //! Expressions, with texts and the values inside them.
 
-use super::words::{reserved, unsupported};
-use super::{MAX_DEPTH, Parser, Res};
+use super::words::{reserved, soft, unsupported};
+use super::{LINK, MAX_DEPTH, NEST, Parser, Res, TERM};
 use crate::ast::{self, *};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Piece, Tok, Token};
 
 impl Parser {
     pub(super) fn make(&mut self, kind: ExprKind, span: Span, inner: usize) -> Res<Expr> {
-        let depth = inner + 1;
+        self.link(kind, span, inner, NEST)
+    }
+
+    /// One more link of a chain, which counts less than nesting.
+    fn link(&mut self, kind: ExprKind, span: Span, inner: usize, cost: usize) -> Res<Expr> {
+        let depth = inner + cost;
         if depth > MAX_DEPTH {
             return self.error(too_deep(span));
         }
@@ -72,11 +77,8 @@ impl Parser {
                             .hint("Join two comparisons with `and`"),
                     );
                 }
-                left = p.make(
-                    ExprKind::Bin(op, Box::new(left), Box::new(right)),
-                    span,
-                    inner,
-                )?;
+                let kind = ExprKind::Bin(op, Box::new(left), Box::new(right));
+                left = p.link(kind, span, inner, TERM)?;
             }
             Ok(left)
         })
@@ -101,25 +103,26 @@ impl Parser {
             let fresh = self.token().fresh;
             if self.eat(".") {
                 let n = self.name("the name of a field")?;
-                if n.text == "usd" {
+                let number = matches!(e.kind, ExprKind::Int(_) | ExprKind::Decimal(_));
+                if n.text == "usd" && number {
                     return self.error(Diag::new(n.span, "Money is not supported yet"));
                 }
                 let (s, d) = (e.span.to(n.span), e.depth);
-                e = self.make(ExprKind::Field(Box::new(e), n), s, d)?;
+                e = self.link(ExprKind::Field(Box::new(e), n), s, d, LINK)?;
             } else if self.is("(") && !fresh {
                 let args = self.args()?;
                 let d = args.iter().map(|a| a.value.depth).max().unwrap_or(0);
                 let (s, d) = (e.span.to(self.last_span()), d.max(e.depth));
-                e = self.make(ExprKind::Call(Box::new(e), args), s, d)?;
+                e = self.link(ExprKind::Call(Box::new(e), args), s, d, LINK)?;
             } else if self.eat("?") {
                 let (s, d) = (e.span.to(self.last_span()), e.depth);
-                e = self.make(ExprKind::Try(Box::new(e)), s, d)?;
+                e = self.link(ExprKind::Try(Box::new(e)), s, d, LINK)?;
             } else if self.is("[") && !fresh {
                 self.next();
                 let at = self.expr()?;
                 self.need("]")?;
                 let (s, d) = (e.span.to(self.last_span()), e.depth.max(at.depth));
-                e = self.make(ExprKind::Index(Box::new(e), Box::new(at)), s, d)?;
+                e = self.link(ExprKind::Index(Box::new(e), Box::new(at)), s, d, LINK)?;
             } else {
                 return Ok(e);
             }
@@ -249,19 +252,15 @@ impl Parser {
                     span,
                     "Prompt files are only supported in `role file(...)` for now",
                 )),
-                "if" => self.error(
-                    Diag::new(span, "`if` cannot be used as a value")
-                        .hint("Use `match`, or a `var`"),
-                ),
-                w if unsupported(w).is_some() && w != "from" => self.unexpected("a value"),
-                w if reserved(w)
-                    && !matches!(
-                        w,
-                        "role" | "now" | "count" | "report" | "Context" | "Some" | "None"
-                    ) =>
-                {
+                "if" => {
+                    let (stmt, d) = self.stmt()?;
+                    let span = stmt.span;
+                    self.make(ExprKind::If(Box::new(stmt)), span, d)
+                }
+                w if reserved(w) && !matches!(w, "Context" | "Some" | "None") => {
                     self.unexpected("a value")
                 }
+                w if self.begins(w) => self.unexpected("a value"),
                 _ => {
                     self.next();
                     self.make(ExprKind::Name(w), span, 0)
@@ -269,6 +268,17 @@ impl Parser {
             },
             _ => self.unexpected("a value"),
         }
+    }
+
+    /// If this word is no name of the program, and begins something that gives no value.
+    fn begins(&self, word: &str) -> bool {
+        let next = self.ahead(1);
+        let more = match next.tok {
+            Tok::Word(_) | Tok::Int(_) | Tok::Decimal(_) | Tok::Text(_) => true,
+            _ => self.ahead_is(1, "{"),
+        };
+        let known = soft(word) || unsupported(word).is_some();
+        known && more && !next.fresh && !self.named.contains(word)
     }
 
     fn map(&mut self) -> Res<Expr> {

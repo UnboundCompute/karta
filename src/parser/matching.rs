@@ -1,6 +1,6 @@
 //! `match` and its patterns.
 
-use super::{Parser, Res};
+use super::{NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::lexer::{Piece, Tok};
@@ -24,9 +24,15 @@ impl Parser {
             self.need("=>")?;
             let body = if self.is("{") {
                 ArmBody::Block(self.block()?)
+            } else if self.leaves() {
+                let (stmt, depth) = self.stmt()?;
+                ArmBody::Block(Block {
+                    stmts: vec![stmt],
+                    depth: depth + NEST,
+                })
             } else {
                 let e = self.expr()?;
-                if self.is_word("later") {
+                if self.is_word("later") && !self.token().fresh {
                     return self.unexpected("the end of this line");
                 }
                 ArmBody::Expr(e)
@@ -50,6 +56,14 @@ impl Parser {
             ExprKind::Match(Box::new(subject), arms),
             span.to(self.last_span()),
             depth,
+        )
+    }
+
+    /// If what comes next goes somewhere else, and so gives no value.
+    fn leaves(&self) -> bool {
+        matches!(
+            self.word(),
+            Some("return" | "fail" | "break" | "continue" | "handled")
         )
     }
 

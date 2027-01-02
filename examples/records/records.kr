@@ -4,7 +4,7 @@ keep history 30.days
 
 data Product {
   name:  Text
-  price: Int
+  price: Decimal
   unique name
 }
 
@@ -25,7 +25,7 @@ agent Shop(customer: Person) {
 
   on Message(m) if m.text.is("stock") as stock {
     Product.add(name: "Tea", price: 4)
-    Product.add(name: "Honey", price: 9)
+    Product.add(name: "Honey", price: 9.5)
     send(customer, "{Product.sort(p => p.price).last?.name} costs the most")
   }
   on Message(m) if m.text.is("order") as order {

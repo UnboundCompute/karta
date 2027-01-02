@@ -40,6 +40,17 @@ impl<'a> Checker<'a> {
         match Shape::of(ty, &self.data) {
             Ok(shape) => shape,
             Err(Type::Any) => Shape::Text,
+            Err(Type::Own(name)) => {
+                let text = format!(
+                    "The AI cannot give a `{name}`, because such a value has no fixed depth"
+                );
+                self.wrong_hint(
+                    span,
+                    text,
+                    "Let it give a list of records that name each other by an id",
+                );
+                Shape::Text
+            }
             Err(part) => {
                 let hint = "It can give Text, Int, Decimal, Bool, Time, Person, Id, saved records, and lists, options and types of them";
                 self.wrong_hint(span, format!("The AI cannot give {}", a(&part)), hint);
@@ -245,6 +256,7 @@ impl<'a> Checker<'a> {
             code: program::Code {
                 ops,
                 slots: FIRST_SLOT + 2,
+                ..program::Code::default()
             },
         });
     }

@@ -13,7 +13,8 @@ struct Simple<'c, 'e> {
     check: &'c Checker<'c>,
     def: &'c DataDef,
     param: &'e str,
-    args: Vec<&'e Expr>,
+    /// With the type of the field that each is compared with.
+    args: Vec<(&'e Expr, Type)>,
 }
 
 impl Checker<'_> {
@@ -40,8 +41,9 @@ impl Checker<'_> {
             return gives;
         };
         self.code.ops.truncate(start);
-        for e in &values {
-            self.value(e);
+        for (e, ty) in &values {
+            let t = self.value(e);
+            self.widen(t, ty);
         }
         self.op(Op::Rows {
             table,
@@ -54,7 +56,11 @@ impl Checker<'_> {
         gives
     }
 
-    fn simple_filter<'e>(&self, table: usize, args: &'e [Arg]) -> Option<(Filter, Vec<&'e Expr>)> {
+    fn simple_filter<'e>(
+        &self,
+        table: usize,
+        args: &'e [Arg],
+    ) -> Option<(Filter, Vec<(&'e Expr, Type)>)> {
         let ExprKind::Lambda(param, body) = &args.first()?.value.kind else {
             return None;
         };
@@ -96,7 +102,7 @@ impl<'e> Simple<'_, 'e> {
                 let fits = match op {
                     BinOp::Eq | BinOp::Ne => is_plain(&ty),
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        matches!(ty, Type::Int | Type::Duration | Type::Time)
+                        matches!(ty, Type::Int | Type::Decimal | Type::Duration | Type::Time)
                     }
                     _ => false,
                 };
@@ -104,9 +110,12 @@ impl<'e> Simple<'_, 'e> {
                     return None;
                 }
                 let with = match self.column(other) {
+                    // A whole number and a Decimal are not kept in the same way.
+                    Some((_, t)) if (t == Type::Decimal) != (ty == Type::Decimal) => return None,
+                    None if ty == Type::Int && self.is_decimal(other) => return None,
                     Some((name, _)) => With::Field(name),
                     None if self.is_free(other) => {
-                        self.args.push(other);
+                        self.args.push((other, ty));
                         With::Arg(self.args.len() - 1)
                     }
                     None => return None,
@@ -132,11 +141,31 @@ impl<'e> Simple<'_, 'e> {
         Some((name.text.clone(), ty))
     }
 
+    fn is_decimal(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Decimal(_) => true,
+            ExprKind::Name(n) => self
+                .check
+                .find_var(n)
+                .is_some_and(|(_, t)| t == Type::Decimal),
+            ExprKind::Field(of, name) => match &of.kind {
+                ExprKind::Name(n) => match self.check.find_var(n) {
+                    Some((_, Type::Record(_, all))) => all
+                        .iter()
+                        .any(|(f, t)| *f == name.text && *t == Type::Decimal),
+                    _ => false,
+                },
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// A value that is the same for every record and that cannot fail to be worked out. One
     /// that can fail must not do so when there is no record to test.
     fn is_free(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) => true,
+            ExprKind::Int(_) | ExprKind::Decimal(_) | ExprKind::Bool(_) => true,
             ExprKind::Text(parts) => parts.iter().all(|p| matches!(p, Piece::Plain(_))),
             ExprKind::Name(n) if n == "None" || n == "now" => true,
             ExprKind::Name(n) => self.check.find_var(n).is_some_and(|(_, t)| is_plain(&t)),
@@ -159,8 +188,8 @@ impl<'e> Simple<'_, 'e> {
 fn is_plain(ty: &Type) -> bool {
     match ty {
         Type::Option(t) => !matches!(**t, Type::Option(_)) && is_plain(t),
-        Type::Text | Type::Int | Type::Bool | Type::Duration | Type::Time => true,
-        Type::Person | Type::Id | Type::Data(_) => true,
+        Type::Text | Type::Int | Type::Decimal | Type::Bool => true,
+        Type::Duration | Type::Time | Type::Person | Type::Id | Type::Data(_) => true,
         _ => false,
     }
 }

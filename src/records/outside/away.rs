@@ -82,6 +82,11 @@ impl Db for Away<'_> {
         Ok(self.dialect.read(&quote(column), &kind, ty))
     }
 
+    fn test(&self, table: &str, column: &str, ty: &Type) -> Res<String> {
+        let kind = self.kind(table, column)?;
+        Ok(self.dialect.test(&quote(column), &kind, ty))
+    }
+
     fn write(&self, table: &str, column: &str, ty: &Type, n: usize) -> Res<String> {
         let kind = self.kind(table, column)?;
         Ok(self.dialect.write(&kind, ty, n))

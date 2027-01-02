@@ -2,9 +2,10 @@
 
 use super::expr::too_deep;
 use super::words::reserved;
-use super::{Failed, MAX_DEPTH, MAX_ERRORS, Parser, Res};
+use super::{Failed, MAX_DEPTH, MAX_ERRORS, NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::Diag;
+use crate::lexer::Tok;
 
 impl Parser {
     pub(super) fn block(&mut self) -> Res<Block> {
@@ -15,7 +16,7 @@ impl Parser {
                 let from = p.at;
                 match p.stmt() {
                     Ok((stmt, depth)) => {
-                        block.depth = block.depth.max(depth + 1);
+                        block.depth = block.depth.max(depth + NEST);
                         if block.depth > MAX_DEPTH {
                             return p.error(too_deep(stmt.span));
                         }
@@ -27,6 +28,14 @@ impl Parser {
             p.need("}")?;
             Ok(block)
         })
+    }
+
+    /// If this word, which can begin a line of its own kind, is a name here, as in `start = 1`.
+    fn is_name(&self, word: &str) -> bool {
+        let next = self.ahead(1);
+        let more = matches!(next.tok, Tok::Word(_) | Tok::Int(_) | Tok::Text(_));
+        matches!(word, "do" | "start" | "tell" | "cleanup")
+            && (next.fresh || !more && !self.ahead_is(1, "{"))
     }
 
     /// Gives the statement and its depth.
@@ -41,10 +50,14 @@ impl Parser {
                 depth,
             ))
         };
-        let Some(word) = self.word().map(str::to_string) else {
+        let word = self.word().filter(|w| !self.is_name(w));
+        let Some(word) = word.map(str::to_string) else {
             let e = self.expr()?;
             if matches!(e.kind, ExprKind::Text(_)) {
                 return self.instruct(e, span);
+            }
+            if let Some(op) = self.assigns() {
+                return self.assign(e, op, span);
             }
             let d = e.depth;
             return done(self, StmtKind::Expr(e), d);
@@ -87,7 +100,7 @@ impl Parser {
                     .depth
                     .max(then.depth)
                     .max(other.as_ref().map_or(0, |b| b.depth))
-                    + 1;
+                    + NEST;
                 if d > MAX_DEPTH {
                     return self.error(too_deep(span));
                 }
@@ -106,12 +119,12 @@ impl Parser {
                     list
                 };
                 let body = self.block()?;
-                let d = list.depth.max(body.depth) + 1;
+                let d = list.depth.max(body.depth) + NEST;
                 done(self, StmtKind::For { name, list, body }, d)
             }
             "return" => {
                 self.next();
-                let value = if self.is("}") || self.token().fresh {
+                let value = if self.is("}") || self.is(",") || self.token().fresh {
                     None
                 } else {
                     Some(self.expr()?)
@@ -145,7 +158,7 @@ impl Parser {
             "cleanup" => {
                 self.next();
                 let body = self.block()?;
-                let d = body.depth + 1;
+                let d = body.depth + NEST;
                 done(self, StmtKind::Cleanup(body), d)
             }
             "handled" => {
@@ -164,12 +177,12 @@ impl Parser {
                     }
                 }
                 self.need(")")?;
-                let d = args.iter().map(|a| a.depth).max().unwrap_or(0) + 1;
+                let d = args.iter().map(|a| a.depth).max().unwrap_or(0) + NEST;
                 done(self, StmtKind::Do { name, args }, d)
             }
             _ => {
                 let e = self.expr()?;
-                if self.is_word("later") {
+                if self.is_word("later") && !self.token().fresh {
                     return self.unexpected("the end of this line");
                 }
                 if let Some(op) = self.assigns() {

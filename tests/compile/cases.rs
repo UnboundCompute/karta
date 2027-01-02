@@ -46,8 +46,8 @@ fn two_steps_cannot_have_the_same_name() {
 #[test]
 fn a_word_of_the_language_is_no_step() {
     for rest in ["= 1", "{ }", "if true { }"] {
-        let got = wrong(&format!("  case exact \"a\" {{ step end {rest} }}"));
-        assert!(got.contains("cannot be called `end`"), "{got}");
+        let got = wrong(&format!("  case exact \"a\" {{ step match {rest} }}"));
+        assert!(got.contains("cannot be called `match`"), "{got}");
     }
 }
 

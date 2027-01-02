@@ -240,6 +240,13 @@ impl Dialect for Sql {
         }
     }
 
+    fn test(&self, c: &str, kind: &str, ty: &Type) -> String {
+        match ty {
+            Type::Decimal => format!("({})::numeric", self.read(c, kind, ty)),
+            _ => self.read(c, kind, ty),
+        }
+    }
+
     fn write(&self, kind: &str, ty: &Type, n: usize) -> String {
         let time = format!("to_timestamp(${n}::text::double precision / 1000)");
         match (ty, kind) {
@@ -258,8 +265,8 @@ impl Dialect for Sql {
     fn compare(&self, kind: &str, ty: &Type, n: usize) -> String {
         match ty {
             Type::Int | Type::Duration | Type::Time | Type::Bool => format!("${n}::text::bigint"),
-            Type::Decimal => format!("${n}::text::numeric::text"),
             Type::Data(_) if is_int(kind) => format!("${n}::text::bigint"),
+            Type::Decimal => format!("${n}::text::numeric"),
             _ => format!("${n}::text"),
         }
     }

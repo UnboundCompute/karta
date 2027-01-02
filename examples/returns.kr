@@ -1,0 +1,57 @@
+// A person sends something back. Which order it is, is asked and found by `ask<Order>`.
+use chat { Message, send }
+
+data Order {
+  customer: Person
+  item: Text
+  price: Decimal
+  parts: Part = One
+  seen by customer
+}
+
+// A type may contain itself: a set is made of sets and single things.
+type Part = One | Set(parts: List<Part>)
+
+fn size(part: Part) -> Int {
+  return match part {
+    One => 1
+    Set(parts) => parts.map(p => size(p)).sum()
+  }
+}
+
+fn money_back(order: Order, days: Int) -> Decimal {
+  if days < 0 { fail "The day of the return lies before the order" }
+  return if days <= 14 { order.price } else if days <= 30 { order.price / 2 } else { 0 }
+}
+
+// The shop sends this when a parcel is back. Its `order` is the id of a saved record.
+event Returned(order: Order, note: Text?) from webhook "/returned" {
+  return Returned(order: body["order"].id, note: body["note"].text)
+}
+
+agent Returns(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  starts and receives Returned(r) if r.order.customer == customer
+  allow send(to, _) if to == customer
+
+  on Message(m) if m.text == "buy" {
+    Order.add(customer: customer, item: "a tea set", price: 24.50, parts: Set([One, Set([One, One])]))
+    Order.add(customer: customer, item: "a cup", price: 6)
+    send(customer, "You have {Order.where(o => o.customer == customer).map(o => "{o.id}: {o.item}")}.")
+  }
+
+  case exact "return" {
+    step order = ask<Order>(customer, "Which order goes back? Write its number.", exact: true)
+    step days = ask<Int>(customer, "How many days ago did it come?", exact: true)
+    step tell {
+      let pieces = size(order.parts)
+      let what = if pieces == 1 { order.item } else { "{order.item} with {pieces} pieces" }
+      send(customer, "Send back {what}. You get {money_back(order, days)}.")
+    }
+  }
+
+  on Returned(r) {
+    let note = match r.note { Some(n) => " ({n})" None => "" }
+    send(customer, "We have {r.order.item} back{note}.")
+  }
+}

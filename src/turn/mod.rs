@@ -10,6 +10,8 @@ mod branch;
 mod calls;
 mod catch;
 mod change;
+mod choices;
+mod clock;
 mod data;
 mod each;
 mod fits;
@@ -21,6 +23,7 @@ mod methods;
 mod more;
 mod parts;
 mod person;
+mod random;
 mod run;
 mod sight;
 mod slice;
@@ -43,8 +46,9 @@ use crate::store::Fault;
 use crate::value::{RowId, Value};
 use crate::work::{Desk, Spare};
 
-/// Keeps saved values far below the nesting that the reader of saved values accepts.
-const MAX_DEPTH: usize = 24;
+/// Keeps saved values below the 128 levels of nesting that the reader of saved values accepts.
+/// The frame around them needs some too.
+const MAX_DEPTH: usize = 90;
 /// How much one value may hold: items, or 16 letters of a text.
 const MAX_PARTS: usize = 4_000_000;
 const TOO_MUCH: &str = "This value is too large";
@@ -134,23 +138,22 @@ pub fn error<T>(message: impl Into<String>) -> Res<T> {
     Err(Fault::Error(message.into()))
 }
 
-/// Number of parts and depth.
+/// Number of parts, and the levels of nesting in the saved form.
 fn weigh(v: &Value) -> (usize, usize) {
-    let many = |items: &mut dyn Iterator<Item = &Value>| {
-        items.fold((1, 1), |(n, d), v| {
+    let many = |levels: usize, items: &mut dyn Iterator<Item = &Value>| {
+        items.fold((1, levels), |(n, d), v| {
             let (vn, vd) = weigh(v);
-            (n + vn, d.max(vd + 1))
+            (n + vn, d.max(vd + levels))
         })
     };
     match v {
         Value::Text(s) | Value::Person(s) | Value::Id(s) | Value::Role(s) => (1 + s.len() / 16, 1),
-        Value::Stream(q) => (4 + q.weight(), 2),
-        // Four levels of JSON take the room of one level of our own when saved.
-        Value::Json(j) => (json_value::parts(j), 1 + json_value::depth(j) / 4),
-        Value::List(items) | Value::Context(items) => many(&mut items.iter()),
-        Value::Record(fields) => many(&mut fields.iter().map(|(_, v)| v)),
-        Value::Map(items) => many(&mut items.iter().flat_map(|(k, v)| [k, v])),
-        Value::Variant(_, Some(v)) => many(&mut std::iter::once(&**v)),
+        Value::Stream(q) => (4 + q.weight(), 8),
+        Value::Json(j) => (json_value::parts(j), 1 + json_value::depth(j)),
+        Value::List(items) | Value::Context(items) => many(2, &mut items.iter()),
+        Value::Record(fields) => many(3, &mut fields.iter().map(|(_, v)| v)),
+        Value::Map(items) => many(3, &mut items.iter().flat_map(|(k, v)| [k, v])),
+        Value::Variant(_, Some(v)) => many(2, &mut std::iter::once(&**v)),
         _ => (1, 1),
     }
 }
@@ -162,6 +165,7 @@ impl<'a> Turn<'a> {
         newest: &'a Program,
         who: Option<Who<'a>>,
     ) -> Turn<'a> {
+        desk.spot.take();
         Turn {
             desk,
             program,

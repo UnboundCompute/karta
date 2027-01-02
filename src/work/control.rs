@@ -3,8 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Asked, Desk, Entry, Flow, Res, Spare};
-use crate::store::{json, unjson};
-use crate::turn::Frame;
+use crate::store::{Fault, json, unjson};
+use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
 
 /// A change that somebody makes by hand.
@@ -134,8 +134,39 @@ impl Desk<'_> {
                 q.form()
             )));
         };
+        if let Err(why) = self.can_be_chosen(&q, &v)? {
+            return Ok(Err(why));
+        }
         self.end_question(&q, None, Value::variant("Done", Some(v)))?;
         Ok(Ok(()))
+    }
+
+    fn can_be_chosen(&self, q: &Asked, v: &Value) -> Res<Result<(), String>> {
+        if q.shape.rows().is_empty() {
+            return Ok(Ok(()));
+        }
+        let who = Who {
+            agent: q.agent,
+            kind: "",
+            work: None,
+            event: None,
+            turn: 0,
+        };
+        let mut turn = Turn::new(self, self.newest, self.newest, Some(who));
+        let mut why = format!(
+            "The one who was asked in question {} can see no such record",
+            q.id
+        );
+        for person in super::asked::people(self.tx, q.id)? {
+            match turn.may_choose(v, &person, None) {
+                Ok(false) => {}
+                // Such as another database that cannot be reached from here.
+                Err(Fault::Error(e)) => why = e,
+                Ok(true) => return Ok(Ok(())),
+                Err(Fault::Engine(e)) => return Err(e),
+            }
+        }
+        Ok(Err(why))
     }
 }
 

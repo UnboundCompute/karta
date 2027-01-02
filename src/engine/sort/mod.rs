@@ -84,9 +84,13 @@ impl Engine {
             Ok(()) => Ok(()),
             Err(Fault::Engine(e)) => Err(e),
             Err(Fault::Error(why)) => self.write("a failed case", |desk| {
+                let at = desk.place();
                 desk.report(
                     agent,
-                    &format!("The `if` of the case on line {} failed: {why}", case.line),
+                    &format!(
+                        "The `if` of the case on line {} failed: {why}{at}",
+                        case.line
+                    ),
                 )?;
                 next_case(desk, e.seq, place + 1)
             }),

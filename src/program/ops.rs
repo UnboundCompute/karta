@@ -6,6 +6,20 @@ use super::*;
 pub struct Code {
     pub ops: Vec<Op>,
     pub slots: usize,
+    /// The file that it was written in, for reports.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub file: String,
+    /// The first step of each line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<(usize, usize)>,
+}
+
+impl Code {
+    /// The line that a step was written on.
+    pub fn line(&self, step: usize) -> Option<usize> {
+        let after = self.lines.partition_point(|(first, _)| *first <= step);
+        Some(self.lines[after.checked_sub(1)?].1)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,6 +73,10 @@ pub enum Op {
     /// Marks the text on the stack as the role, for a `Context`.
     AsRole,
     Now,
+    /// Takes two numbers and gives one of their range, or takes a list and gives one of it.
+    Random {
+        range: bool,
+    },
     Data {
         table: usize,
         op: DataOp,
@@ -173,6 +191,10 @@ pub enum Op {
     Variant(String),
     /// Takes the place, then the list, map or text.
     Index,
+    /// Like `Index` for a JSON value, where something that is not there is `null`.
+    Find,
+    /// Takes a JSON value and gives this field of it, or `None` if it is `null`.
+    Maybe(Option<String>),
     /// Takes the place, and reads from a local value without copying all of it.
     Item(usize),
     /// Reads a field of a local value without copying all of it.
