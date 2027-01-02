@@ -85,7 +85,10 @@ impl<'a> Turn<'a> {
                     }
                     _ => {
                         self.spend(weigh(of).0)?;
-                        super::values::field(of.clone(), name)?
+                        match self.clocked(of, name, &[]) {
+                            Some(v) => v?,
+                            None => super::values::field(of.clone(), name)?,
+                        }
                     }
                 };
                 self.spend(weigh(&v).0)?;

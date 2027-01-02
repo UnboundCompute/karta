@@ -85,6 +85,7 @@ impl Checker<'_> {
                     }
                     Type::Context
                 }
+                "Time" => self.make_time(span, args),
                 "Image" | "File" => self.file_value(span, n, args),
                 "Some" => {
                     let args = self.plain(args);

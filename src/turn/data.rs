@@ -110,7 +110,10 @@ impl<'a> Turn<'a> {
                 self.part_of(f, *v, name)
             }
             Value::Ref(data, id) => self.read_field(f, &data, &id, name),
-            of => field(of, name),
+            of => match self.clocked(&of, name, &[]) {
+                Some(v) => v,
+                None => field(of, name),
+            },
         }
     }
 

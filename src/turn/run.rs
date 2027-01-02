@@ -161,7 +161,11 @@ impl<'a> Turn<'a> {
                     let args = f.pop_many(*n)?;
                     let of = f.pop()?;
                     self.spend(weigh(&of).0)?;
-                    f.push(method(of, name, &args)?);
+                    let v = match self.clocked(&of, name, &args) {
+                        Some(v) => v?,
+                        None => method(of, name, &args)?,
+                    };
+                    f.push(v);
                 }
                 Op::Each { how, param, end } => {
                     let Value::List(items) = f.pop()? else {

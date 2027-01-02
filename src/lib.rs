@@ -6,6 +6,7 @@ pub mod adapters;
 pub mod ai;
 pub mod ast;
 pub mod check;
+mod clock;
 pub mod diag;
 pub mod http;
 mod import;

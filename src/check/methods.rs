@@ -28,6 +28,9 @@ pub(super) fn part(of: &Type, name: &str) -> Option<Type> {
         (T::Int | T::Decimal, "abs") => of.clone(),
         (T::Int, "to_decimal") => T::Decimal,
         (T::Decimal, "round" | "floor" | "ceil") => T::Int,
+        (T::Text, "to_time") => T::option(T::Time),
+        (T::Time, "year" | "month" | "day" | "hour" | "minute" | "second") => T::Int,
+        (T::Time, "weekday") => T::Text,
         _ => return None,
     })
 }
@@ -61,6 +64,8 @@ fn with_inputs(of: &Type, name: &str) -> Option<(Vec<Type>, Type)> {
         (T::Record(h, _), "has") if h == "Headers" => (vec![T::Text], T::Bool),
         (T::Option(t), "or") => (vec![(**t).clone()], (**t).clone()),
         (T::Decimal, "round") => (vec![T::Int], T::Decimal),
+        (T::Time, "format") => (vec![T::Text], T::Text),
+        (T::Text, "to_time") => (vec![T::Text], T::option(T::Time)),
         _ => return None,
     })
 }
@@ -127,6 +132,7 @@ impl Checker<'_> {
             };
             self.wrong(name.span, format!("`{n}` takes {many}"));
         }
+        self.time_form(n, &args);
         self.op(Op::Method(n.into(), args.len()));
         gives
     }
@@ -179,7 +185,10 @@ impl Checker<'_> {
         let n = &name.text;
         let hint = match t {
             Type::Text => {
-                "A text has is, has, has_word, contains, starts_with, ends_with, split, replace, find, slice, repeat, size, is_empty, lower, upper, trim, lines, words, to_int and to_decimal"
+                "A text has is, has, has_word, contains, starts_with, ends_with, split, replace, find, slice, repeat, size, is_empty, lower, upper, trim, lines, words, to_int, to_decimal and to_time"
+            }
+            Type::Time => {
+                "A time has year, month, day, hour, minute, second and weekday, and `format(\"%d.%m.%Y %H:%M\")`"
             }
             Type::List(_) => {
                 "A list has size, is_empty, first, last, has, index_of, take, skip, slice, sort, reverse, unique, sum, min, max, random, join, any, all, where, map and find. Add to it with `list += [x]`"

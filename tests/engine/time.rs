@@ -108,3 +108,44 @@ fn old_work_that_no_event_started_goes_with_the_history() {
     b.idle();
     assert_eq!(b.rows(ENDED), ["0"]);
 }
+
+#[test]
+fn a_time_has_parts_and_a_text_in_the_zone_of_the_settings() {
+    let b = Bench::config(
+        "time_parts",
+        &agent(
+            "on Message(m) {
+  let t = Time(2026, 7, 31, 9, 5)
+  send(person, \"{t.year} {t.month} {t.day} {t.hour} {t.minute} {t.second} {t.weekday}\")
+  send(person, \"{t} {t.format(\"%d.%m.%Y %H:%M\")} {Time(2026, 1, 1)}\")
+  for x in [\"2026-07-01 10:00\", \"2026-07-01T10:00Z\", \"2026-02-30\"] {
+    send(person, \"{x.to_time}\")
+  }
+  send(person, \"{\"1.3.2026\".to_time(\"%d.%m.%Y\")} {\"x\".to_time(\"%d.%m.%Y\").is_none}\")
+}",
+        ),
+        "time_zone: Europe/Berlin\n",
+    );
+    b.tell("go");
+    assert_eq!(
+        b.texts(),
+        [
+            "2026 7 31 9 5 0 friday",
+            "2026-07-31 07:05:00 UTC 31.07.2026 09:05 2025-12-31 23:00:00 UTC",
+            "Some(2026-07-01 08:00:00 UTC)",
+            "Some(2026-07-01 10:00:00 UTC)",
+            "None",
+            "Some(2026-02-28 23:00:00 UTC) true",
+        ]
+    );
+}
+
+#[test]
+fn a_time_that_no_calendar_has_is_an_error() {
+    let b = Bench::new(
+        "time_wrong",
+        &agent("on Message(m) { send(person, \"{Time(2026, 2, 30)}\") }"),
+    );
+    b.tell("go");
+    assert!(b.reports()[0].contains("There is no `Time(2026, 2, 30)`"));
+}

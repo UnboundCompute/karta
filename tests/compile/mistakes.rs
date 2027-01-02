@@ -159,3 +159,17 @@ fn a_rule_or_a_condition_draws_no_random_number() {
         "`random` takes two whole numbers",
     );
 }
+
+#[test]
+fn a_wrong_form_of_a_time_is_found_early() {
+    one(
+        &on("let a = now.format(\"%H %\")"),
+        "8:20",
+        "`%H %` is no form of a time",
+    );
+    one(
+        &on("let a = Time(2026, 1)"),
+        "8:9",
+        "A `Time` is made of a year, a month and a day",
+    );
+}
