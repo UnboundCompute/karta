@@ -8,6 +8,7 @@ use super::{Engine, Res};
 use crate::adapters::Happened;
 use crate::program::{FIRST_SLOT, Program};
 use crate::records::forget::forgotten;
+use crate::records::outside::{Key, Whose};
 use crate::store::{EngineError, Fault, json, next_turn, unjson, write_report};
 use crate::turn::{End, Frame, Turn, Who};
 use crate::value::Value;
@@ -108,19 +109,31 @@ impl Engine {
         };
         let Some(e) = found else { return Ok(false) };
         self.last_case.set(e.seq);
-        self.run_case(&e)?;
+        let key = Key::new("moved case", e.seq);
+        self.apart(&key, || self.whose(&e), || self.run_case(&e))?;
         Ok(true)
     }
 
     fn find_event(&self, which: &str, after: i64) -> Res<Option<Event>> {
+        let asked = params![
+            after,
+            self.outside.resting_agents(),
+            self.outside.resting_senders(),
+            self.outside.resting("event")
+        ];
         let row = self
             .conn
             .prepare_cached(&format!(
                 "SELECT seq, id, kind, sender, payload, stage, agent, program, step, tries,
                         handled, failed, frame, think, target
-                 FROM karta_events WHERE {which} ORDER BY seq LIMIT 1"
+                 FROM karta_events WHERE {which}
+                   -- Nothing overtakes a step of the same agent or person that waits
+                   AND (?2 IS NULL OR agent IS NULL OR agent NOT IN (SELECT value FROM json_each(?2)))
+                   AND (?3 IS NULL OR sender NOT IN (SELECT value FROM json_each(?3)))
+                   AND (?4 IS NULL OR seq NOT IN (SELECT value FROM json_each(?4)))
+                 ORDER BY seq LIMIT 1"
             ))?
-            .query_row([after], |r| {
+            .query_row(asked, |r| {
                 let payload: String = r.get(4)?;
                 Ok((
                     Event {
@@ -155,16 +168,35 @@ impl Engine {
         let Some(e) = self.next_event()? else {
             return Ok(false);
         };
-        match e.stage.as_str() {
+        let run = || match e.stage.as_str() {
             "new" => match &e.target {
-                Some(target) => self.route_told(&e, target)?,
-                None => self.route(&e)?,
+                Some(target) => self.route_told(&e, target),
+                None => self.route(&e),
             },
-            "cases" => self.run_case(&e)?,
-            "stray" => self.sort(&e)?,
-            _ => self.deliver(&e)?,
-        }
+            "cases" => self.run_case(&e),
+            "stray" => self.sort(&e),
+            _ => self.deliver(&e),
+        };
+        self.apart(&Key::new("event", e.seq), || self.whose(&e), run)?;
         Ok(true)
+    }
+
+    /// While this event waits, nothing of its agent goes on. If nobody knows yet which agent
+    /// that is, it may be any that has heard its sender.
+    fn whose(&self, e: &Event) -> Res<Whose> {
+        let agents = match e.agent {
+            Some(agent) => vec![agent],
+            None if e.sender.is_empty() => Vec::new(),
+            None => self
+                .conn
+                .prepare_cached(
+                    "SELECT DISTINCT agent FROM karta_events WHERE sender = ?1 AND agent IS NOT NULL",
+                )?
+                .query_map([&e.sender], |r| r.get(0))?
+                .collect::<Result<_, _>>()?,
+        };
+        let sender = e.sender.clone();
+        Ok(Whose { agents, sender })
     }
 
     /// The program an event was found an agent with. All its cases come from that one.

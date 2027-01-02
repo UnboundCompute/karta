@@ -5,6 +5,7 @@ use rusqlite::params;
 use super::events::{Event, end_event};
 use super::{Engine, Res};
 use crate::ast::RouteKind;
+use crate::records::outside::{Key, Whose};
 use crate::store::{unjson, write_report};
 use crate::value::Value;
 use crate::work::{Answer, Desk};
@@ -119,9 +120,15 @@ impl Engine {
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM karta_asks WHERE look = 1)")?
             .query_row([], |r| r.get(0))?;
         if any {
-            self.write("an open question", |desk| desk.check_ask())?;
+            let key = Key::new("question", 0);
+            let done = self.apart(
+                &key,
+                || Ok(Whose::default()),
+                || self.write("an open question", |desk| desk.check_ask()),
+            )?;
+            return Ok(done.is_some());
         }
-        Ok(any)
+        Ok(false)
     }
 }
 

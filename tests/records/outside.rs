@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{last, shop};
+use crate::common::server::{Server, say};
 use crate::common::*;
 
 /// A file with a table. Its path can be given to a program as an absolute one.
@@ -50,6 +51,7 @@ data Log {{ order: Order }}"
                 "see",
                 "send(customer, \"{Order.where(o => o.count > 1).size} {Log.first?.order.due != None} {Log.first?.order.price? * 2}\")",
             ),
+            ("hi", "send(customer, \"hi\")"),
             (
                 "bad",
                 "Order.add(customer: customer, count: 5)  Order.add(customer: customer, count: 0 - 1)",
@@ -156,4 +158,68 @@ fn a_stop_between_the_two_commits_loses_nothing_and_doubles_nothing() {
         assert_eq!(rows(&path).len(), before + 1, "{point}");
         assert_eq!(b.rows("SELECT count(*) FROM karta_outside"), ["0"]);
     }
+}
+
+#[test]
+fn others_go_on_while_a_database_is_locked() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        let path = file("locked");
+        return in_child("outside::others_go_on_while_a_database_is_locked", &path);
+    };
+    let path = PathBuf::from(path);
+    let b = Bench::new("locked-run", &program(CHILD));
+    b.tell("add");
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    b.say("add");
+    b.say("see");
+    b.say_as("bo", "hi");
+    until("an answer for the other one", || b.texts() == ["hi"]);
+    assert_eq!(rows(&path).len(), 1);
+    other.execute_batch("COMMIT").unwrap();
+    b.idle();
+    // The second message of the same person has waited for the first.
+    assert_eq!(last(&b), "2 true");
+    assert_eq!(rows(&path), ["ann2kept", "ann2kept"]);
+    assert_eq!(b.rows("SELECT count(*) FROM karta_outside"), ["0"]);
+}
+
+#[test]
+fn a_caught_failure_takes_back_rows_and_actions_while_a_database_is_locked() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        let path = file("taken-back");
+        return in_child(
+            "outside::a_caught_failure_takes_back_rows_and_actions_while_a_database_is_locked",
+            &path,
+        );
+    };
+    let path = PathBuf::from(path);
+    let s = Server::start((0..3).map(|_| say(200, serde_json::json!({}))));
+    let action = format!(
+        "action pay() -> Text within 5.seconds keyed {{
+  http.post(\"{0}/pay\", json: {{ n: 1 }})?
+  return \"r\"
+}} undo {{ http.post(\"{0}/undo\", json: {{ n: 1 }})? }}\n",
+        s.url()
+    );
+    let data = format!(
+        "data Order in db(\"{CHILD}\", table: \"orders\") {{ customer: Person  count: Int }}\n{action}"
+    );
+    let lines = "try { Order.add(customer: customer, count: 8)  pay()?  fail \"no\" }
+      except e { send(customer, \"{e.why} {Order.size}\") }
+      pay()?
+      Order.add(customer: customer, count: 2)";
+    let b = Bench::new("taken-back-run", &shop(&data, &[("go", lines)]));
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    b.say("go");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(s.requests().is_empty());
+    other.execute_batch("COMMIT").unwrap();
+    b.idle();
+    assert_eq!(b.texts(), ["no 0"]);
+    assert_eq!(rows(&path), ["ann2kept"]);
+    let paths: Vec<String> = s.requests().into_iter().map(|r| r.path).collect();
+    let paths: Vec<&str> = paths.iter().filter_map(|p| p.split(' ').nth(1)).collect();
+    assert_eq!(paths, ["/pay", "/undo", "/pay"]);
 }

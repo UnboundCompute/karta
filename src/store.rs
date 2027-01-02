@@ -22,6 +22,8 @@ pub enum EngineError {
     Other(String),
     /// Long code was ended because the engine stops. Not a fault.
     Stopped,
+    /// The step waits for a slow database, and runs again from its start. Not a fault.
+    Aside,
 }
 
 impl std::fmt::Display for EngineError {
@@ -33,6 +35,7 @@ impl std::fmt::Display for EngineError {
             EngineError::Db(e) => write!(f, "the database failed: {e}"),
             EngineError::Other(s) => write!(f, "{s}"),
             EngineError::Stopped => write!(f, "the engine was stopped"),
+            EngineError::Aside => write!(f, "another database has not answered yet"),
         }
     }
 }

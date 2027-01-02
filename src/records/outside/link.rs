@@ -31,6 +31,7 @@ impl Why {
 }
 
 pub(super) type Out<T> = Result<T, Why>;
+/// The columns of a table, with their types.
 pub(super) type Columns = HashMap<String, String>;
 
 pub(super) trait Session: Send {
@@ -42,7 +43,7 @@ pub(super) trait Session: Send {
 }
 
 /// How the two kinds of databases write the same thing.
-pub(super) trait Dialect: Send {
+pub(super) trait Dialect: Sync {
     fn arg(&self, n: usize) -> String;
     fn same(&self) -> &'static str;
     /// Goes before the values of a new record whose id is given.
@@ -61,13 +62,24 @@ pub(super) trait Dialect: Send {
 /// Has one row for each Karta file that works with this database.
 const DONE: &str = "CREATE TABLE karta_done (file BIGINT PRIMARY KEY, seq BIGINT NOT NULL)";
 
-/// A connection, and the SQL that it takes.
-pub(super) type Opened = (Box<dyn Session>, Box<dyn Dialect>);
+pub(super) type Opened = Box<dyn Session>;
+
+fn url(address: &str) -> Option<String> {
+    let url = std::env::var(address).ok()?;
+    Some(url.trim().to_string()).filter(|u| !u.is_empty())
+}
+
+/// The SQL that a database takes, which its address tells.
+pub(super) fn dialect(address: &str) -> &'static dyn Dialect {
+    match url(address) {
+        Some(url) if postgres::is_address(&url) => &postgres::Sql,
+        _ => &lite::Sql,
+    }
+}
 
 pub(super) struct Link {
     session: Box<dyn Session>,
-    pub dialect: Box<dyn Dialect>,
-    columns: HashMap<String, Columns>,
+    dialect: &'static dyn Dialect,
     /// A transaction is open.
     open: bool,
     /// The step that runs now has written something.
@@ -86,23 +98,19 @@ pub(super) struct Link {
 
 impl Link {
     pub fn open(address: &str, own: &Path, file: i64, trust: &Trust) -> Result<Link, String> {
-        let url = match std::env::var(address) {
-            Ok(url) if !url.trim().is_empty() => url.trim().to_string(),
-            _ => {
-                return Err(format!(
-                    "the environment variable {address} is not set. Give it an address such as postgres://user:password@host/name, or the path of a SQLite file"
-                ));
-            }
+        let Some(url) = url(address) else {
+            return Err(format!(
+                "the environment variable {address} is not set. Give it an address such as postgres://user:password@host/name, or the path of a SQLite file"
+            ));
         };
-        let (session, dialect) = if postgres::is_address(&url) {
+        let session = if postgres::is_address(&url) {
             postgres::open(&url, trust)?
         } else {
             lite::open(&url, own)?
         };
         Ok(Link {
             session,
-            dialect,
-            columns: HashMap::new(),
+            dialect: dialect(address),
             open: false,
             step: false,
             broken: false,
@@ -220,7 +228,8 @@ impl Link {
     /// Notes the number of the last change, and saves. An error means that nobody knows if it
     /// was saved, and the connection must not be used again.
     pub fn save(&mut self) -> Out<()> {
-        if self.broken {
+        // Without open changes the number would say that lost ones are saved.
+        if self.broken || !self.open {
             return Err(Why::Lost("the connection was lost".into()));
         }
         self.mark()?;
@@ -267,44 +276,20 @@ impl Link {
         })
     }
 
-    pub fn columns(&mut self, table: &str) -> Out<&Columns> {
-        if !self.columns.contains_key(table) {
-            let Some(found) = self.guarded(|s| s.columns(table))? else {
-                return Err(Why::Refused(format!("there is no table `{table}`")));
-            };
-            self.columns.insert(table.into(), found);
+    pub fn columns(&mut self, table: &str) -> Out<Columns> {
+        let found = self.guarded(|s| s.columns(table))?;
+        found.ok_or_else(|| Why::Refused(format!("there is no table `{table}`")))
+    }
+
+    /// Takes back everything that is not saved. After an error the connection is of no use.
+    pub fn reset(&mut self) -> Out<()> {
+        if self.broken {
+            return Err(Why::Lost("the connection was lost".into()));
         }
-        Ok(&self.columns[table])
-    }
-
-    fn kind(&mut self, table: &str, column: &str) -> Out<String> {
-        match self.columns(table)?.get(column) {
-            Some(kind) => Ok(kind.clone()),
-            None => Err(Why::Refused(format!(
-                "the table `{table}` has no column `{column}`"
-            ))),
+        if std::mem::take(&mut self.open) {
+            self.step = false;
+            self.batch("ROLLBACK")?;
         }
-    }
-
-    pub fn read(&mut self, table: &str, column: &str, ty: &Type) -> Out<String> {
-        let kind = self.kind(table, column)?;
-        let quoted = super::super::names::quote(column);
-        Ok(self.dialect.read(&quoted, &kind, ty))
-    }
-
-    pub fn test(&mut self, table: &str, column: &str, ty: &Type) -> Out<String> {
-        let kind = self.kind(table, column)?;
-        let quoted = super::super::names::quote(column);
-        Ok(self.dialect.test(&quoted, &kind, ty))
-    }
-
-    pub fn compare(&mut self, table: &str, column: &str, ty: &Type, n: usize) -> Out<String> {
-        let kind = self.kind(table, column)?;
-        Ok(self.dialect.compare(&kind, ty, n))
-    }
-
-    pub fn write(&mut self, table: &str, column: &str, ty: &Type, n: usize) -> Out<String> {
-        let kind = self.kind(table, column)?;
-        Ok(self.dialect.write(&kind, ty, n))
+        Ok(())
     }
 }

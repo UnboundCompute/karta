@@ -53,7 +53,7 @@ pub(super) fn open(url: &str, trust: &Trust) -> Result<Opened, String> {
         client,
         ready: HashMap::new(),
     };
-    Ok((Box::new(session), Box::new(Sql)))
+    Ok(Box::new(session))
 }
 
 /// Trusts the usual authorities, those of `config.yaml`, and those in the file that
@@ -198,7 +198,7 @@ impl Session for Pg {
     }
 }
 
-struct Sql;
+pub(super) struct Sql;
 
 fn is_int(kind: &str) -> bool {
     matches!(kind, "smallint" | "integer" | "bigint")

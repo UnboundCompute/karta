@@ -13,7 +13,7 @@ use crate::work::Desk;
 pub(super) struct Group {
     open: bool,
     /// The names of its steps.
-    steps: Vec<String>,
+    pub(super) steps: Vec<String>,
     /// What may only happen once it is saved.
     pub(super) after: Vec<After>,
 }
@@ -62,6 +62,7 @@ impl Engine {
             store::begin(&self.conn, self.owner)?;
             self.group.borrow_mut().open = true;
         }
+        self.mark_step()?;
         sql("SAVEPOINT step")?;
         let newest = self.newest();
         let result = f(&Desk {
@@ -69,7 +70,7 @@ impl Engine {
             programs: &self.library,
             newest: &newest,
             outside: &self.outside,
-            now: self.now(),
+            now: self.outside.now().unwrap_or_else(|| self.now()),
             stop: &self.stop,
             settings: &self.options.settings,
             spot: &self.spot,
