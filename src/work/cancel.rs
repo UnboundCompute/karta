@@ -192,15 +192,22 @@ impl Desk<'_> {
         Ok(names)
     }
 
-    /// Stops all open work that an event of this person began, except `me`. Gives the agents
-    /// and names that must be settled.
+    /// Stops all open work that an event of this person began, except `me`, what waits for it
+    /// and the branches beside it. Gives the agents and names that must be settled.
     pub fn cancel_for(&self, person: &str, me: Option<i64>) -> Res<Vec<(i64, String)>> {
         let rows: Vec<(i64, i64, String)> = self
             .tx
             .prepare_cached(&format!(
-                "SELECT w.id, w.agent, w.name FROM karta_work w
+                "WITH RECURSIVE up(id) AS (
+                   SELECT ?2 UNION SELECT w.parent FROM karta_work w JOIN up ON w.id = up.id
+                   WHERE w.parent IS NOT NULL),
+                 mine(id) AS (
+                   SELECT id FROM up UNION SELECT w.id FROM karta_work w
+                   JOIN mine ON w.parent = mine.id)
+                 SELECT w.id, w.agent, w.name FROM karta_work w
                  JOIN karta_events e ON e.seq = w.event
-                 WHERE e.sender = ?1 AND w.id IS NOT ?2 AND w.cleanup IS NOT 1
+                 WHERE e.sender = ?1 AND w.cleanup IS NOT 1
+                   AND NOT EXISTS (SELECT 1 FROM mine WHERE mine.id = w.id)
                    AND (w.state IN {ACTIVE} OR w.state = 'queued')"
             ))?
             .query_map(params![person, me], |r| {

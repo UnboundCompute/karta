@@ -6,7 +6,7 @@ use rusqlite::{Row, params};
 
 use super::group::GROUP;
 use super::names::clean_name;
-use super::{No, Res, WebChat, enter};
+use super::{No, Res, WebChat, clear, enter};
 use crate::adapters::{Chat, Clock, Incoming, SendRequest, SendResult, SystemClock, lock};
 use crate::engine::Handle;
 
@@ -134,19 +134,17 @@ impl Chat for WebChat {
         }
     }
 
-    /// The messages go. The name stays only if it is in the list of those who use this chat.
+    /// The messages go, but one that was not read yet only once it is, because a goodbye was
+    /// sent just before. The name stays only if it is in the list of those who use this chat.
     fn forget(&self, person: &str) -> Result<(), String> {
         let name = person.to_string();
         let done = self.write("that a person is forgotten", move |tx| {
             tx.execute(
-                "DELETE FROM karta_messages WHERE taken <> 0
-                 AND person = (SELECT id FROM karta_people WHERE name = ?1)",
+                "UPDATE karta_people SET gone = (SELECT MAX(seq) FROM karta_messages)
+                 WHERE name = ?1",
                 [&name],
             )?;
-            tx.execute(
-                "DELETE FROM karta_people WHERE name = ?1 AND NOT member",
-                [&name],
-            )?;
+            clear(tx)?;
             Ok(())
         });
         done.map_err(|no| match no {
