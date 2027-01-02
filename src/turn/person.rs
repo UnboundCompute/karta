@@ -93,7 +93,7 @@ impl Turn<'_> {
     /// Asks for the words that say that nothing came of what a person was told before.
     pub fn words_of_failure(&mut self, person: &str, last: &str) -> Res<Option<i64>> {
         let purpose = "what the last message below was about could not be completed, and it was \
-                       taken back, so they should not rely on it. Do not ask anything";
+                       taken back";
         let mut f = Frame::default();
         let values = [
             Value::Person(person.into()),
@@ -150,8 +150,7 @@ impl Turn<'_> {
         let what = if a.answer.is_some() { "ask" } else { "tell" };
         all.push_str(&format!(
             "Write one chat message to {to}. What to {what}: {purpose}\n\
-             Use only the facts you are given. Do not invent anything, and promise nothing that \
-             is not in them. Write in the language of the chat with them, and if there is none, \
+             Do not invent facts. Write in the language of the chat with them, and if there is none, \
              in the language of this task. Give only the text of the message."
         ));
         if let Some(shape) = &a.answer {

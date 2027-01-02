@@ -17,7 +17,7 @@ const HOW: &str = "Use the tools that you have for it, if it needs any. Your ans
     you were given or got from a tool, and say that something is done only if a tool has done it.";
 
 /// The purpose of a reminder that has no text.
-const REMINDER: &str = "Remind them kindly that an answer to this is still missing";
+const REMINDER: &str = "Remind them that an answer to this is still missing";
 
 impl Checker<'_> {
     /// `for WHO` and `if COND` of a case, as one value that is true or false.
