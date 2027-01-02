@@ -183,7 +183,9 @@ impl Desk<'_> {
         Ok(all)
     }
 
-    /// Every record must be there for this person, and no id may be a guess of the AI.
+    /// Every record must be one that this person can choose, as in a question, and no id may be
+    /// a guess of the AI. A record of somebody else is refused in the same words as one that is
+    /// not there, so that nobody learns of it.
     fn check_known(&self, m: &Message, name: &str, v: &Value, seen: &Seen) -> Result<(), Fault> {
         let who = Who {
             agent: m.agent,
@@ -193,9 +195,15 @@ impl Desk<'_> {
             turn: next_turn(self.tx)?,
         };
         let mut turn = Turn::new(self, &m.program, self.newest, Some(who));
-        turn.check_refs(v)?;
         let mut ids = Vec::new();
         ids_in(v, &mut ids);
+        for id in &ids {
+            if let Value::Ref(data, key) = id
+                && !turn.may_choose(id, &m.person, None)?
+            {
+                return Err(turn.not_there(data, key)?);
+            }
+        }
         if ids.is_empty() {
             return Ok(());
         }

@@ -8,7 +8,7 @@ use crate::program::{DataDef, FIRST_SLOT, SeenBy};
 use crate::records::private;
 use crate::records::table::Row;
 use crate::store::Fault;
-use crate::value::Value;
+use crate::value::{RowId, Value};
 
 /// A record inside a record is shown with its fields, and one further inside only by name.
 const INSIDE: usize = 2;
@@ -128,15 +128,20 @@ impl<'a> Turn<'a> {
         self.opened(f, v, person.as_deref(), true, FAR)
     }
 
+    /// What is said of a record that is not there.
+    pub(crate) fn not_there(&self, data: &str, id: &RowId) -> Res<Fault> {
+        let short = self.def(data)?.short();
+        Ok(Fault::Error(format!(
+            "There is no `{short}` with the id {id}"
+        )))
+    }
+
     /// Fails unless every record in this value is there, for the one for whom this runs. The
     /// AI gave the ids, so it may be told, but not whether a hidden record exists.
     pub(crate) fn check_refs(&mut self, v: &Value) -> Res<()> {
         match v {
             Value::Ref(data, id) => match self.follow(data, id) {
-                Err(Fault::Error(_)) => {
-                    let short = self.def(data)?.short();
-                    error(format!("There is no `{short}` with the id {id}"))
-                }
+                Err(Fault::Error(_)) => Err(self.not_there(data, id)?),
                 other => other.map(drop),
             },
             Value::List(items) => items.iter().try_for_each(|v| self.check_refs(v)),

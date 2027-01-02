@@ -98,3 +98,26 @@ fn a_record_is_found_and_not_guessed() {
     b.tell("the hall please");
     assert_eq!(b.texts(), ["hall"]);
 }
+
+#[test]
+fn a_record_of_somebody_else_looks_like_none() {
+    let b = Bench::new(
+        "given-theirs",
+        &agent(
+            "  data Bike { owner: Person  name: Text }
+  case exact \"setup\" { Bike.add(Person(\"zoe\"), \"racer\") }
+  case \"they want a repair\" (bike: Bike) { step a { send(person, \"{bike.name}\") } }
+  reply",
+        ),
+    );
+    b.tell("setup");
+    let start = |bike: i64| moves("", &[("start_they_want_a_repair", json!({ "bike": bike }))]);
+    b.model.plan([start(1), text("No."), start(9), text("No.")]);
+    b.tell("repair bike 1");
+    let (theirs, is_bad) = told(&b).remove(0);
+    assert!(is_bad);
+    b.tell("repair bike 9");
+    let (none, _) = told(&b).remove(0);
+    assert_eq!(theirs.replace('1', "9"), none);
+    assert!(!b.texts().contains(&"racer".to_string()));
+}

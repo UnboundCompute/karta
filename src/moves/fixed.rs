@@ -66,7 +66,7 @@ pub const GUIDE: &str = "Besides writing, you can act on the message with tools.
     Never guess one. If a case needs a detail that you do not have, look it up with a tool or ask the \
     person for it, and start the case later.\n\
     - If the message could answer more than one open question and nothing in it tells which, such as a \
-    bare \"yes\", answer none of them, not even the newest.\n\
+    bare \"yes\", answer none of them, not even the newest. Write a text that asks which one is meant.\n\
     - Cases that start or go on write to the person themselves. Nobody but you says that a case was \
     cancelled. A text that you write together with these tools is sent only if all of them were accepted. \
     If there is nothing to add, write none.";
@@ -76,7 +76,8 @@ const ANSWER_TEXT: &str = "Gives the person's answer to an open question, by its
     words that it comes from into `words`, exactly as the person wrote them. A \"no\" to a yes or no \
     question is an answer. If the person clearly tries to answer that question but the value cannot be told \
     from it, leave `value` out and put a short message that asks again into `unclear`, in the person's \
-    language. It is sent for you.";
+    language. It is sent for you. Leave every question alone that the message is not about: it stays open \
+    by itself. To ask something of your own, do not use this tool, just write a text.";
 
 const CANCEL_TEXT: &str = "Ends an open case that the person does not want any more, by its number under \
     \"Open now\". Its questions are closed, and the program takes back what can be taken back.";
