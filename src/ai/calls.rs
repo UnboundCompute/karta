@@ -116,7 +116,7 @@ impl Desk<'_> {
         text: &str,
     ) -> Res<Result<Value, String>> {
         let pairs = self.pairs(who)?;
-        let v = match question.answer.read_answer(text, &pairs) {
+        let v = match question.answer.read_answer(text, &pairs, &self.zone()) {
             Ok(v) => v,
             Err(why) => return Ok(Err(why)),
         };

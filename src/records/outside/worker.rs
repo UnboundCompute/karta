@@ -61,6 +61,8 @@ pub(super) struct Answer {
     pub open: bool,
     /// The last error may be gone when it is tried again.
     pub again: bool,
+    /// The database did not answer, or could not right now.
+    pub gone: bool,
     /// The number of the last change.
     pub last: i64,
     /// Since when nobody tries to connect.
@@ -78,7 +80,12 @@ pub(super) struct Worker {
     pub late: Arc<AtomicBool>,
     pub wake: Option<super::Wake>,
     pub link: Option<Link>,
-    pub down: Option<(Instant, String)>,
+    /// Since when, and why.
+    pub down: Option<(Instant, Why)>,
+}
+
+fn is_gone(why: &Why) -> bool {
+    !matches!(why, Why::Refused(_))
 }
 
 impl Worker {
@@ -110,7 +117,7 @@ impl Worker {
             Ask::Rest(why) => {
                 self.link = None;
                 let why = self.useless(&why);
-                self.down = Some((Instant::now(), why));
+                self.down = Some((Instant::now(), Why::Lost(why)));
             }
             _ => {
                 if self.link.as_mut().is_some_and(|l| l.reset().is_err()) {
@@ -124,7 +131,7 @@ impl Worker {
         format!("The database in {} cannot be used: {why}", self.address)
     }
 
-    fn open(&self) -> Result<Link, String> {
+    fn open(&self) -> Out<Link> {
         Link::open(&self.address, &self.own, self.file, &self.trust)
     }
 
@@ -136,7 +143,8 @@ impl Worker {
             (l.is_open(), again, l.last)
         });
         Answer {
-            result,
+            gone: result.as_ref().is_err_and(is_gone),
+            result: result.map_err(|why| why.text().into()),
             open,
             again,
             last,
@@ -144,7 +152,8 @@ impl Worker {
         }
     }
 
-    fn call(&mut self, ask: &Ask) -> Result<Reply, String> {
+    /// An error has the words for the program.
+    fn call(&mut self, ask: &Ask) -> Out<Reply> {
         if self.link.is_none() {
             if let Some((since, why)) = &self.down
                 && since.elapsed() < REST
@@ -154,14 +163,14 @@ impl Worker {
             match self.open() {
                 Ok(link) => (self.link, self.down) = (Some(link), None),
                 Err(why) => {
-                    let why = self.useless(&why);
+                    let why = why.saying(|why| self.useless(why));
                     self.down = Some((Instant::now(), why.clone()));
                     return Err(why);
                 }
             }
         }
         let Some(mut link) = self.link.take() else {
-            return Err(self.useless("there is no connection"));
+            return Err(Why::Lost(self.useless("there is no connection")));
         };
         let mut done = ask_link(&mut link, ask);
         // A connection that was idle may have been closed by the server.
@@ -180,7 +189,8 @@ impl Worker {
         if !lost && !unsaved {
             self.link = Some(link);
         }
-        done.map_err(|why| format!("The database in {} says: {}", self.address, why.text()))
+        let says = |why: &str| format!("The database in {} says: {why}", self.address);
+        done.map_err(|why| why.saying(says))
     }
 }
 

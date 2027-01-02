@@ -62,6 +62,8 @@ pub(super) struct Line {
     pub last: i64,
     /// The last error may be gone when it is tried again.
     pub again: bool,
+    /// The last error came because the database did not answer, or could not right now.
+    pub gone: bool,
     /// Changes are made there and not saved.
     open: bool,
     /// The step has changes that are written down in Karta's file.
@@ -92,6 +94,7 @@ impl Line {
             whole: false,
             last: 0,
             again: false,
+            gone: false,
             open: false,
             noted: false,
             down: None,
@@ -155,6 +158,11 @@ impl Line {
             let _ = self.known(&ask);
         }
         self.columns.get(table)
+    }
+
+    /// The next one who needs them asks again.
+    pub fn forget_columns(&mut self, table: &str) {
+        self.columns.remove(table);
     }
 
     /// Begins the log from its front.
@@ -242,6 +250,7 @@ impl Line {
                 result: Err("The thread for another database has ended".into()),
                 open: false,
                 again: true,
+                gone: true,
                 last: 0,
                 down: None,
             },
@@ -276,6 +285,7 @@ impl Line {
     fn look(&mut self, answer: &Answer) {
         self.open = answer.open;
         self.again = answer.again;
+        self.gone = answer.gone;
         self.last = self.last.max(answer.last);
         self.down = answer.down;
         if answer.down.is_some() {

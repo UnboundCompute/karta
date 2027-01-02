@@ -7,7 +7,7 @@ use karta::diag::clean;
 use karta::engine::to_cancel;
 use karta::store::{self, Connection, EngineError, unjson};
 use karta::value::{Value, show_time};
-use karta::work::{Change, Flow, all_flows, waiting_for};
+use karta::work::{Change, Flow, all_flows, done_and_open, waiting_for};
 
 /// How many failed flows are shown.
 const FAILED: usize = 10;
@@ -69,6 +69,11 @@ fn drawn(conn: &Connection) -> Result<String, EngineError> {
             };
             lines.push(format!("    question {} to {people}: {}", q.id, q.purpose));
             lines.push(format!("        needs {}", q.form()));
+            if let Some(items) = q.items {
+                let (done, open) = done_and_open(items, &q.parts);
+                let (done, open) = (numbers(&done), numbers(&open));
+                lines.push(format!("        answered: {done}, still open: {open}"));
+            }
         }
         for line in lines {
             // What people wrote must not look like lines of this list.
@@ -91,6 +96,14 @@ fn drawn(conn: &Connection) -> Result<String, EngineError> {
         out.push('\n');
     }
     Ok(out)
+}
+
+fn numbers(all: &[usize]) -> String {
+    let all: Vec<String> = all.iter().map(usize::to_string).collect();
+    match all.is_empty() {
+        true => "none".into(),
+        false => all.join(", "),
+    }
 }
 
 /// The value of `--db`, and the rest.

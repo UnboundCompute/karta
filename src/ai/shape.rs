@@ -5,9 +5,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
+use jiff::tz::TimeZone;
 use rust_decimal::Decimal;
 
-use super::when::read_time;
+use crate::clock;
 use crate::program::DataDef;
 use crate::records::private::Pairs;
 use crate::value::{RowId, Type, Value};
@@ -139,7 +140,7 @@ impl Shape {
 
     /// Reads a whole answer. The error says what is wrong in words that the AI can act on.
     /// Stand-ins for private values are replaced by the values.
-    pub fn read_answer(&self, text: &str, pairs: &Pairs) -> Result<Value, String> {
+    pub fn read_answer(&self, text: &str, pairs: &Pairs, zone: &TimeZone) -> Result<Value, String> {
         if self.is_text() {
             return Ok(Value::Text(pairs.restore(text)));
         }
@@ -147,13 +148,14 @@ impl Shape {
             .map_err(|_| "It is not one JSON value".to_string())?;
         pairs.restore_json(&mut all);
         match all.get(ANSWER) {
-            Some(answer) => self.read(answer, ANSWER),
+            Some(answer) => self.read(answer, ANSWER, zone),
             None => Err(format!("It is not an object with the field `{ANSWER}`")),
         }
     }
 
-    /// `place` is where in the answer this stands, for the error.
-    pub fn read(&self, v: &Json, place: &str) -> Result<Value, String> {
+    /// `place` is where in the answer this stands, for the error. A time without an offset is
+    /// one in `zone`.
+    pub fn read(&self, v: &Json, place: &str, zone: &TimeZone) -> Result<Value, String> {
         let wrong = |wanted: &str| Err(format!("`{place}` must be {wanted}"));
         match self {
             Shape::Text => v
@@ -181,7 +183,7 @@ impl Shape {
                 // A stand-in for a private number is a text until it is put back.
                 .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
                 .map_or_else(|| wrong("a whole number"), |n| Ok(Value::Int(n))),
-            Shape::Time => v.as_str().and_then(read_time).map_or_else(
+            Shape::Time => v.as_str().and_then(|t| clock::read(t, zone)).map_or_else(
                 || wrong("a time as in 2026-01-31T09:30:00+01:00"),
                 |ms| Ok(Value::Time(ms)),
             ),
@@ -209,11 +211,11 @@ impl Shape {
                     return wrong("a list");
                 };
                 let each = items.iter().enumerate();
-                let all = each.map(|(i, v)| of.read(v, &format!("{place}[{i}]")));
+                let all = each.map(|(i, v)| of.read(v, &format!("{place}[{i}]"), zone));
                 Ok(Value::List(all.collect::<Result<_, _>>()?))
             }
             Shape::Option(_) if v.is_null() => Ok(Value::none()),
-            Shape::Option(of) => Ok(Value::some(of.read(v, place)?)),
+            Shape::Option(of) => Ok(Value::some(of.read(v, place, zone)?)),
             Shape::Record(fields) => {
                 let Some(given) = v.as_object() else {
                     return wrong("an object");
@@ -229,7 +231,7 @@ impl Shape {
                     let v = given
                         .get(name)
                         .ok_or_else(|| format!("`{place}` is missing"))?;
-                    Ok((name.clone(), of.read(v, &place)?))
+                    Ok((name.clone(), of.read(v, &place, zone)?))
                 };
                 Ok(Value::Record(
                     fields.iter().map(read).collect::<Result<_, String>>()?,
@@ -240,7 +242,7 @@ impl Shape {
                 match all.iter().find(|(n, _)| n == name) {
                     Some((name, None)) => Ok(Value::variant(name, None)),
                     Some((name, Some(of))) => {
-                        let inner = of.read(&v[VALUE], &format!("{place}.{VALUE}"))?;
+                        let inner = of.read(&v[VALUE], &format!("{place}.{VALUE}"), zone)?;
                         Ok(Value::variant(name, Some(inner)))
                     }
                     None => {
@@ -280,17 +282,29 @@ mod tests {
     #[test]
     fn a_record_is_read_and_checked() {
         let good = r#"{"answer":{"item":"tea","count":2,"note":null}}"#;
-        let v = order().read_answer(good, &Pairs::default()).unwrap();
+        let v = order()
+            .read_answer(good, &Pairs::default(), &TimeZone::UTC)
+            .unwrap();
         assert_eq!(v.field("count"), Some(&Value::Int(2)));
         let bad = r#"{"answer":{"item":"tea","count":"two","note":null}}"#;
-        let why = order().read_answer(bad, &Pairs::default()).unwrap_err();
+        let why = order()
+            .read_answer(bad, &Pairs::default(), &TimeZone::UTC)
+            .unwrap_err();
         assert_eq!(why, "`answer.count` must be a whole number");
         assert!(
             order()
-                .read_answer(r#"{"answer":{"item":"tea"}}"#, &Pairs::default())
+                .read_answer(
+                    r#"{"answer":{"item":"tea"}}"#,
+                    &Pairs::default(),
+                    &TimeZone::UTC
+                )
                 .is_err()
         );
-        assert!(order().read_answer("tea", &Pairs::default()).is_err());
+        assert!(
+            order()
+                .read_answer("tea", &Pairs::default(), &TimeZone::UTC)
+                .is_err()
+        );
     }
 
     #[test]
@@ -298,21 +312,29 @@ mod tests {
         let plain = Shape::Variant(vec![("Small".into(), None), ("Big".into(), None)]);
         assert_eq!(plain.schema()["enum"], json!(["Small", "Big"]));
         let v = plain
-            .read_answer(r#"{"answer":"Big"}"#, &Pairs::default())
+            .read_answer(r#"{"answer":"Big"}"#, &Pairs::default(), &TimeZone::UTC)
             .unwrap();
         assert_eq!(v, Value::variant("Big", None));
         let rich = Shape::Variant(vec![
             ("Small".into(), None),
             ("Big".into(), Some(Shape::Int)),
         ]);
-        let v = rich.read_answer(r#"{"answer":{"kind":"Big","value":3}}"#, &Pairs::default());
+        let v = rich.read_answer(
+            r#"{"answer":{"kind":"Big","value":3}}"#,
+            &Pairs::default(),
+            &TimeZone::UTC,
+        );
         assert_eq!(v, Ok(Value::variant("Big", Some(Value::Int(3)))));
         assert!(
-            rich.read_answer(r#"{"answer":{"kind":"Big"}}"#, &Pairs::default())
-                .is_err()
+            rich.read_answer(
+                r#"{"answer":{"kind":"Big"}}"#,
+                &Pairs::default(),
+                &TimeZone::UTC
+            )
+            .is_err()
         );
         assert!(
-            rich.read_answer(r#"{"answer":"Huge"}"#, &Pairs::default())
+            rich.read_answer(r#"{"answer":"Huge"}"#, &Pairs::default(), &TimeZone::UTC)
                 .is_err()
         );
     }

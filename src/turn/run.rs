@@ -223,7 +223,7 @@ impl<'a> Turn<'a> {
                     Value::Variant(n, None) if n == "None" => {
                         return error("A value was missing");
                     }
-                    other => return error(format!("It {}", other.ending())),
+                    other => return error(format!("It {}", self.desk.ending(&other))),
                 },
                 Op::Role => {
                     let v = self.role(f)?;

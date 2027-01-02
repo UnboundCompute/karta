@@ -363,7 +363,7 @@ async function round() {
     }
     // A message that has just arrived may be the whole of what was shown.
     drawLive(fresh.some((m) => !m.mine) ? "" : answer.live ?? "");
-    drawFlows(answer.flows ?? [], answer.asks ?? []);
+    drawFlows(answer.flows ?? [], answer.asks ?? [], answer.lists ?? []);
   } else if (id !== chosen) {
     drawLive("");
   }

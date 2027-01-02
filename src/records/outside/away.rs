@@ -31,22 +31,27 @@ impl Away<'_> {
         f(line)
     }
 
+    /// What is done with the columns of a table, which are asked for only if they are not
+    /// known yet.
+    pub fn columns<T>(&self, table: &str, f: impl Fn(&Columns) -> Res<T>) -> Res<T> {
+        if let Some(found) = self.line(|l| l.columns(table).map(&f)) {
+            return found;
+        }
+        match self.call(Ask::Columns(table.into()))? {
+            Reply::Columns(all) => f(&all),
+            _ => f(&Columns::new()),
+        }
+    }
+
     /// The type that a column has there.
     fn kind(&self, table: &str, column: &str) -> Res<String> {
-        let find = |all: &Columns| match all.get(column) {
+        self.columns(table, |all| match all.get(column) {
             Some(kind) => Ok(kind.clone()),
             None => Err(Fault::Error(format!(
                 "The database in {} says: the table `{table}` has no column `{column}`",
                 self.address
             ))),
-        };
-        if let Some(found) = self.line(|l| l.columns(table).map(find)) {
-            return found;
-        }
-        match self.call(Ask::Columns(table.into()))? {
-            Reply::Columns(all) => find(&all),
-            _ => find(&Columns::new()),
-        }
+        })
     }
 }
 

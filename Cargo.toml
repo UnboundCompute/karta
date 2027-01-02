@@ -22,7 +22,7 @@ webpki-roots = "1"
 webpki-root-certs = "1"
 # Time zones, for `every day at`. Brings the list of zones along, as not every system has one.
 jiff = { version = "1.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
-rusqlite = { version = "0.37", features = ["bundled", "collation"] }
+rusqlite = { version = "0.37", features = ["bundled", "collation", "functions"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
 saphyr-parser = "0.5.0"
 base64 = "0.23"

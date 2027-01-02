@@ -200,12 +200,8 @@ impl<'a> Turn<'a> {
                 }
             }
             Op::Files => {
-                let files = match f.pop()? {
-                    Value::List(files) => files,
-                    Value::Variant(_, None) => Vec::new(),
-                    Value::Variant(_, Some(file)) => vec![*file],
-                    one => vec![one],
-                };
+                let mut files = Vec::new();
+                one_by_one(f.pop()?, &mut files);
                 f.push(Value::Context(files));
             }
             Op::Chat => {
@@ -236,4 +232,14 @@ impl<'a> Turn<'a> {
 
 fn one(v: Option<&Value>) -> Value {
     v.cloned().map_or_else(Value::none, Value::some)
+}
+
+/// The values in lists and in values that may be missing.
+fn one_by_one(v: Value, out: &mut Vec<Value>) {
+    match v {
+        Value::List(all) => all.into_iter().for_each(|v| one_by_one(v, out)),
+        Value::Variant(_, None) => {}
+        Value::Variant(_, Some(v)) => one_by_one(*v, out),
+        one => out.push(one),
+    }
 }

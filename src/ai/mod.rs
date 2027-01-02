@@ -22,4 +22,4 @@ pub use question::{Piece, Question};
 pub use served::{Served, inputs};
 pub use shape::{Shape, object};
 pub use store::{Asker, SCHEMA, spent};
-pub use when::{read_parts, read_time};
+pub use when::read_parts;

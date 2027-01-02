@@ -139,6 +139,7 @@ header {
 #messages .failed .meta { color: var(--bad); }
 .quoted { display: block; margin-bottom: 4px; padding-left: 8px; border-left: 3px solid var(--accent); font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
 .file { display: inline-block; max-width: 100%; margin: 4px 6px 0 0; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.parts { display: block; margin-top: 4px; font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
 .buttons { display: flex; gap: 6px; margin-top: 4px; }
 .buttons button, #flows button { min-height: 32px; padding: 0 10px; font-size: 13px; }
 #flows { max-height: 30%; overflow-y: auto; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }

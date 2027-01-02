@@ -200,3 +200,98 @@ agent Shop(customer: Person) {
 "#;
     assert!(drawn.contains(wanted), "{drawn}");
 }
+
+/// Each line of this program that does something stands in the drawing, and the others do not.
+#[test]
+fn nothing_that_does_something_is_left_out() {
+    let text = r#"use chat { Message, send }
+event Broken(what: Text)
+action pay(n: Int) -> Int check { return http.get("http://127.0.0.1:1/paid")?.json["n"].int } {
+  let r = http.post("http://127.0.0.1:1/pay", json: { n: n })?
+  return r.json["n"].int
+}
+data Note { of: Person, text: Text }
+data Level(of: Person key, n: Int)
+fn leave(p: Person) { forget(p) }
+fn start_helper(p: Person) { start Helper("{p}") }
+fn larger(a: Int, b: Int) -> Int { if a > b { return a } return b }
+agent Helper(name: Text) {
+  on Broken(b) { report(b.what) }
+  on Message(m) { send(m.from, "{larger(m.text.size, 2)}") }
+}
+agent Shop(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  case exact "sale" {
+    transaction off
+    step what = ask<Text>(customer, "What?", exact: true)
+    step check { if what == "no" { fail "not this" ask customer } }
+  }
+  case Message(m) if m.text == "bye" { leave(customer) cancel all handled }
+  on Message(m) as sell {
+    start_helper(customer)
+    tell Helper("main"), Broken(what: m.text)
+    do tally(3)
+    cancel tally
+    cancel
+  }
+  work tally(n: Int) {
+    var left = n
+    while left > 0 { left -= 1 if left == 7 { break } }
+    for x in [1, 2, 3] {
+      if x == 2 { continue }
+      Level.set(of: customer, n: x)
+    }
+    let told = ask Helper("main"), "how many"
+    let paid = pay(n)?
+    File.write("a.txt", "{paid}")?
+    let day = run("date")?
+    if ask<Bool>(customer, "Sure?", exact: true) { left = 2 }
+    for note in Note.where(o => o.of == customer) {
+      note.change(text: "new")
+      note.remove()
+    }
+    try { send(customer, "{larger(1, 2)}") } except e { fail "{e}" }
+  }
+}
+"#;
+    let source = Source {
+        name: "s.kr".into(),
+        text: text.into(),
+    };
+    let drawn = draw(&source, &Project::at(Path::new(".")));
+    for line in [
+        "forget(p)",
+        "leave(customer)",
+        "start Helper(\"{p}\")",
+        "start_helper(customer)",
+        "tell Helper(\"main\"), Broken(what: m.text)",
+        "do tally(3)",
+        "cancel tally",
+        "cancel",
+        "cancel all",
+        "handled",
+        "transaction off",
+        "fail \"not this\" ask customer",
+        "check",
+        "return http.get(\"http://127.0.0.1:1/paid\")?.json[\"n\"].int",
+        "continue",
+        "Level.set(of: customer, n: x)",
+        "let told = ask Helper(\"main\"), \"how many\"",
+        "let paid = pay(n)?",
+        "File.write(\"a.txt\", \"{paid}\")?",
+        "let day = run(\"date\")?",
+        "if ask<Bool>(customer, \"Sure?\", exact: true)",
+        "note.change(text: \"new\")",
+        "note.remove()",
+        "fail \"{e}\"",
+    ] {
+        let found = drawn.lines().any(|l| {
+            let shown = l.trim_start_matches([' ', '│', '├', '└', '─']);
+            shown == line
+        });
+        assert!(found, "{line} is missing in\n{drawn}");
+    }
+    for quiet in ["fn larger", "while", "break", "left = 2"] {
+        assert!(!drawn.contains(quiet), "{quiet} is in\n{drawn}");
+    }
+}

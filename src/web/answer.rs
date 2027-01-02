@@ -219,7 +219,9 @@ impl Site {
             state["new"] = json!(self.chat.after(person, after)?);
             state["live"] = json!(live);
             if let Some(p) = open {
-                (state["flows"], state["asks"]) = self.flows(p.id, &p.name)?;
+                let about = self.flows(p.id, &p.name)?;
+                (state["flows"], state["asks"]) = (json!(about.flows), json!(about.asks));
+                state["lists"] = json!(about.lists);
             }
         }
         Ok(data(&state))

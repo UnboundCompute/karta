@@ -107,7 +107,8 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
-    /// Puts the records themselves in the place of the values that point to them.
+    /// Puts the records themselves in the place of the values that point to them, and the
+    /// words for a time in the place of the time. Only for what is read as a text.
     pub(super) fn open(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
         let person = self.viewer()?;
         self.open_for(f, v, person.as_deref())
@@ -117,10 +118,11 @@ impl<'a> Turn<'a> {
     /// record back by its id.
     pub(super) fn open_ids(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
         let person = self.viewer()?;
-        self.opened(f, v, person.as_deref(), true, INSIDE)
+        let v = self.opened(f, v, person.as_deref(), true, INSIDE)?;
+        Ok(self.desk.local(v))
     }
 
-    /// The same for the inputs of an action.
+    /// The records for the inputs of an action, where a time stays a time.
     pub(super) fn open_far(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
         let person = self.viewer()?;
         self.opened(f, v, person.as_deref(), true, FAR)
@@ -147,7 +149,8 @@ impl<'a> Turn<'a> {
     /// The same, as this person may see it. A list leaves out what they may not see. A single
     /// record that they may not see is an error.
     pub fn open_for(&mut self, f: &mut Frame, v: Value, person: Option<&str>) -> Res<Value> {
-        self.opened(f, v, person, false, INSIDE)
+        let v = self.opened(f, v, person, false, INSIDE)?;
+        Ok(self.desk.local(v))
     }
 
     fn opened(

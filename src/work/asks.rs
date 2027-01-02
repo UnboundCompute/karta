@@ -216,7 +216,7 @@ impl Desk<'_> {
             let inputs: Vec<(String, Value)> = unjson(&inputs)?;
             let to = |(_, v): &(String, Value)| matches!(v, Value::Person(p) if p == asker);
             if inputs.iter().any(to) {
-                return Ok(Some(unjson::<Value>(&result)?.ending()));
+                return Ok(Some(self.ending(&unjson(&result)?)));
             }
         }
         Ok(None)

@@ -135,8 +135,7 @@ impl Asked {
         if parts.iter().any(|p| numbered(p, of.is_text()).is_some()) {
             return None;
         }
-        let missing = (1..=items).filter(|n| self.parts.iter().all(|(m, _)| m != n));
-        let missing: Vec<usize> = missing.collect();
+        let (_, missing) = done_and_open(items, &self.parts);
         if let [n] = missing.as_slice()
             && let Some(v) = read(&[(*n, text)])
         {
@@ -153,6 +152,11 @@ impl Asked {
         }
         None
     }
+}
+
+/// Of a question about `items` numbered things: those that have their answer, and the others.
+pub fn done_and_open(items: usize, parts: &[(usize, Value)]) -> (Vec<usize>, Vec<usize>) {
+    (1..=items).partition(|n| parts.iter().any(|(m, _)| m == n))
 }
 
 /// "2. yes", "2) yes", "2: yes", and "2 yes" where the answer cannot be any text.

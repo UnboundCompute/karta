@@ -112,7 +112,7 @@ impl Desk<'_> {
             .query_row([think], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         // The program may pass over a bad result in silence, so there is always a trace.
         if !matches!(&value, Value::Variant(name, _) if name == "Answer") {
-            self.log(agent, &format!("An AI call {}", value.ending()))?;
+            self.log(agent, &format!("An AI call {}", self.ending(&value)))?;
         }
         match (work, frame) {
             (Some(work), Some(frame)) => self.resume(work, &frame, value, "ready"),

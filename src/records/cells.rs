@@ -168,6 +168,22 @@ fn exact(s: &str) -> Result<Value, String> {
     })
 }
 
+/// A number that is about to go into a column, after which it would be `there`. Fails if that
+/// is another number.
+pub fn kept(given: String, there: Cell) -> Result<String, String> {
+    let there = match there {
+        Cell::Integer(n) => n.to_string(),
+        Cell::Real(n) => n.to_string(),
+        _ => return Ok(given),
+    };
+    match (number(&given), number(&there)) {
+        (Some(a), Some(b)) if a == b => Ok(given),
+        _ => Err(format!(
+            "the column can only keep {given} as {there}. Give it the type TEXT, or round the number first"
+        )),
+    }
+}
+
 /// The name under which SQLite knows `in_order`.
 pub const NUMBERS: &str = "karta_decimal";
 

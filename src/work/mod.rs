@@ -12,6 +12,7 @@ mod control;
 pub mod every;
 mod flows;
 mod listed;
+mod local;
 mod open;
 mod questions;
 mod undo;
@@ -36,6 +37,7 @@ pub(crate) use asked::{TALK_INNER, TALK_TEXT};
 pub use control::{Change, entries, flows as all_flows, waiting_for};
 pub(crate) use control::{forget as forget_flows, forget_asked};
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
+pub use listed::done_and_open;
 pub(crate) use listed::{Listed, PICKED};
 pub(crate) use open::{Due, Reminders};
 pub(crate) use questions::QUOTES;
@@ -316,10 +318,10 @@ impl Desk<'_> {
         };
         if self.hand_over(id, &result)? {
             if state != "done" {
-                self.log(agent, &format!("`{action}` {}{why}", result.ending()))?;
+                self.log(agent, &format!("`{action}` {}{why}", self.ending(&result)))?;
             }
         } else if state != "done" {
-            self.report(agent, &format!("`{action}` {}{why}", result.ending()))?;
+            self.report(agent, &format!("`{action}` {}{why}", self.ending(&result)))?;
         }
         Ok(())
     }

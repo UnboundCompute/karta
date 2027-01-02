@@ -12,13 +12,23 @@ use crate::adapters::lock;
 use crate::ai::Shape;
 use crate::command::change_of;
 use crate::store::{EngineError, unjson};
+use crate::work::done_and_open;
 
 /// More than this on a page help nobody.
 const MOST: i64 = 50;
 
+pub(super) struct About {
+    pub flows: Vec<Json>,
+    /// The messages that can be answered with a button.
+    pub asks: Vec<i64>,
+    /// The messages that ask about the things of a list, with the numbers of those that are
+    /// answered and of those that are not.
+    pub lists: Vec<Json>,
+}
+
 impl Site {
-    /// The open flows, and the messages that can be answered with a button.
-    pub(super) fn flows(&self, id: i64, name: &str) -> Result<(Json, Json), EngineError> {
+    /// What is open for a person.
+    pub(super) fn flows(&self, id: i64, name: &str) -> Result<About, EngineError> {
         let (flows, asks) = {
             let conn = lock(&self.engine);
             let mut stmt = conn.prepare_cached(
@@ -35,23 +45,40 @@ impl Site {
             })?;
             let flows: Vec<Json> = flows.collect::<Result<_, _>>()?;
             let mut stmt = conn.prepare_cached(
-                "SELECT a.key, q.shape FROM karta_asked s
+                "SELECT a.key, q.shape, q.items, q.parts FROM karta_asked s
                  JOIN karta_questions q ON q.id = s.question AND q.state = 'open'
                  JOIN karta_actions a ON a.id = s.action
-                 WHERE s.person = ?1 AND NOT s.lost AND NOT q.talk AND q.items IS NULL
+                 WHERE s.person = ?1 AND NOT s.lost AND NOT q.talk
                  ORDER BY q.id DESC LIMIT ?2",
             )?;
-            let asks = stmt.query_map(params![name, MOST], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            let asks: Vec<(String, String)> = asks.collect::<Result<_, _>>()?;
+            let asks = stmt.query_map(params![name, MOST], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+            let asks: Vec<(String, String, Option<usize>, String)> =
+                asks.collect::<Result<_, _>>()?;
             (flows, asks)
         };
-        let mut buttons = Vec::new();
-        for (key, shape) in asks {
-            if unjson::<Shape>(&shape)? == Shape::Bool {
-                buttons.extend(self.chat.seq_of(id, &key)?);
+        let (mut buttons, mut lists) = (Vec::new(), Vec::new());
+        for (key, shape, items, parts) in asks {
+            if items.is_none() && unjson::<Shape>(&shape)? != Shape::Bool {
+                continue;
+            }
+            let Some(seq) = self.chat.seq_of(id, &key)? else {
+                continue;
+            };
+            match items {
+                Some(items) => {
+                    let (done, open) = done_and_open(items, &unjson::<Vec<_>>(&parts)?);
+                    lists.push(json!({ "seq": seq, "done": done, "open": open }));
+                }
+                None => buttons.push(seq),
             }
         }
-        Ok((json!(flows), json!(buttons)))
+        Ok(About {
+            flows,
+            asks: buttons,
+            lists,
+        })
     }
 
     pub(super) fn change_flow(&self, person: i64, flow: i64, what: &str) -> Result<(), Answer> {

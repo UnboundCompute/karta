@@ -1,11 +1,5 @@
 //! Times as the AI writes them: `2026-01-31T09:30:00+01:00`.
 
-/// The time in milliseconds. Without an offset it is meant as UTC.
-pub fn read_time(text: &str) -> Option<i64> {
-    let (shown, offset) = read_parts(text)?;
-    Some(shown - offset.unwrap_or(0))
-}
-
 /// What the clock shows, as if it were UTC, and how far it is ahead of UTC if the text says so.
 pub fn read_parts(text: &str) -> Option<(i64, Option<i64>)> {
     let text = text.trim();
@@ -61,19 +55,20 @@ fn number(text: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::read_time;
+    use super::read_parts;
     use crate::value::show_time;
 
     #[test]
     fn times_are_read_with_their_offset() {
-        let show = |t: &str| read_time(t).map(show_time);
+        let read = |t: &str| read_parts(t).map(|(ms, offset)| ms - offset.unwrap_or(0));
+        let show = |t: &str| read(t).map(show_time);
         let is = |t: &str, s: &str| assert_eq!(show(t).as_deref(), Some(s), "{t}");
         is("2026-01-31T09:30:00+01:00", "2026-01-31 08:30:00 UTC");
         is("2024-02-29 23:59:59Z", "2024-02-29 23:59:59 UTC");
         is("2026-03-01", "2026-03-01 00:00:00 UTC");
         is("1969-12-31T19:00-0500", "1970-01-01 00:00:00 UTC");
         for bad in ["2026-02-29", "2026-13-01", "soon", "", "2026-01-31T25:00"] {
-            assert_eq!(read_time(bad), None, "{bad}");
+            assert_eq!(read(bad), None, "{bad}");
         }
     }
 }

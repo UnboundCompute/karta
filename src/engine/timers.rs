@@ -23,7 +23,7 @@ fn ended(why: Fault) -> EngineError {
 impl Engine {
     pub(super) fn step_timers(&self) -> Res<bool> {
         let now = self.now();
-        let mut busy = self.step_outside()? | self.step_due()?;
+        let mut busy = self.step_unseen()? | self.step_outside()? | self.step_due()?;
         let due: Option<(i64, i64, String)> = self
             .conn
             .prepare_cached(
@@ -114,6 +114,27 @@ impl Engine {
             self.sweep.set(sweep);
         }
         Ok(busy | deleted.unwrap_or(false))
+    }
+
+    /// Looks at tables in other databases that did not answer when the program started.
+    fn step_unseen(&self) -> Res<bool> {
+        let mut busy = false;
+        for address in self.outside.to_look_at() {
+            let key = Key::new(&format!("look at {address}"), 0);
+            let whose = || Ok(Whose::default());
+            let done = self.apart(&key, whose, || {
+                let wrong = self.outside.look_again(&self.newest(), &address);
+                for text in wrong.map_err(ended)? {
+                    self.write("a report", |desk| -> Res<()> {
+                        write_report(desk.tx, desk.now, "", false, &text)?;
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })?;
+            busy |= done.is_some();
+        }
+        Ok(busy)
     }
 
     /// Saves changes of tables in other databases that did not get through at first.

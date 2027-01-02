@@ -200,7 +200,7 @@ impl Turn<'_> {
             other => {
                 let why = format!(
                     "There is no text for the question: an AI call {}",
-                    other.ending()
+                    self.desk.ending(&other)
                 );
                 return Ok(known(f, "Failed", Value::Text(why)));
             }
@@ -275,7 +275,7 @@ impl Turn<'_> {
         f.asked(id);
         match why {
             Some(v) if !sent => {
-                let why = format!("The question {}", v.ending());
+                let why = format!("The question {}", self.desk.ending(&v));
                 self.desk.lost_question(id)?;
                 Ok(known(f, "Failed", Value::Text(why)))
             }

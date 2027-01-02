@@ -4,6 +4,7 @@
 
 let quoting = null; // the message that the next one quotes
 let asks = []; // numbers of the messages that a button can answer
+let lists = []; // of the questions about a list, which parts are answered
 let drawn = ""; // what the list of flows shows now
 const pressed = new Set(); // answered with a button, until karta has taken it
 
@@ -37,11 +38,24 @@ function press(text, name, act) {
   return b;
 }
 
+// Under a question about a list: which parts are answered. Gone once the whole question is.
+function drawParts(li, m) {
+  const list = lists.find((l) => l.seq === m.seq);
+  const old = li.querySelector(".parts");
+  if (!list) return old?.remove();
+  const done = list.done.join(", ") || "none";
+  const text = `Answered: ${done}. Still open: ${list.open.join(", ")}.`;
+  if (old?.textContent === text) return;
+  if (old) old.textContent = text;
+  else li.querySelector(".meta").before(element("span", "parts", text));
+}
+
 // The buttons of a message. They stay as they are when nothing has changed, for the focus.
 function drawButtons(li, m) {
   const member = Boolean(person()?.member);
   const open = member && asks.includes(m.seq) && !pressed.has(m.seq);
   const kind = m.seq && member ? (open ? "ask" : "quote") : "";
+  drawParts(li, m);
   if (li.dataset.buttons === kind) return;
   li.dataset.buttons = kind;
   li.querySelector(".buttons")?.remove();
@@ -69,10 +83,11 @@ async function changeFlow(flow, change) {
   poll();
 }
 
-function drawFlows(flows, open) {
+function drawFlows(flows, open, parts) {
   for (const seq of pressed) if (!open.includes(seq)) pressed.delete(seq);
-  if (String(open) !== String(asks)) {
+  if (JSON.stringify([open, parts]) !== JSON.stringify([asks, lists])) {
     asks = open;
+    lists = parts;
     drawMessages();
   }
   const member = Boolean(person()?.member);
@@ -98,6 +113,7 @@ function drawFlows(flows, open) {
 function clearFlows() {
   stopQuote();
   asks = [];
+  lists = [];
   drawn = "";
   $("flows").hidden = true;
   $("flow-list").replaceChildren();

@@ -5,7 +5,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime, civil};
 
 use crate::ai::read_parts;
-use crate::value::Value;
+use crate::value::{Value, show_time};
 use crate::zone::DAYS;
 
 const TOO_FAR: &str = "This time is too far away for a calendar";
@@ -76,6 +76,52 @@ pub fn from_parts(parts: &[i64], zone: &TimeZone) -> Result<i64, String> {
             parts.join(", ")
         )
     })
+}
+
+/// How a time reads inside a text: `2026-01-31 09:30:00 +01:00`, or with `UTC` at the end.
+/// `read` takes it back.
+pub fn show(ms: i64, zone: &TimeZone) -> String {
+    if *zone == TimeZone::UTC {
+        return show_time(ms);
+    }
+    match zoned(ms, zone) {
+        // Before there were time zones, a town could be ahead by some seconds.
+        Ok(at) if at.offset().seconds() % 60 == 0 => {
+            at.strftime("%Y-%m-%d %H:%M:%S %:z").to_string()
+        }
+        _ => show_time(ms),
+    }
+}
+
+pub fn has_time(v: &Value) -> bool {
+    match v {
+        Value::Time(_) => true,
+        Value::List(all) | Value::Context(all) => all.iter().any(has_time),
+        Value::Record(all) => all.iter().any(|(_, v)| has_time(v)),
+        Value::Map(all) => all.iter().any(|(k, v)| has_time(k) || has_time(v)),
+        Value::Variant(_, Some(v)) => has_time(v),
+        _ => false,
+    }
+}
+
+/// The value as people read it in this zone: each time in it becomes a text.
+pub fn local(v: Value, zone: &TimeZone) -> Value {
+    let all = |all: Vec<Value>| all.into_iter().map(|v| local(v, zone)).collect();
+    match v {
+        Value::Time(ms) => Value::Text(show(ms, zone)),
+        Value::List(items) => Value::List(all(items)),
+        Value::Context(items) => Value::Context(all(items)),
+        Value::Record(fields) => {
+            let one = |(n, v)| (n, local(v, zone));
+            Value::Record(fields.into_iter().map(one).collect())
+        }
+        Value::Map(items) => {
+            let one = |(k, v)| (local(k, zone), local(v, zone));
+            Value::Map(items.into_iter().map(one).collect())
+        }
+        Value::Variant(name, Some(v)) => Value::variant(&name, Some(local(*v, zone))),
+        other => other,
+    }
 }
 
 /// `text.to_time`: `2026-01-31`, `2026-01-31 09:30`, also with an offset.

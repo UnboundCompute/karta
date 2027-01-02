@@ -283,7 +283,12 @@ impl Engine {
                 return Err(Refused::Program(shape::refusal(&lost)));
             }
             match self.outside.check(&program) {
-                Ok(()) => {}
+                Ok(reports) => {
+                    for text in reports {
+                        store::write_report(tx, desk.now, "", false, &text)
+                            .map_err(EngineError::from)?;
+                    }
+                }
                 Err(Fault::Error(why)) => return Err(Refused::Program(why)),
                 Err(Fault::Engine(e)) => return Err(Refused::Engine(e)),
             }
@@ -332,6 +337,7 @@ impl Engine {
             self.or_end(done, Piece::Action(id))?;
         }
         self.write("the recovery", |desk| {
+            store::keep_zone(desk.tx, &desk.settings.time_zone)?;
             desk.tx.execute(
                 "UPDATE karta_asks SET look = 1 WHERE to_agent IS NOT NULL",
                 [],

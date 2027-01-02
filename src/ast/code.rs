@@ -119,6 +119,18 @@ pub enum StmtKind {
     Expr(Expr),
 }
 
+impl Stmt {
+    /// The value it stands for as the last line of a block that gives one. A text alone is one
+    /// there, not a task for the AI.
+    pub fn gives(&self) -> Option<&Expr> {
+        match &self.kind {
+            StmtKind::Expr(e) => Some(e),
+            StmtKind::Instruct(i) if i.tools.is_none() && i.until.is_none() => Some(&i.text),
+            _ => None,
+        }
+    }
+}
+
 /// A step into a value, for an assignment.
 #[derive(Debug)]
 pub enum Step {

@@ -37,7 +37,10 @@ impl Turn<'_> {
                 args[1] = text.as_deref().cloned().unwrap_or(Value::Unit);
             }
             Some(other @ Value::Variant(..)) => {
-                let why = format!("There is no text to send: an AI call {}", other.ending());
+                let why = format!(
+                    "There is no text to send: an AI call {}",
+                    self.desk.ending(other)
+                );
                 if read {
                     f.push(Value::variant("Failed", Some(Value::Text(why))));
                 } else {
