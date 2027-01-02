@@ -21,6 +21,7 @@ mod streams;
 mod time;
 mod told;
 mod tools;
+mod undone;
 mod versions;
 
 use karta::adapters::{Incoming, ModelResult};
