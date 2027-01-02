@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 28] = [
+const ADDED: [(&str, &str, &str); 31] = [
     ("karta_events", "frame", "TEXT"),
     // the agent that another one told this, in which turn, and how many questions led to it
     ("karta_events", "target", "TEXT"),
@@ -147,9 +147,14 @@ const ADDED: [(&str, &str, &str); 28] = [
     ("karta_work", "flow", "INTEGER"),
     // The flow that waits with its messages, or the number of other work below zero.
     ("karta_actions", "flow", "INTEGER"),
-    // The AI call that says what the message belongs to, and the questions it was given.
+    // The AI call that says what the message belongs to.
     ("karta_events", "think", "INTEGER"),
-    ("karta_events", "choice", "TEXT"),
+    // After how many rounds in a row it has got nowhere with its moves.
+    ("karta_thinks", "refused", "INTEGER NOT NULL DEFAULT 0"),
+    ("karta_calls", "is_move", "INTEGER NOT NULL DEFAULT 0"),
+    ("karta_calls", "is_quiet", "INTEGER NOT NULL DEFAULT 0"),
+    // Counts up as cases are used. The highest one of a person is the case in use.
+    ("karta_flows", "used", "INTEGER NOT NULL DEFAULT 0"),
     // The flow of the case around this one.
     ("karta_flows", "outer", "INTEGER"),
     // When something last happened in it, and when its next time comes.

@@ -26,6 +26,7 @@ pub mod value;
 
 pub mod engine;
 pub mod gate;
+pub mod moves;
 pub mod outside;
 pub mod records;
 pub mod store;

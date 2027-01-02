@@ -4,6 +4,7 @@ use super::Shape;
 use super::calls::{Open, Waiting};
 use super::served::offered;
 use crate::gate;
+use crate::moves::Act;
 use crate::program::{Program, SERVED};
 use crate::store::{EngineError, Fault, json, unjson};
 use crate::turn::{Frame, Turn, Who};
@@ -53,8 +54,9 @@ impl Desk<'_> {
         };
         let mut input = unjson(&call.input)?;
         self.pairs(&who)?.restore_json(&mut input);
+        let question = super::Question::read(&w.question)?;
         let (func, inputs) = if call.tool.contains('.') {
-            let q = super::Question::read(&w.question)?;
+            let q = &question;
             let served = program.fns.iter().position(|f| f.name == SERVED);
             match served.filter(|_| offered(&q.served, &q.hidden, &call.tool)) {
                 // The action that it becomes meets the rules itself.
@@ -62,10 +64,23 @@ impl Desk<'_> {
                 None => return Ok(Err(no_tool(&call.tool))),
             }
         } else {
-            match self.own_call(&program, newest, &who, call, &input)? {
+            let own = match self.own_call(&program, newest, &who, call, &input)? {
                 Ok(own) => own,
                 Err(why) => return Ok(Err(why)),
+            };
+            // A tool of a case is not there at all times.
+            match question.act(&call.tool) {
+                Some(Act::Tool(flow)) => {
+                    if self.flow(*flow)?.is_none_or(|f| f.state != "open") {
+                        return Ok(Err(format!("The case #{flow} is closed")));
+                    }
+                    self.touch_flow(*flow)?;
+                    self.use_flow(*flow)?;
+                }
+                _ if question.tools.iter().any(|t| t.name == call.tool) => {}
+                _ => return Ok(Err(no_tool(&call.tool))),
             }
+            own
         };
         let mut frame = Frame::read(&w.frame)?;
         let mut turn = Turn::new(self, &program, newest, Some(who));

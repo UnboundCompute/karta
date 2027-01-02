@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{Desk, Flow, Res};
-use crate::store::{json, unjson};
+use crate::store::{json, next_turn, unjson};
 use crate::value::Value;
 
 /// How an open case was told to remind people.
@@ -35,6 +35,21 @@ impl Desk<'_> {
                 .execute([id, self.now])?;
             self.plan_due(id)?;
             next = self.outer_of(id)?;
+        }
+        Ok(())
+    }
+
+    /// Makes it the case in use, and the cases around it the next ones after it.
+    pub(crate) fn use_flow(&self, flow: i64) -> Res<()> {
+        let mut all = vec![flow];
+        while let Some(outer) = self.outer_of(all[all.len() - 1])? {
+            all.push(outer);
+        }
+        for id in all.into_iter().rev() {
+            let now = next_turn(self.tx)?;
+            self.tx
+                .prepare_cached("UPDATE karta_flows SET used = ?2 WHERE id = ?1")?
+                .execute([id, now])?;
         }
         Ok(())
     }
@@ -190,11 +205,11 @@ impl Desk<'_> {
             .query_row(params![flow, REMINDER], |r| r.get(0))?)
     }
 
-    /// The open cases of an agent with this person, the newest first.
+    /// The open cases of an agent with this person. The first one is the one in use.
     pub(crate) fn open_flows(&self, agent: i64, person: &str) -> Res<Vec<Flow>> {
         let sql = format!(
             "{} WHERE agent = ?1 AND person = ?2 AND state = 'open' AND name NOT LIKE ?3
-             ORDER BY id DESC LIMIT 20",
+             ORDER BY used DESC, id DESC LIMIT 20",
             Flow::ALL
         );
         let mut stmt = self.tx.prepare_cached(&sql)?;

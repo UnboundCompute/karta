@@ -93,7 +93,7 @@ impl Engine {
             role: question.role.clone(),
             parts: parts.collect::<Res<_>>()?,
             answer: question.answer.clone(),
-            tools: question.tools.clone(),
+            tools: question.shown(),
             rounds: crate::ai::rounds(&self.conn, id)?,
         };
         let keeper: i64 = self

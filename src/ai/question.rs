@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{FileRef, Shape};
 use crate::adapters::ToolInfo;
+use crate::moves::{Act, GUIDE, Offered};
 use crate::records::private::Pairs;
 use crate::store::{EngineError, unjson};
 use crate::value::Value;
@@ -26,6 +27,9 @@ pub struct Question {
     /// The tools that the AI is shown, in the order of the program.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolInfo>,
+    /// What else the AI may do with the message that is answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Offered>,
     /// Tools of MCP servers: `Files.` for all of one, `Files.read` for one tool.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub served: Vec<String>,
@@ -92,6 +96,33 @@ impl Question {
     pub fn answer(mut self, answer: Shape) -> Question {
         self.answer = answer;
         self
+    }
+
+    /// Offers moves, with the words on how to use them and on what is open now.
+    pub fn offer(&mut self, moves: Vec<Offered>, now: String) {
+        if !self.role.is_empty() {
+            self.role.push_str("\n\n");
+        }
+        self.role.push_str(GUIDE);
+        self.moves = moves;
+        self.parts.push(Piece::Text(now));
+    }
+
+    /// All tools as the AI gets them. What stays the same from one message to the next comes
+    /// first, so a service can use its work on it again.
+    pub fn shown(&self) -> Vec<ToolInfo> {
+        let moves = |late| {
+            let moves = self.moves.iter().filter(move |m| m.act.is_late() == late);
+            moves.map(|m| m.info.clone())
+        };
+        let own = self.tools.iter().cloned();
+        moves(false).chain(own).chain(moves(true)).collect()
+    }
+
+    /// The move of this name. A tool of an open case is run like all other tools.
+    pub fn act(&self, name: &str) -> Option<&Act> {
+        let found = self.moves.iter().find(|m| m.info.name == name);
+        found.map(|m| &m.act)
     }
 
     /// Adds the values of a `Context`. It may hold another one, whose role is a role too.

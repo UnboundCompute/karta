@@ -3,30 +3,29 @@
 //! 1. `try_inner`: the same as the next one, for the cases inside open cases of the sender.
 //! 2. `try_case`: the cases with exact words and those with only an `if`, one after another.
 //! 3. `sort`: what code can tell alone, such as a quoted question.
-//! 4. `sort`: one AI call about all that is left: open questions, and the offers of `offer.rs`.
-//!    It is built in `choose.rs`. There is never a
-//!    second one for the same message. Its number is saved with the event.
-//!    An agent without a model has `pick.rs` instead, and so has a message whose call failed.
-//! 5. `deliver` of the events: `on Message` and the work that it starts.
+//! 4. `deliver` of the events: `on Message` and the work that it starts. If that is a `reply`,
+//!    its AI call gets the moves of the message too, so there is one call for all.
+//! 5. `choose.rs`, before `deliver`: where no `reply` takes the message, an AI call that only
+//!    makes moves. If it makes none, the message goes on to `deliver`.
 //!
-//! An event comes back to `sort` with `think` set once the call has ended, also after a crash.
+//! An agent without a model has `pick.rs` instead of an AI call, and so has a message whose call
+//! failed. An event comes back to `sort` with `think` set once its call has ended, also after a
+//! crash.
 
 mod answer;
 mod choose;
-mod offer;
 mod pick;
 mod which;
 
 use rusqlite::params;
 
-use self::choose::choice;
-use self::offer::{Found, On};
 use self::which::is_bare;
 use super::events::{Event, end_event};
 use super::{Engine, Res};
-use crate::program::{Case, FIRST_SLOT, Plan, Program, Takes};
+use crate::moves::{holds, says};
+use crate::program::{Case, Plan, Program};
 use crate::store::{Fault, next_turn};
-use crate::turn::{Frame, Turn, Who};
+use crate::turn::{Turn, Who};
 use crate::value::Value;
 use crate::work::{Asked, Desk, QUOTES};
 
@@ -40,7 +39,6 @@ impl Engine {
         (place, case, plan): (usize, &Case, &Plan),
     ) -> Res<()> {
         let newest = self.newest();
-        let hash = e.program.clone().unwrap_or_default();
         let result = self.write("a case", |desk| -> Result<(), Fault> {
             let who = Who {
                 agent,
@@ -49,36 +47,32 @@ impl Engine {
                 event: Some(e.seq),
                 turn: next_turn(desk.tx)?,
             };
-            let frame = |slots| self.frame(desk, agent, slots, &e.payload);
+            let frame = |slots| desk.event_frame(agent, slots, &e.payload);
             let mut turn = Turn::new(desk, program, &newest, Some(who));
+            let Some(m) = desk.message(e.seq, agent)? else {
+                return Ok(());
+            };
             if !says(plan, &e.payload) || !holds(&mut turn, plan, frame)? {
                 return Ok(next_case(desk, e.seq, place + 1)?);
             }
             if plan.only_cases {
-                let open = desk.open_flows(agent, &e.sender)?;
-                let on = On {
-                    e,
-                    program,
-                    kind,
-                    agent,
-                };
                 // Those in it have had the message already, and passed it on.
                 let inside = format!("{} > ", plan.name);
                 let passed = desk.passed_inside(e.seq)?;
                 if passed.iter().any(|(_, name)| name.starts_with(&inside)) {
                     return Ok(next_case(desk, e.seq, place + 1)?);
                 }
-                // The message is for one of the cases in it, if they fit.
-                if open.iter().any(|f| f.name == plan.name) || !self.open_door(desk, &on, plan)? {
-                    next_case(desk, e.seq, usize::from(u16::MAX))?;
+                let open = desk.open_flows(agent, &e.sender)?;
+                if open.iter().any(|f| f.name == plan.name) {
+                    return Ok(next_case(desk, e.seq, usize::from(u16::MAX))?);
                 }
-                return Ok(());
             }
-            desk.begin_flow(agent, &plan.name, (e.seq, who.turn), &hash, None)?;
-            desk.tx
-                .prepare_cached("UPDATE karta_events SET handled = 1 WHERE seq = ?1")?
-                .execute([e.seq])?;
-            Ok(end_event(desk, e.seq, "case")?)
+            match desk.begin_cases(&m, None, &[plan])? {
+                // The message is for one of the cases in it, if they fit.
+                (_, true) => next_case(desk, e.seq, usize::from(u16::MAX))?,
+                (_, false) => handled(desk, e, "case")?,
+            }
+            Ok(())
         });
         match result {
             Ok(()) => Ok(()),
@@ -96,9 +90,42 @@ impl Engine {
             }),
         }
     }
-}
 
-impl Engine {
+    /// Looks if a case inside an open case of the sender takes the message without an AI. They
+    /// come before the cases of the agent, and those in the case in use come first.
+    pub(super) fn try_inner(
+        &self,
+        e: &Event,
+        (program, kind, agent): (&Program, &str, i64),
+    ) -> Res<bool> {
+        let cases = program.agent(kind).map_or(&[][..], |a| &a.cases);
+        let inner = |p: &Plan| p.within.is_some();
+        if e.sender.is_empty()
+            || e.target.is_some()
+            || !cases.iter().any(|c| c.plan.as_ref().is_some_and(inner))
+        {
+            return Ok(false);
+        }
+        self.write("the cases inside open ones", |desk| {
+            // Once is enough, unless one of them has passed the message on to the others.
+            if e.step > 0 && desk.passed_inside(e.seq)?.is_empty() {
+                return Ok(false);
+            }
+            let Some(m) = desk.message(e.seq, agent)? else {
+                return Ok(false);
+            };
+            let flows = desk.open_flows(agent, &e.sender)?;
+            let flows: Vec<_> = flows.into_iter().map(|f| (f.id, f.name)).collect();
+            match desk.inner_by_code(&m, &flows)? {
+                None => return Ok(false),
+                // It has only opened the door for the cases in it.
+                Some(true) => to(desk, e, "deliver")?,
+                Some(false) => handled(desk, e, "case")?,
+            }
+            Ok(true)
+        })
+    }
+
     /// Does a message from the page quote an open question, and can it be read as the answer?
     /// The person has then said what it belongs to, and no case is asked first.
     pub(super) fn names_its_question(&self, e: &Event) -> Res<bool> {
@@ -106,49 +133,61 @@ impl Engine {
         else {
             return Ok(false);
         };
-        let open = self.write("the open questions", |desk| desk.open_questions(&e.sender))?;
-        let named = self.write("a quoted question", |desk| quoted(desk, e, &open))?;
+        let named = self.write("a quoted question", |desk| {
+            let open = desk.open_questions(&e.sender)?;
+            Ok::<_, crate::store::EngineError>(
+                desk.quoted(&e.payload, &e.sender, &open)?.cloned(),
+            )
+        })?;
         Ok(e.target.is_none() && named.is_some_and(|q| q.read_plain(text).is_some()))
     }
 
     /// The message fits no case that needs no AI. Looks what else it belongs to. Without an
     /// agent, it can only be the answer to a question.
     pub(super) fn sort(&self, e: &Event) -> Res<()> {
+        if e.think.is_some() && e.handled {
+            return self.write("a sorted message", |desk| {
+                let outcome: Option<String> = desk
+                    .tx
+                    .prepare_cached("SELECT outcome FROM karta_events WHERE seq = ?1")?
+                    .query_row([e.seq], |r| r.get(0))?;
+                end_event(desk, e.seq, outcome.as_deref().unwrap_or("handled"))
+            });
+        }
         let text = match e.payload.field("text") {
             Some(Value::Text(text)) if !e.sender.is_empty() && !e.handled && !e.failed => text,
             _ => return self.belongs_nowhere(e),
         };
         // What another agent says is not the answer of the person it works for.
-        let all = match e.target {
+        let mut open = match e.target {
             Some(_) => Vec::new(),
             None => self.write("the open questions", |desk| desk.open_questions(&e.sender))?,
         };
-        let (mut open, heard): (Vec<_>, Vec<_>) = all.into_iter().partition(|q| q.talk == 0);
+        open.retain(|q| q.talk == 0);
         if let Some(think) = e.think {
-            let answer = self.write("a sorted message", |desk| desk.answer(think))?;
-            if let Some(Value::Variant(name, Some(chosen))) = answer
-                && name == "Answer"
-            {
-                return self.take_chosen(e, text, (&open, &heard), &chosen);
+            let (went_well, asked) =
+                self.write("a sorted message", |desk| how_it_went(desk, think))?;
+            if went_well {
+                return self.belongs_nowhere(e);
             }
             // What was asked while the call ran is not what the message answers.
-            let choice = self.write("the choices of a message", |desk| choice(desk, e.seq))?;
-            open.retain(|q| choice.questions.contains(&q.id));
+            open.retain(|q| q.at <= asked);
         }
-        let named = self.write("a quoted question", |desk| quoted(desk, e, &open))?;
-        if self.write("an old quote", |desk| {
-            desk.quotes_ended(&e.payload, &e.sender)
-        })? {
+        let (named, is_old) = self.write("a quoted question", |desk| {
+            let named = desk.quoted(&e.payload, &e.sender, &open)?;
+            Ok::<_, crate::store::EngineError>((named, desk.quotes_ended(&e.payload, &e.sender)?))
+        })?;
+        if is_old {
             return self.belongs_nowhere(e);
         }
         let about = match named {
             Some(q) => std::slice::from_ref(q),
             None => open.as_slice(),
         };
-        if named.is_some()
-            && let Some(v) = about[0].read_plain(text)
+        if let Some(q) = named
+            && let Some(v) = q.read_plain(text)
         {
-            return self.take_answer(e, text, &about[0], v);
+            return self.take_answer(e, q, Some(&v));
         }
         let thinker = match e.think {
             Some(_) => None,
@@ -164,38 +203,16 @@ impl Engine {
             {
                 return self.pick(e, text, about);
             }
-            let offers = match named {
-                Some(_) => Vec::new(),
-                None => self.offers_for(e, &heard)?,
-            };
-            if about.is_empty() && offers.is_empty() {
+            if (e.agent == Some(agent) && self.reply_takes(e)?) || !self.choose(e, agent, text)? {
                 return self.belongs_nowhere(e);
             }
-            return self.choose(e, agent, text, about, offers);
+            return Ok(());
         }
         match about {
             [] => self.belongs_nowhere(e),
-            [q] if named.is_some() => self.take_unclear(e, text, q),
+            [q] if named.is_some() => self.take_answer(e, q, None),
             open => self.pick(e, text, open),
         }
-    }
-
-    fn offers_for(&self, e: &Event, heard: &[Asked]) -> Res<Vec<Found>> {
-        // Cases look at messages, and only those that have found their agent.
-        if e.kind != "Message" || e.agent.is_none() || e.program.is_none() {
-            return Ok(Vec::new());
-        }
-        let (program, agent) = self.bound(e)?;
-        let kind = self.kind(agent)?;
-        let on = On {
-            e,
-            program: &program,
-            kind: &kind,
-            agent,
-        };
-        self.write("what a message could belong to", |desk| {
-            self.offers(desk, &on, heard)
-        })
     }
 
     fn belongs_nowhere(&self, e: &Event) -> Res<()> {
@@ -204,11 +221,55 @@ impl Engine {
             Some(_) => "deliver",
             None => "held",
         };
-        self.write("a message for nobody here", |desk| {
-            desk.tx
-                .prepare_cached("UPDATE karta_events SET stage = ?2 WHERE seq = ?1")?
-                .execute(params![e.seq, stage])?;
-            Ok(())
+        self.write("a message for nobody here", |desk| to(desk, e, stage))
+    }
+
+    /// Will a `reply` get this message at once, so that its AI call can make the moves.
+    fn reply_takes(&self, e: &Event) -> Res<bool> {
+        if e.kind != "Message" || e.program.is_none() {
+            return Ok(false);
+        }
+        let (program, agent) = self.bound(e)?;
+        let kind = self.kind(agent)?;
+        let newest = self.newest();
+        self.write("who takes a message", |desk| {
+            // Work that waits for a message gets it before a `reply` does. And while a `reply`
+            // waits for the answer of a person, no other one begins, so that answer and all
+            // that comes before it must not stand in the same queue.
+            let busy: bool = desk
+                .tx
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM karta_waits WHERE agent = ?1 AND event = ?2)
+                       OR EXISTS (SELECT 1 FROM karta_questions q JOIN karta_work w ON w.id = q.work
+                                  LEFT JOIN karta_work p ON p.id = w.parent
+                                  WHERE q.state = 'open' AND q.agent = ?1
+                                    AND 'reply' IN (w.base, COALESCE(p.base, '')))",
+                )?
+                .query_row(params![agent, e.kind], |r| r.get(0))?;
+            if busy {
+                return Ok(false);
+            }
+            let who = Who {
+                agent,
+                kind: &kind,
+                work: None,
+                event: Some(e.seq),
+                turn: next_turn(desk.tx)?,
+            };
+            let ons = program.agent(&kind).map_or(&[][..], |a| &a.ons);
+            for on in ons.iter().filter(|on| on.event == e.kind) {
+                if on.name == "reply" {
+                    return Ok(true);
+                }
+                let mut frame = desk.event_frame(agent, on.cond.slots, &e.payload)?;
+                match Turn::new(desk, &program, &newest, Some(who)).test(&on.cond, &mut frame) {
+                    Ok(false) => {}
+                    Err(Fault::Engine(e)) => return Err(e),
+                    // What is wrong is reported when the message gets there.
+                    Ok(true) | Err(Fault::Error(_)) => return Ok(false),
+                }
+            }
+            Ok(false)
         })
     }
 
@@ -225,73 +286,34 @@ impl Engine {
     }
 }
 
-/// The question that the message itself names: one of its ids is the one that the message with
-/// the question got when it was sent. A pressed button and a quote look like this.
-fn quoted<'q>(desk: &Desk, e: &Event, open: &'q [Asked]) -> Res<Option<&'q Asked>> {
-    let Value::Record(fields) = &e.payload else {
-        return Ok(None);
-    };
-    let ids: Vec<&str> = fields
-        .iter()
-        .filter(|(n, _)| n != "id")
-        .filter_map(|(_, v)| id_in(v))
-        .collect();
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    for q in open {
-        let sent = desk.sent_as(q.id, &e.sender)?;
-        if sent
-            .as_ref()
-            .and_then(id_in)
-            .is_some_and(|id| ids.contains(&id))
-        {
-            return Ok(Some(q));
-        }
-    }
-    Ok(None)
+/// Did the AI read the message, and when did that come in. A call of a `reply` only leads back
+/// here if it failed.
+fn how_it_went(desk: &Desk, think: i64) -> Res<(bool, i64)> {
+    let (work, at): (i64, i64) = desk
+        .tx
+        .prepare_cached(
+            "SELECT t.work, e.at FROM karta_thinks t JOIN karta_events e ON e.seq = t.event
+             WHERE t.id = ?1",
+        )?
+        .query_row([think], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let answer = desk.answer(think)?;
+    let is_read = matches!(answer, Some(Value::Variant(name, _))
+        if name == "Answer" || name == crate::ai::NOTHING);
+    Ok((work == 0 && is_read, at))
 }
 
-fn id_in(v: &Value) -> Option<&str> {
-    match v {
-        Value::Id(id) => Some(id),
-        Value::Variant(_, Some(v)) => match &**v {
-            // What an action gives may be a plain text too.
-            Value::Text(id) => Some(id),
-            v => id_in(v),
-        },
-        Value::Record(all) => all
-            .iter()
-            .find(|(n, _)| n == "id")
-            .and_then(|(_, v)| id_in(v)),
-        _ => None,
-    }
+fn to(desk: &Desk, e: &Event, stage: &str) -> Res<()> {
+    desk.tx
+        .prepare_cached("UPDATE karta_events SET stage = ?2 WHERE seq = ?1")?
+        .execute(params![e.seq, stage])?;
+    Ok(())
 }
 
-/// Is this a message that the case names word by word.
-fn says(plan: &Plan, message: &Value) -> bool {
-    let Takes::Exact(words) = &plan.when else {
-        return plan.when == Takes::If;
-    };
-    let Some(Value::Text(text)) = message.field("text") else {
-        return false;
-    };
-    let text = text.trim().to_lowercase();
-    words.iter().any(|w| w.to_lowercase() == text)
-}
-
-fn holds(
-    turn: &mut Turn,
-    plan: &Plan,
-    frame: impl FnOnce(usize) -> Res<Frame>,
-) -> Result<bool, Fault> {
-    match &plan.cond {
-        Some(cond) => {
-            let mut frame = frame(cond.slots.max(FIRST_SLOT + 1))?;
-            turn.test(cond, &mut frame)
-        }
-        None => Ok(true),
-    }
+fn handled(desk: &Desk, e: &Event, outcome: &str) -> Res<()> {
+    desk.tx
+        .prepare_cached("UPDATE karta_events SET handled = 1 WHERE seq = ?1")?
+        .execute([e.seq])?;
+    end_event(desk, e.seq, outcome)
 }
 
 fn next_case(desk: &Desk, event: i64, place: usize) -> Res<()> {

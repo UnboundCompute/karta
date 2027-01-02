@@ -10,8 +10,9 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::give;
+use super::{NOTHING, give};
 use crate::adapters::{Call, Calls, ModelResult, Round};
+use crate::moves::{Act, LAST};
 use crate::program::Program;
 use crate::records::private::Pairs;
 use crate::store::{EngineError, Fault, json, unjson};
@@ -26,6 +27,7 @@ pub(super) struct Open {
     pub(super) state: String,
     pub(super) tool: String,
     pub(super) input: String,
+    pub(super) is_move: bool,
 }
 
 /// The work that asked.
@@ -69,6 +71,9 @@ impl Desk<'_> {
         };
         let failed = |why: String| Value::variant("Failed", Some(Value::Text(why)));
         let value = match result {
+            ModelResult::Failed(_) if self.can_read_plainly(think, &question, &who)? => {
+                Value::variant(NOTHING, None)
+            }
             ModelResult::Answer(text) => match self.read_answer(newest, &question, &who, text)? {
                 Ok(v) => Value::variant("Answer", Some(v)),
                 Err(why) => {
@@ -96,7 +101,7 @@ impl Desk<'_> {
                     Some(most) if turns + 1 >= most => {
                         failed(format!("The AI was not done after {most} turns"))
                     }
-                    _ => return self.take_calls(newest, think, calls),
+                    _ => return self.take_calls(newest, think, &question, calls),
                 }
             }
             ModelResult::Refused => Value::variant("Refused", None),
@@ -108,7 +113,7 @@ impl Desk<'_> {
     }
 
     /// The answer as a value, or what is wrong with it.
-    fn read_answer(
+    pub(super) fn read_answer(
         &self,
         newest: &Program,
         question: &super::Question,
@@ -140,7 +145,7 @@ impl Desk<'_> {
         rounds(self.tx, think)
     }
 
-    fn add_round(&self, think: i64, round: &Round) -> Res<()> {
+    pub(super) fn add_round(&self, think: i64, round: &Round) -> Res<()> {
         self.tx
             .prepare_cached(
                 "INSERT INTO karta_rounds (think, seq, round)
@@ -150,15 +155,31 @@ impl Desk<'_> {
         Ok(())
     }
 
-    fn take_calls(&self, newest: &Program, think: i64, calls: &Calls) -> Res<()> {
+    fn take_calls(
+        &self,
+        newest: &Program,
+        think: i64,
+        question: &super::Question,
+        calls: &Calls,
+    ) -> Res<()> {
         self.add_round(think, &Round::Calls(calls.clone()))?;
-        for Call { id, name, input } in &calls.calls {
+        let order = |c: &&Call| question.act(&c.name).map_or(LAST, Act::order);
+        let mut all: Vec<&Call> = calls.calls.iter().collect();
+        all.sort_by_key(order);
+        for call in all {
+            let is_move = order(&call) < LAST;
             self.tx
                 .prepare_cached(
-                    "INSERT INTO karta_calls (think, call, tool, input, state)
-                     VALUES (?1, ?2, ?3, ?4, 'asked')",
+                    "INSERT INTO karta_calls (think, call, tool, input, state, is_move)
+                     VALUES (?1, ?2, ?3, ?4, 'asked', ?5)",
                 )?
-                .execute(params![think, id, name, input.to_string()])?;
+                .execute(params![
+                    think,
+                    call.id,
+                    call.name,
+                    call.input.to_string(),
+                    is_move
+                ])?;
         }
         self.tx
             .prepare_cached("UPDATE karta_thinks SET state = 'tools' WHERE id = ?1")?
@@ -166,13 +187,14 @@ impl Desk<'_> {
         self.next_call(newest, think)
     }
 
-    /// Starts the next tool. When none is left, the AI gets all results.
-    fn next_call(&self, newest: &Program, think: i64) -> Res<()> {
+    /// Starts the next tool. Moves are made one by one by the engine, once all calls are safely
+    /// in the file. When none is left, the round is over.
+    pub(super) fn next_call(&self, newest: &Program, think: i64) -> Res<()> {
         loop {
             let open: Option<Open> = self
                 .tx
                 .prepare_cached(
-                    "SELECT id, state, tool, input FROM karta_calls
+                    "SELECT id, state, tool, input, is_move FROM karta_calls
                      WHERE think = ?1 AND state IN ('asked','running') ORDER BY id LIMIT 1",
                 )?
                 .query_row([think], |r| {
@@ -181,13 +203,14 @@ impl Desk<'_> {
                         state: r.get(1)?,
                         tool: r.get(2)?,
                         input: r.get(3)?,
+                        is_move: r.get(4)?,
                     })
                 })
                 .optional()?;
             let Some(call) = open else {
-                return self.give_results(think);
+                return self.end_round(newest, think);
             };
-            if call.state == "running" {
+            if call.state == "running" || call.is_move {
                 return Ok(());
             }
             match self.begin_call(newest, think, &call)? {
@@ -197,36 +220,7 @@ impl Desk<'_> {
         }
     }
 
-    fn give_results(&self, think: i64) -> Res<()> {
-        let mut stmt = self.tx.prepare_cached(
-            "SELECT call, result, state = 'failed' FROM karta_calls
-             WHERE think = ?1 AND state IN ('done','failed') ORDER BY id",
-        )?;
-        let work: i64 = self
-            .tx
-            .prepare_cached("SELECT work FROM karta_thinks WHERE id = ?1")?
-            .query_row([think], |r| r.get(0))?;
-        let pairs = Pairs::of(self.tx, work)?;
-        let results = stmt
-            .query_map([think], |r| {
-                let result: String = r.get(1)?;
-                Ok((r.get(0)?, pairs.hide(&result), r.get(2)?))
-            })?
-            .collect::<Result<_, _>>()?;
-        self.add_round(think, &Round::Results(results))?;
-        self.tx
-            .prepare_cached(
-                "UPDATE karta_calls SET state = 'given', result = NULL
-                 WHERE think = ?1 AND state IN ('done','failed')",
-            )?
-            .execute([think])?;
-        self.tx
-            .prepare_cached("UPDATE karta_thinks SET state = 'asked' WHERE id = ?1")?
-            .execute([think])?;
-        Ok(())
-    }
-
-    fn save_result(&self, call: i64, result: Result<String, String>) -> Res<()> {
+    pub(super) fn save_result(&self, call: i64, result: Result<String, String>) -> Res<()> {
         let (state, text) = match result {
             Ok(text) => ("done", text),
             Err(why) => ("failed", why),

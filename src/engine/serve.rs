@@ -91,11 +91,13 @@ impl Engine {
     /// of a send and the save of its group.
     fn fill(&self, from: &Receiver<Msg>, waiting: &mut Vec<Sender<Idle>>) -> Res<Option<bool>> {
         self.look_outside();
+        // What the AI chose was saved with the group before this one.
+        let moved = repeat(STEPS, PART, || self.step_move())?;
         let events = || repeat(STEPS, PART, || self.step_event());
         let Some(mut busy) = self.take_in(from, waiting)? else {
             return Ok(None);
         };
-        busy |= events()?;
+        busy |= moved | events()?;
         // Each of these is tried, so that none can keep the others from running.
         busy |= repeat(STEPS, PART, || self.step_timers())?;
         busy |= self.step_moved_case()?;

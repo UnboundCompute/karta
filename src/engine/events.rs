@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use super::gone::Piece;
 use super::{Engine, Res};
 use crate::adapters::Happened;
-use crate::program::{FIRST_SLOT, Program};
+use crate::program::Program;
 use crate::records::forget::forgotten;
 use crate::records::outside::{Key, Whose};
 use crate::store::{EngineError, Fault, json, next_turn, unjson, write_report};
@@ -96,7 +96,13 @@ impl Engine {
                SELECT 1 FROM karta_events s JOIN karta_thinks t ON t.id = s.think
                WHERE s.stage IN ('cases','stray') AND s.seq <= karta_events.seq
                  AND t.state IN ('asked','tools')
-                 AND (s.agent = karta_events.agent OR s.sender = karta_events.sender))",
+                 AND (s.agent = karta_events.agent OR s.sender = karta_events.sender))
+             -- nor one of the same person that a `reply` has not read yet
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_thinks t JOIN karta_events s ON s.seq = t.event
+               WHERE t.state = 'asked' AND t.work <> 0 AND s.think = t.id AND s.stage = 'done'
+                 AND s.seq < karta_events.seq AND s.sender = karta_events.sender
+                 AND NOT EXISTS (SELECT 1 FROM karta_rounds r WHERE r.think = t.id))",
             0,
         )
     }
@@ -218,16 +224,6 @@ impl Engine {
         }
     }
 
-    pub(super) fn frame(&self, desk: &Desk, agent: i64, slots: usize, event: &Value) -> Res<Frame> {
-        let (key, start): (String, String) = desk
-            .tx
-            .prepare_cached("SELECT key, start FROM karta_agents WHERE id = ?1")?
-            .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let mut frame = Frame::new(slots, unjson(&key)?, unjson(&start)?);
-        frame.set(FIRST_SLOT, event.clone());
-        Ok(frame)
-    }
-
     pub(super) fn kind(&self, agent: i64) -> Res<String> {
         Ok(self
             .conn
@@ -281,7 +277,7 @@ impl Engine {
             };
             let mut frame = match saved {
                 Some(f) => f,
-                None => self.frame(desk, agent, case.code.slots, &e.payload)?,
+                None => desk.event_frame(agent, case.code.slots, &e.payload)?,
             };
             let mut turn = Turn::new(desk, &program, &newest, Some(who));
             let bytes = e.frame.as_ref().map_or(0, String::len);

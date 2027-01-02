@@ -35,22 +35,19 @@ impl Engine {
         let texts = open.iter().any(|q| any_text(&q.shape));
         match (fits.next(), fits.next(), texts) {
             (Some(q), None, false) => self.take_plain(e, text, q),
-            _ => self.ask_which(e, text, &open.iter().collect::<Vec<_>>(), None),
+            _ => self.ask_which(e, text, &open.iter().collect::<Vec<_>>()),
         }
     }
 
     fn take_plain(&self, e: &Event, text: &str, q: &Asked) -> Res<()> {
-        match q.read_plain(text) {
-            Some(v) => self.take_answer(e, text, q, v),
-            None => self.take_unclear(e, text, q),
-        }
+        self.take_answer(e, q, q.read_plain(text).as_ref())
     }
 
     /// The message before the list is the answer, if it can be one. Otherwise the next is.
     fn take_picked(&self, e: &Event, text: &str, q: &Asked, one: &Listed) -> Res<()> {
         let before = self.write("a picked question", |desk| desk.heard_before(one))?;
         match before.and_then(|before| q.read_plain(&before)) {
-            Some(v) => self.take_answer(e, text, q, v),
+            Some(v) => self.take_answer(e, q, Some(&v)),
             None => self.send_words(e, text, q, &q.text, "picked", |desk| {
                 desk.place_question(&e.sender, q.id, PICKED)
             }),

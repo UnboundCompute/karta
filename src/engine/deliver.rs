@@ -37,14 +37,14 @@ impl Engine {
             for (place, on) in ons.iter().enumerate().filter(|(_, o)| o.event == e.kind) {
                 let found = || -> Result<Option<String>, Fault> {
                     let mut turn = Turn::new(desk, &program, &newest, Some(who));
-                    let mut frame = self.frame(desk, agent, on.cond.slots, &e.payload)?;
+                    let mut frame = desk.event_frame(agent, on.cond.slots, &e.payload)?;
                     if !turn.test(&on.cond, &mut frame)? {
                         return Ok(None);
                     }
                     let Some(key) = &on.key else {
                         return Ok(Some(on.name.clone()));
                     };
-                    let mut frame = self.frame(desk, agent, key.slots, &e.payload)?;
+                    let mut frame = desk.event_frame(agent, key.slots, &e.payload)?;
                     let key = turn.eval(key, &mut frame)?;
                     Ok(Some(format!("{}({})", on.name, key.show())))
                 };

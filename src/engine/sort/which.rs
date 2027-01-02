@@ -3,11 +3,10 @@
 
 use super::super::events::Event;
 use super::super::{Engine, Res};
-use super::offer::handled;
+use super::handled;
 use crate::ai::{Shape, heard};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
-use crate::value::Value;
 use crate::work::{Asked, Desk};
 
 /// Would a bare word like "yes" or "2" answer more than one of these. Then nothing in the
@@ -23,23 +22,15 @@ impl Engine {
         e: &Event,
         text: &str,
         asked: &[&Asked],
-        words: Option<&Value>,
     ) -> Res<()> {
         // The next message is read with the chat of this agent.
         let own = asked.iter().find(|q| Some(q.agent) == e.agent);
         let Some(q) = own.or(asked.first()) else {
             return self.belongs_nowhere(e);
         };
-        let words = match words {
-            Some(Value::Text(words)) if !q.exact && !words.trim().is_empty() => words.to_string(),
-            _ => {
-                let words = list(asked);
-                return self.send_words(e, text, q, &words, "unsure", |desk| {
-                    desk.list_questions(&e.sender, e.seq, asked)
-                });
-            }
-        };
-        self.send_words(e, text, q, &words, "unsure", |_| Ok(()))
+        self.send_words(e, text, q, &list(asked), "unsure", |desk| {
+            desk.list_questions(&e.sender, e.seq, asked)
+        })
     }
 
     /// Sends words in the way of this question. `sent` runs if no rule has blocked them.

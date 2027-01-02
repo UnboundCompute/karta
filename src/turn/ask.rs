@@ -1,9 +1,12 @@
 //! What a turn asks the AI for.
 
+use rusqlite::params;
+
 use super::{Frame, Res, Turn, Who, error};
 use crate::adapters::{Attached, ToolInfo};
 use crate::ai::{self, Asker, History, Question, Shape};
 use crate::gate;
+use crate::moves::Message;
 use crate::program::{Ask, FIRST_SLOT};
 use crate::value::Value;
 
@@ -40,6 +43,11 @@ impl Turn<'_> {
             }
             Some(Value::Variant(name, text)) if name == "Answer" => {
                 args[1] = text.as_deref().cloned().unwrap_or(Value::Unit);
+            }
+            // A `reply` did all there was to do with moves.
+            Some(Value::Variant(name, _)) if name == ai::NOTHING => {
+                f.push(Value::Unit);
+                return Ok(Written::Nothing);
             }
             Some(other @ Value::Variant(..)) => {
                 let why = format!(
@@ -157,11 +165,36 @@ impl Turn<'_> {
                 });
             }
         }
+        if let Some(m) = self.looped(f)? {
+            let moves = self.desk.offer(&m)?;
+            if !moves.is_empty() || !self.desk.questions_for(&m)?.is_empty() {
+                let keeper = self.secret_keeper().unwrap_or(-m.event);
+                question.offer(moves, self.desk.open_now(&m, keeper)?);
+            }
+        }
         if ask.stream {
             f.push(Value::Stream(Box::new(question)));
             return Ok(None);
         }
         self.ask(&question).map(Some)
+    }
+
+    /// The message, if this code is a `reply` itself and not a tool that it runs. Only there
+    /// the AI can make moves.
+    fn looped(&self, f: &Frame) -> Res<Option<Message>> {
+        let who = self.who()?;
+        let (Some(work), Some(event), true) = (who.work, who.event, f.callers.is_empty()) else {
+            return Ok(None);
+        };
+        let is_reply: bool = self
+            .desk
+            .tx
+            .prepare_cached("SELECT is_on AND base = 'reply' FROM karta_work WHERE id = ?1")?
+            .query_row([work], |r| r.get(0))?;
+        match is_reply {
+            true => Ok(self.desk.message(event, who.agent)?),
+            false => Ok(None),
+        }
     }
 
     /// The tools of these servers that a rule forbids whatever their inputs are. Only a rule
@@ -211,9 +244,18 @@ impl Turn<'_> {
             )?;
             // An agent waits for the whole answer.
             let shown = why.is_none() && !self.desk.is_agent(name);
+            // A text that comes with moves waits until they are made.
+            let shown = shown && question.moves.is_empty();
             question.live = shown.then(|| name.clone());
         }
-        self.ask(&question)
+        let think = self.ask(&question)?;
+        if !question.moves.is_empty() {
+            self.desk
+                .tx
+                .prepare_cached("UPDATE karta_events SET think = ?2 WHERE seq = ?1")?
+                .execute(params![who.event, think])?;
+        }
+        Ok(think)
     }
 
     /// The chat with the person whose message started this work.
@@ -238,7 +280,10 @@ impl Turn<'_> {
                 "The chat before this message:\n{text}"
             )));
         }
-        all.extend(self.still_open(f, person)?);
+        // The moves of a `reply` come with a note of their own.
+        if self.looped(f)?.is_none_or(|m| m.is_told) {
+            all.extend(self.still_open(f, person)?);
+        }
         Ok(Value::Context(all))
     }
 

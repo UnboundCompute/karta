@@ -175,6 +175,7 @@ impl Desk<'_> {
         if let Some((outer, person)) = outer {
             self.put_inside(flow, outer, person)?;
         }
+        self.use_flow(flow)?;
         let mut frame = Frame::of_flow(flow, unjson(&key)?, unjson(&start)?, unjson(&payload)?);
         frame.outer = outer.map(|o| o.0);
         // Each has a name of its own, so no flow waits for another.

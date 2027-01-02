@@ -10,6 +10,9 @@ use crate::work::Desk;
 
 type Res<T> = Result<T, EngineError>;
 
+/// The result of a call in which the AI did what there was to do and wrote no text.
+pub const NOTHING: &str = "Nothing";
+
 pub const SCHEMA: &str = "
 -- What happened in an AI call since its question: calls of tools, their results, and answers
 -- of the wrong form.
@@ -21,7 +24,9 @@ CREATE TABLE IF NOT EXISTS karta_calls (
   -- the ID that the service gave the call
   call TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL,
   -- asked, running, done or failed, and given once the AI has the result
-  state TEXT NOT NULL, result TEXT);
+  state TEXT NOT NULL, result TEXT,
+  -- is it a move, and was it accepted so that the AI need not hear of it
+  is_move INTEGER NOT NULL DEFAULT 0, is_quiet INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS karta_calls_think ON karta_calls(think, id);
 CREATE TABLE IF NOT EXISTS karta_chat (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent INTEGER NOT NULL, person TEXT NOT NULL,
@@ -111,7 +116,7 @@ impl Desk<'_> {
             )?
             .query_row([think], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         // The program may pass over a bad result in silence, so there is always a trace.
-        if !matches!(&value, Value::Variant(name, _) if name == "Answer") {
+        if !matches!(&value, Value::Variant(name, _) if name == "Answer" || name == NOTHING) {
             self.log(agent, &format!("An AI call {}", self.ending(&value)))?;
         }
         match (work, frame) {
