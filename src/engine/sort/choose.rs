@@ -36,8 +36,9 @@ const UNSURE: &str = "If the message could answer more than one open question an
 
 const PLACES: &str = "In `belongs`, choose the one place where the message clearly fits by what it \
     means. Take something new only if the person really wants or says what stands there. If it is about \
-    an open case, choose that case, or a part of it if one fits, and not a new one of the same kind. If \
-    it answers an open question, or if nothing fits or you are not sure, give `nowhere`.";
+    the very thing an open case is about, choose that case, or a part of it if one fits. If it asks the \
+    same for another thing, such as a second order, choose the new case, also if one of the same kind is \
+    open. If it answers an open question, or if nothing fits or you are not sure, give `nowhere`.";
 
 /// The kinds that an answer to a question could be taken for, such as a plain "no", have names
 /// that nobody answers with.
