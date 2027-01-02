@@ -47,6 +47,8 @@ pub(super) trait Dialect: Send {
     /// Goes before the values of a new record whose id is given.
     fn given_id(&self) -> &'static str;
     fn read(&self, column: &str, kind: &str, ty: &Type) -> String;
+    /// Reads a column to compare it with what `compare` gives.
+    fn test(&self, column: &str, kind: &str, ty: &Type) -> String;
     fn write(&self, kind: &str, ty: &Type, n: usize) -> String;
     fn compare(&self, kind: &str, ty: &Type, n: usize) -> String;
     /// Begins a transaction that will write.
@@ -287,6 +289,12 @@ impl Link {
         let kind = self.kind(table, column)?;
         let quoted = super::super::names::quote(column);
         Ok(self.dialect.read(&quoted, &kind, ty))
+    }
+
+    pub fn test(&mut self, table: &str, column: &str, ty: &Type) -> Out<String> {
+        let kind = self.kind(table, column)?;
+        let quoted = super::super::names::quote(column);
+        Ok(self.dialect.test(&quoted, &kind, ty))
     }
 
     pub fn compare(&mut self, table: &str, column: &str, ty: &Type, n: usize) -> Out<String> {

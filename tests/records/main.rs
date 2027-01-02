@@ -2,6 +2,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod decimals;
 mod mistakes;
 mod outside;
 mod people;

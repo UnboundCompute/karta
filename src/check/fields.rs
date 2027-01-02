@@ -1,13 +1,13 @@
 //! The fields of a `data`, and what its other lines say about them.
 
+use super::widen::plain_value;
 use super::{Checker, Place, Var};
 use crate::ast;
 use crate::ast::*;
-use crate::parser::unit_ms;
 use crate::program::*;
 use crate::records::cells::{inner, is_single};
 use crate::records::names;
-use crate::value::{Type, Value};
+use crate::value::Type;
 
 impl Checker<'_> {
     pub(super) fn field_names(&mut self, table: usize, d: &ast::Data) {
@@ -66,7 +66,7 @@ impl Checker<'_> {
                 self.wrong_hint(
                     f.ty.name.span,
                     format!("A table that Karta did not make cannot hold {}", ty.show()),
-                    "Use a Text, Int, Bool, Time, Duration, Id, Person or a record, and `?` if it may be empty",
+                    "Use a Text, Int, Decimal, Bool, Time, Duration, Id, Person or a record, and `?` if it may be empty",
                 );
             }
             self.data[table].more.fields.push(FieldMore {
@@ -152,23 +152,22 @@ impl Checker<'_> {
         self.begin(Place::Condition);
         let before = self.errors.len();
         self.field_value(e, ty, "The default");
-        self.finish();
+        let code = self.finish();
         if self.errors.len() > before {
             return None;
         }
         if matches!(&e.kind, ExprKind::Name(n) if n == "now") {
             return Some(Preset::Now);
         }
-        let Some(v) = constant(e) else {
+        let v = plain_value(&code);
+        if v.is_none() {
             self.wrong_hint(
                 e.span,
                 "A default must be a plain value",
-                "Write a text, a number, true, false, None, a length of time, a list of those, or `now`",
+                "Write a text, a number, true, false, None, a length of time, a value of a type, a list of those, or `now`",
             );
-            return None;
-        };
-        let open = matches!(ty, Type::Option(_)) && !matches!(&v, Value::Variant(..));
-        Some(Preset::Value(if open { Value::some(v) } else { v }))
+        }
+        v.map(Preset::Value)
     }
 }
 
@@ -186,30 +185,4 @@ fn is_people(ty: &Type) -> bool {
         Type::Option(t) | Type::List(t) => is_people(t),
         _ => false,
     }
-}
-
-fn constant(e: &Expr) -> Option<Value> {
-    Some(match &e.kind {
-        ExprKind::Int(n) => Value::Int(*n),
-        ExprKind::Bool(b) => Value::Bool(*b),
-        ExprKind::Text(parts) => match parts.as_slice() {
-            [] => Value::text(""),
-            [Piece::Plain(s)] => Value::text(s.clone()),
-            _ => return None,
-        },
-        ExprKind::Name(n) if n == "None" => Value::none(),
-        ExprKind::List(items) => {
-            Value::List(items.iter().map(constant).collect::<Option<Vec<_>>>()?)
-        }
-        ExprKind::Neg(x) => match constant(x)? {
-            Value::Int(n) => Value::Int(n.checked_neg()?),
-            Value::Duration(n) => Value::Duration(n.checked_neg()?),
-            _ => return None,
-        },
-        ExprKind::Field(of, unit) => match constant(of)? {
-            Value::Int(n) => Value::Duration(n.checked_mul(unit_ms(&unit.text)?)?),
-            _ => return None,
-        },
-        _ => return None,
-    })
 }

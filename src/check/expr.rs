@@ -11,10 +11,8 @@ use crate::value::{Type, Value};
 
 impl Checker<'_> {
     pub(super) fn want(&mut self, e: &Expr, ty: &Type, what: &str) {
-        let t = self.expr(e);
-        if (&t, ty) == (&Type::Int, &Type::Decimal) {
-            self.op(Op::Method("to_decimal".into(), 0));
-        } else if !t.fits(ty) {
+        let t = self.expr_as(e, ty);
+        if !t.fits(ty) {
             self.wrong(e.span, format!("{what} must be {}, not {}", a(ty), a(&t)));
         }
     }
@@ -136,19 +134,7 @@ impl Checker<'_> {
                 if secret { Type::Secret } else { Type::Text }
             }
             ExprKind::Name(n) => self.name(n, e.span),
-            ExprKind::List(items) => {
-                let mut ty = Type::Any;
-                for i in items {
-                    let t = self.value(i);
-                    if t.fits(&ty) {
-                        ty = ty.join(t);
-                    } else {
-                        self.wrong(i.span, format!("This list holds {}, not {}", a(&ty), a(&t)));
-                    }
-                }
-                self.op(Op::List(items.len()));
-                Type::list(ty)
-            }
+            ExprKind::List(items) => self.list(items),
             ExprKind::Record(fields) => {
                 self.unique(fields.iter().map(|(n, _)| n));
                 let types = fields

@@ -140,7 +140,7 @@ fn indexes(conn: &Connection, def: &DataDef) -> Res<()> {
     }
     let key = def.key.map(|k| vec![k]);
     for fields in key.iter().chain(&def.more.unique) {
-        let columns = fields.iter().map(|i| quote(&def.column(*i)));
+        let columns = fields.iter().map(|i| same_when_equal(def, *i));
         let columns: Vec<String> = mine.iter().cloned().chain(columns).collect();
         // An empty value of these is written out, and would count as one that is there twice.
         let single = fields.iter().all(|i| is_single(inner(&def.fields[*i].1).0));
@@ -158,6 +158,24 @@ fn indexes(conn: &Connection, def: &DataDef) -> Res<()> {
         made?;
     }
     Ok(())
+}
+
+/// What an index has of a field. 3.0 and 3 are the same number, so the zeros at the end of a
+/// number do not go into it.
+fn same_when_equal(def: &DataDef, field: usize) -> String {
+    let column = quote(&def.column(field));
+    match inner(&def.fields[field].1).0 {
+        Type::Decimal => format!(
+            "(CASE WHEN instr({column}, '.') THEN rtrim(rtrim({column}, '0'), '.') ELSE {column} END)"
+        ),
+        _ => column,
+    }
+}
+
+/// Fills the table of a `data` again in the form that its columns have today.
+pub(super) fn renew(conn: &Connection, def: &DataDef) -> Res<()> {
+    rebuild(conn, def, def, 0)?;
+    indexes(conn, def)
 }
 
 /// Where the values of a field come from.

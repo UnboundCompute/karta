@@ -20,7 +20,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", 
 webpki-roots = "1"
 # Time zones, for `every day at`. Brings the list of zones along, as not every system has one.
 jiff = { version = "1.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "collation"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
 saphyr-parser = "0.5.0"
 serde = { version = "1", features = ["derive"] }

@@ -103,7 +103,7 @@ impl Table<'_> {
                 let ty = &self.def.fields[i].1;
                 still.push_str(&format!(
                     " AND {} {} {}",
-                    self.reads(&column, ty)?,
+                    self.tests(&column, ty)?,
                     self.db.same(),
                     self.compares(&column, ty, args.len())?
                 ));

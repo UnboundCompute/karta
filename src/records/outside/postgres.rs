@@ -223,6 +223,7 @@ impl Dialect for Sql {
                 format!("floor(extract(epoch FROM {c}) * 1000)::bigint")
             }
             Type::Bool if kind == "boolean" => format!("{c}::int::bigint"),
+            Type::Decimal if kind == "money" => format!("{c}::numeric::text"),
             Type::Data(_) if !is_int(kind) => format!("{c}::text"),
             Type::Int | Type::Duration | Type::Time | Type::Bool | Type::Data(_) => {
                 if is_int(kind) {
@@ -233,6 +234,13 @@ impl Dialect for Sql {
                 }
             }
             _ => format!("{c}::text"),
+        }
+    }
+
+    fn test(&self, c: &str, kind: &str, ty: &Type) -> String {
+        match ty {
+            Type::Decimal => format!("({})::numeric", self.read(c, kind, ty)),
+            _ => self.read(c, kind, ty),
         }
     }
 
@@ -254,6 +262,7 @@ impl Dialect for Sql {
         match ty {
             Type::Int | Type::Duration | Type::Time | Type::Bool => format!("${n}::text::bigint"),
             Type::Data(_) if is_int(kind) => format!("${n}::text::bigint"),
+            Type::Decimal => format!("${n}::text::numeric"),
             _ => format!("${n}::text"),
         }
     }

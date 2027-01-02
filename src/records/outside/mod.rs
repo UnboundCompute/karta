@@ -315,6 +315,10 @@ impl Db for Away<'_> {
         self.call(|l| l.read(table, column, ty))
     }
 
+    fn test(&self, table: &str, column: &str, ty: &Type) -> Res<String> {
+        self.call(|l| l.test(table, column, ty))
+    }
+
     fn write(&self, table: &str, column: &str, ty: &Type, n: usize) -> Res<String> {
         self.call(|l| l.write(table, column, ty, n))
     }

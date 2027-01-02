@@ -38,6 +38,7 @@ mod types;
 mod uses;
 mod whenever;
 mod whole;
+mod widen;
 mod within;
 mod words;
 
