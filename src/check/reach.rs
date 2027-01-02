@@ -298,9 +298,13 @@ impl Checker<'_> {
                         names: vec!["id".into()],
                     });
                 }
+                (Some(arg), None) if matches!(t, Type::Data(_)) => self.record_by_id(arg, n, t),
                 (Some(arg), None) => self.want(&arg.value, t, &format!("The field `{n}`")),
                 (Some(_), Some(again)) => {
                     self.wrong(again.value.span, format!("The field `{n}` is given twice"));
+                }
+                (None, _) if matches!(t, Type::Option(_)) => {
+                    self.op(Op::Const(Value::none()));
                 }
                 (None, _) => {
                     self.wrong(span, format!("The field `{n}` of `{event}` is missing"));
@@ -309,6 +313,29 @@ impl Checker<'_> {
         }
         self.op(Op::Record(fields.iter().map(|(n, _)| n.clone()).collect()));
         ty
+    }
+
+    /// A service knows a record by its id. Whether it is there shows once it is read.
+    fn record_by_id(&mut self, arg: &Arg, field: &str, ty: &Type) {
+        let got = self.expr(&arg.value);
+        let Some(def) = self.data.iter().find(|d| Type::Data(d.name.clone()) == *ty) else {
+            return;
+        };
+        let (name, id) = (def.name.clone(), def.always("id").unwrap_or(Type::Int));
+        if !got.fits(&id) && got != Type::Id {
+            let why = format!(
+                "The field `{field}` needs the id of {}, not {}",
+                a(ty),
+                a(&got)
+            );
+            self.wrong(arg.value.span, why);
+        }
+        self.op(Op::Const(Value::Text(name)));
+        self.op(Op::Const(Value::Bool(id == Type::Text)));
+        self.op(Op::Reach {
+            what: "record".into(),
+            names: ["id", "data", "text"].map(String::from).to_vec(),
+        });
     }
 
     /// The fields of a JSON value.

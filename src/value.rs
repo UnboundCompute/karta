@@ -55,6 +55,17 @@ pub enum RowId {
     Text(String),
 }
 
+impl RowId {
+    /// An id as a service gave it. Most tables count their records with whole numbers.
+    pub fn from_outside(id: &str, whole: bool) -> Option<RowId> {
+        let id = id.trim();
+        if whole {
+            return id.parse().ok().map(RowId::Int);
+        }
+        (!id.is_empty()).then(|| RowId::Text(id.into()))
+    }
+}
+
 impl std::fmt::Display for RowId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -4,6 +4,7 @@
 mod common;
 mod crash;
 mod groups;
+mod hook_records;
 mod hooks;
 mod page;
 mod people;

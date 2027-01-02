@@ -35,7 +35,11 @@ impl<'a> Turn<'a> {
             Some(event) => self
                 .desk
                 .tx
-                .prepare_cached("SELECT sender FROM karta_events WHERE seq = ?1")?
+                // A service is no person. Its events have come with a signature instead.
+                .prepare_cached(
+                    "SELECT CASE WHEN kind <> 'Message' AND sender LIKE 'the webhook /%' THEN ''
+                       ELSE sender END FROM karta_events WHERE seq = ?1",
+                )?
                 .query_row([event], |r| r.get(0))
                 .optional()?,
             None => None,

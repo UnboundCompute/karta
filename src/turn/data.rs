@@ -9,7 +9,7 @@ use crate::records::book::{ANYONE, Book, gone};
 use crate::records::log::{self, By};
 use crate::records::table::{Row, Which};
 use crate::store::json;
-use crate::value::{RowId, Value};
+use crate::value::{RowId, Type, Value};
 
 /// More than a turn could look at, so nothing is lost by not reading on.
 const MANY: usize = 250_000;
@@ -206,7 +206,15 @@ impl<'a> Turn<'a> {
             RowOp::ById => {
                 let id = match f.pop()? {
                     Value::Int(n) => RowId::Int(n),
-                    Value::Text(s) | Value::Id(s) | Value::Person(s) => RowId::Text(s),
+                    Value::Id(s) => {
+                        let whole = def.always("id") == Some(Type::Int);
+                        let Some(id) = RowId::from_outside(&s, whole) else {
+                            f.push(Value::none());
+                            return Ok(());
+                        };
+                        id
+                    }
+                    Value::Text(s) | Value::Person(s) => RowId::Text(s),
                     _ => return error("This is no id"),
                 };
                 let owner = self.owner(def)?;

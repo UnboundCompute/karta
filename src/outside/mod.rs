@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::program::Program;
-use crate::value::Value;
+use crate::value::{RowId, Value};
 use mcp::Servers;
 
 /// The inputs of a call, each with its name.
@@ -115,6 +115,15 @@ impl Hands {
         }
         if what == "person" {
             return Ok(person(&args.text("id")));
+        }
+        if what == "record" {
+            let (id, data) = (args.text("id"), args.text("data"));
+            let whole = args.take("text") != Some(Value::Bool(true));
+            let id = RowId::from_outside(&id, whole);
+            return match id {
+                Some(id) => Ok(Value::Ref(data, id)),
+                None => Err("The id of a record must be a whole number here".into()),
+            };
         }
         let (reply, changes) = match what.split_once('.') {
             _ if left.is_zero() => (Reply::Failed(LATE.into()), false),
