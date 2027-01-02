@@ -173,13 +173,16 @@ function bubble(key, m, note) {
   let li = shown.get(key);
   if (!li) {
     li = element("li", "message");
-    li.append(element("span", "hidden"), element("span", "text", m.text), element("span", "meta"));
+    li.append(element("span", "hidden"), element("span", "meta"));
+    li.children[0].after(...quoteOf(m), element("span", "text", m.text));
     shown.set(key, li);
   }
   li.className = `message${m.mine ? " mine" : ""}${m.failed ? " failed" : ""}`;
   li.children[0].textContent = m.mine ? "You: " : "Agent: ";
   const meta = note ?? clock.format(m.at);
-  if (li.children[2].textContent !== meta) li.children[2].textContent = meta;
+  const place = li.querySelector(".meta");
+  if (place.textContent !== meta) place.textContent = meta;
+  drawButtons(li, m);
   return li;
 }
 
@@ -259,6 +262,7 @@ async function choose(id, byHand) {
     more = false;
     loaded = false;
     shown.clear();
+    clearFlows();
     $("messages").replaceChildren();
     $("messages").setAttribute("aria-live", "off");
     $("text").value = drafts[id] ?? "";
@@ -358,6 +362,7 @@ async function round() {
     }
     // A message that has just arrived may be the whole of what was shown.
     drawLive(fresh.some((m) => !m.mine) ? "" : answer.live ?? "");
+    drawFlows(answer.flows ?? [], answer.asks ?? []);
   } else if (id !== chosen) {
     drawLive("");
   }
@@ -395,7 +400,7 @@ async function flush() {
   try {
     for (let m; (m = outbox.find((o) => !o.sent)); ) {
       try {
-        await call("/api/send", { person: m.person, client: m.client, text: m.text });
+        await call("/api/send", { person: m.person, client: m.client, text: m.text, about: m.about });
       } catch (e) {
         if (!(e instanceof Refused) || e.status >= 500 || e.status === 403 || e.status === 408) break;
         // karta will never take it. The words go back into the box and are not lost.
@@ -433,19 +438,26 @@ function grow() {
   box.style.height = `${Math.min(box.scrollHeight + 2, 180)}px`;
 }
 
+// Puts words in the outbox, with the message that they quote.
+function post(text, about) {
+  const quote = about?.text.slice(0, 120);
+  outbox.push({ person: chosen, client: crypto.randomUUID(), text, about: about?.seq, quote, at: Date.now() });
+  kept.set("outbox", outbox);
+  drawMessages();
+  toEnd();
+  flush();
+}
+
 $("write").addEventListener("submit", (e) => {
   e.preventDefault();
   const text = $("text").value;
   if (!text.trim() || chosen === null) return;
-  outbox.push({ person: chosen, client: crypto.randomUUID(), text, at: Date.now() });
-  kept.set("outbox", outbox);
+  post(text, messages.find((m) => m.seq === quoting));
+  stopQuote();
   $("text").value = "";
   $("write-error").textContent = "";
   saveDraft();
   grow();
-  drawMessages();
-  toEnd();
-  flush();
 });
 
 $("text").addEventListener("keydown", (e) => {

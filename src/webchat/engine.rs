@@ -7,19 +7,23 @@ use rusqlite::{Row, params};
 use super::group::GROUP;
 use super::names::clean_name;
 use super::{No, Res, WebChat, enter};
-use crate::adapters::{Chat, Clock, Incoming, SendRequest, SendResult, SystemClock, lock};
+use crate::adapters::{
+    Chat, Clock, Happened, Incoming, SendRequest, SendResult, SystemClock, lock,
+};
 use crate::engine::Handle;
+use crate::value::Value;
+use crate::work::QUOTES;
 
 impl WebChat {
     /// Gives typed messages to the engine in their order, until `close` is called or the
     /// engine has stopped. Only one thread may do this, or the order is lost.
     pub fn hand_over(&self, engine: &Handle) -> Res<()> {
         loop {
-            let next: Vec<Incoming> = lock(&self.reader)
+            let next: Vec<Happened> = lock(&self.reader)
                 .prepare_cached(&format!(
                     "{INCOMING} WHERE m.taken = 0 ORDER BY m.seq LIMIT ?1"
                 ))?
-                .query_map([GROUP], incoming)?
+                .query_map([GROUP], happened)?
                 .collect::<Result<_, _>>()?;
             if lock(&self.open).1 {
                 return Ok(());
@@ -66,7 +70,8 @@ impl WebChat {
 }
 
 const INCOMING: &str =
-    "SELECT m.event, p.name, m.text FROM karta_messages m JOIN karta_people p ON p.id = m.person";
+    "SELECT m.event, p.name, m.text, COALESCE(q.action, q.event) FROM karta_messages m
+     JOIN karta_people p ON p.id = m.person LEFT JOIN karta_messages q ON q.seq = m.about";
 
 fn incoming(r: &Row) -> Result<Incoming, rusqlite::Error> {
     Ok(Incoming {
@@ -74,6 +79,15 @@ fn incoming(r: &Row) -> Result<Incoming, rusqlite::Error> {
         from: r.get(1)?,
         text: r.get(2)?,
     })
+}
+
+/// With the message that it quotes, by the name that the engine knows it by.
+fn happened(r: &Row) -> Result<Happened, rusqlite::Error> {
+    let mut all = Happened::from(incoming(r)?);
+    if let (Some(id), Value::Record(fields)) = (r.get(3)?, &mut all.payload) {
+        fields.push((QUOTES.into(), Value::Id(id)));
+    }
+    Ok(all)
 }
 
 impl WebChat {

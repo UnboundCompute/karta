@@ -12,6 +12,7 @@ use crate::webchat::No;
 const PAGE: &str = include_str!("index.html");
 const STYLE: &str = include_str!("app.css");
 const SCRIPT: &str = include_str!("app.js");
+const FLOWS: &str = include_str!("flows.js");
 const ICON: &str = include_str!("icon.svg");
 
 const REPORTS: i64 = 50;
@@ -72,6 +73,7 @@ impl Site {
                 "/" => ("text/html", PAGE.replace("{{token}}", &self.token)),
                 "/app.css" => ("text/css", STYLE.into()),
                 "/app.js" => ("text/javascript", SCRIPT.into()),
+                "/flows.js" => ("text/javascript", FLOWS.into()),
                 "/icon.svg" => ("image/svg+xml", ICON.into()),
                 _ => return Err(refuse(404, "There is nothing here")),
             };
@@ -101,12 +103,16 @@ impl Site {
                 let before = r.number("before").unwrap_or(i64::MAX);
                 Ok(data(&json!(self.chat.before(person, before)?)))
             }
-            (false, "/api/send" | "/api/people" | "/api/seen") if r.method == "POST" => {
+            (false, "/api/send" | "/api/people" | "/api/seen" | "/api/flow")
+                if r.method == "POST" =>
+            {
                 self.change(r)
             }
-            (_, "/api/state" | "/api/messages" | "/api/send" | "/api/people" | "/api/seen") => {
-                Err(refuse(405, "Wrong method"))
-            }
+            (
+                _,
+                "/api/state" | "/api/messages" | "/api/send" | "/api/people" | "/api/seen"
+                | "/api/flow",
+            ) => Err(refuse(405, "Wrong method")),
             _ => Err(refuse(404, "There is nothing here")),
         }
     }
@@ -125,10 +131,17 @@ impl Site {
         let number = |name: &str| body[name].as_i64().ok_or_else(wrong);
         let result = match r.path.as_str() {
             "/api/send" => {
-                let seq = self
-                    .chat
-                    .accept(number("person")?, text("client")?, text("text")?)?;
+                let (person, client) = (number("person")?, text("client")?);
+                let about = match &body["about"] {
+                    Json::Null => None,
+                    _ => Some(number("about")?),
+                };
+                let seq = self.chat.reply(person, client, text("text")?, about)?;
                 json!({ "seq": seq })
+            }
+            "/api/flow" => {
+                self.change_flow(number("person")?, number("flow")?, text("change")?)?;
+                json!({})
             }
             "/api/people" => json!({ "id": self.chat.add_person(text("name")?)? }),
             _ => {
@@ -145,15 +158,15 @@ impl Site {
     /// page, and after a lost connection or a restart the next answer is right by itself.
     fn state(&self, r: &Request) -> Result<Answer, Answer> {
         let thinking = self.thinking()?;
-        let mut live = None;
-        let people: Vec<Json> = self
-            .chat
-            .people()?
+        let (mut live, mut open) = (None, None);
+        let all = self.chat.people()?;
+        let people: Vec<Json> = all
             .iter()
             .map(|p| {
                 // Before the messages are read, so that no message is missed.
                 if r.number("person") == Some(p.id) {
                     live = self.chat.live(&p.name);
+                    open = Some(p);
                 }
                 let mut person = json!(p);
                 person["thinking"] = thinking.contains(&p.name).into();
@@ -180,6 +193,9 @@ impl Site {
         if let (Some(person), Some(after)) = (r.number("person"), r.number("after")) {
             state["new"] = json!(self.chat.after(person, after)?);
             state["live"] = json!(live);
+            if let Some(p) = open {
+                (state["flows"], state["asks"]) = self.flows(p.id, &p.name)?;
+            }
         }
         Ok(data(&state))
     }

@@ -8,6 +8,7 @@
 <title>karta</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
+<script src="/flows.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -43,6 +44,10 @@
           <p id="role"></p>
         </div>
       </header>
+      <section id="flows" aria-label="What is going on" hidden>
+        <ul id="flow-list"></ul>
+        <p id="flow-error" class="error" role="alert"></p>
+      </section>
       <div id="scroll" tabindex="0" role="region" aria-label="Messages">
         <button id="older" type="button" hidden>Show older messages</button>
         <ol id="messages" role="log" aria-live="polite"></ol>
@@ -51,6 +56,10 @@
       </div>
       <button id="newest" type="button" hidden>New messages &#8595;</button>
       <form id="write" autocomplete="off">
+        <div id="quote" hidden>
+          <span id="quoted" class="quoted"></span>
+          <button id="stop-quote" type="button" aria-label="Do not quote">&#10005;</button>
+        </div>
         <label for="text" class="hidden">Message</label>
         <textarea id="text" rows="1" maxlength="8000" placeholder="Message" aria-describedby="keys write-error"></textarea>
         <button type="submit">Send</button>

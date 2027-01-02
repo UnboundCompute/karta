@@ -199,7 +199,7 @@ impl Turn<'_> {
     }
 
     pub(super) fn file(&mut self, path: &str, image: bool) -> Res<Value> {
-        match ai::read_file(&self.desk.settings, path, image) {
+        match ai::read_file(self.desk.settings, path, image) {
             Ok(file) => Ok(Value::File(ai::keep(self.desk.tx, file)?)),
             Err(why) => error(why),
         }

@@ -32,6 +32,7 @@ pub use asked::{Asked, Before};
 pub use control::{Change, entries, flows as all_flows, waiting_for};
 pub(crate) use control::{forget as forget_flows, forget_asked};
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
+pub(crate) use questions::QUOTES;
 pub use questions::SCHEMA as QUESTIONS;
 
 type Res<T> = Result<T, EngineError>;

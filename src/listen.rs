@@ -173,6 +173,7 @@ pub fn page(
         chat.clone(),
         db,
         about,
+        handle.door(),
         Hooks::new(program, &handle),
     )?;
     show_hooks(program, address.trim_end_matches('/'));

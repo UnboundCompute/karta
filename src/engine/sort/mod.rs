@@ -29,7 +29,7 @@ use crate::program::{Case, FIRST_SLOT, Plan, Program, Takes};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
-use crate::work::{Asked, Desk};
+use crate::work::{Asked, Desk, QUOTES};
 
 impl Engine {
     /// Looks if one case that can wait takes the message, without an AI. If it does, the
@@ -76,6 +76,18 @@ impl Engine {
 }
 
 impl Engine {
+    /// Does a message from the page quote an open question, and can it be read as the answer?
+    /// The person has then said what it belongs to, and no case is asked first.
+    pub(super) fn names_its_question(&self, e: &Event) -> Res<bool> {
+        let (Some(Value::Text(text)), Some(_)) = (e.payload.field("text"), e.payload.field(QUOTES))
+        else {
+            return Ok(false);
+        };
+        let open = self.write("the open questions", |desk| desk.open_questions(&e.sender))?;
+        let named = self.write("a quoted question", |desk| quoted(desk, e, &open))?;
+        Ok(e.target.is_none() && named.is_some_and(|q| q.read_plain(text).is_some()))
+    }
+
     /// The message fits no case that needs no AI. Looks what else it belongs to. Without an
     /// agent, it can only be the answer to a question.
     pub(super) fn sort(&self, e: &Event) -> Res<()> {
@@ -103,6 +115,11 @@ impl Engine {
             return self.belongs_nowhere(e);
         }
         let named = self.write("a quoted question", |desk| quoted(desk, e, &open))?;
+        if self.write("an old quote", |desk| {
+            desk.quotes_ended(&e.payload, &e.sender)
+        })? {
+            return self.belongs_nowhere(e);
+        }
         let about = match named {
             Some(q) => std::slice::from_ref(q),
             None => open.as_slice(),

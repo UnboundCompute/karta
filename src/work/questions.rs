@@ -8,6 +8,9 @@ use crate::store::{json, unjson};
 use crate::turn::Frame;
 use crate::value::Value;
 
+/// The field of a message that names the one it quotes. No code of a program can see it.
+pub(crate) const QUOTES: &str = "quotes";
+
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS karta_questions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent INTEGER NOT NULL, work INTEGER NOT NULL,
@@ -111,17 +114,43 @@ impl Desk<'_> {
         people(self.tx, question)
     }
 
-    /// What came back when the question was sent to this person.
+    /// What came back when the question was sent to this person. The own chat of karta gives
+    /// nothing back, and knows a message by the key of its action.
     pub(crate) fn sent_as(&self, question: i64, person: &str) -> Res<Option<Value>> {
-        let result: Option<Option<String>> = self
+        let found: Option<(Option<String>, String)> = self
             .tx
             .prepare_cached(
-                "SELECT a.result FROM karta_asked q JOIN karta_actions a ON a.id = q.action
+                "SELECT a.result, a.key FROM karta_asked q JOIN karta_actions a ON a.id = q.action
                  WHERE q.question = ?1 AND q.person = ?2",
             )?
-            .query_row(params![question, person], |r| r.get(0))
+            .query_row(params![question, person], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        result.flatten().map(|r| unjson(&r)).transpose()
+        let Some((result, key)) = found else {
+            return Ok(None);
+        };
+        Ok(Some(match result.map(|r| unjson(&r)).transpose()? {
+            Some(Value::Variant(_, Some(v))) if *v == Value::variant("Sent", None) => {
+                Value::Id(key)
+            }
+            Some(v) => v,
+            None => Value::Id(key),
+        }))
+    }
+
+    /// Does the message quote a question to this person that is not open any more? Then it
+    /// must not answer another one.
+    pub(crate) fn quotes_ended(&self, message: &Value, person: &str) -> Res<bool> {
+        let Some(Value::Id(key)) = message.field(QUOTES) else {
+            return Ok(false);
+        };
+        Ok(self
+            .tx
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM karta_actions a JOIN karta_asked s ON s.action = a.id
+                   JOIN karta_questions q ON q.id = s.question
+                   WHERE a.key = ?1 AND s.person = ?2 AND q.state <> 'open')",
+            )?
+            .query_row(params![key, person], |r| r.get(0))?)
     }
 
     pub(crate) fn save_question(&self, q: &Asked) -> Res<i64> {

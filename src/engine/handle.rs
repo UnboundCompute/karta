@@ -92,7 +92,7 @@ impl Handle {
     }
     /// The same for several, in their order. They can be saved together, so this is faster
     /// than one call for each.
-    pub fn events(&self, all: Vec<Incoming>) -> Res<Vec<bool>> {
+    pub fn events<E: Into<Happened>>(&self, all: Vec<E>) -> Res<Vec<bool>> {
         let gone = || EngineError::Other(GONE.into());
         let mut answers = Vec::new();
         for e in all {

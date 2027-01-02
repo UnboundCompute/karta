@@ -23,6 +23,7 @@
 //! is then closed, which leaves little to get wrong. `httparse` reads the first lines.
 
 mod answer;
+mod flows;
 mod hook;
 mod request;
 mod signature;
@@ -38,6 +39,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 
 use crate::adapters::lock;
+use crate::engine::Door;
 use crate::settings::Settings;
 use crate::store;
 use crate::webchat::WebChat;
@@ -58,7 +60,7 @@ Connection: close\r\n";
 
 /// Is this a path of the page itself?
 pub fn is_taken(path: &str) -> bool {
-    path.starts_with("/api/") || ["/app.css", "/app.js", "/icon.svg"].contains(&path)
+    path.starts_with("/api/") || ["/app.css", "/app.js", "/flows.js", "/icon.svg"].contains(&path)
 }
 
 /// What the page shows about the program.
@@ -75,6 +77,8 @@ pub struct Site {
     /// The file of the engine, only to read. So looking never holds up the engine.
     engine: Mutex<Connection>,
     about: About,
+    /// For what somebody does to a flow.
+    door: Door,
     token: String,
     /// The values of `Host` that mean this server.
     hosts: Vec<String>,
@@ -97,6 +101,7 @@ pub fn serve(
     chat: Arc<WebChat>,
     engine_file: &Path,
     about: About,
+    door: Door,
     hooks: Option<Hooks>,
 ) -> Result<String, String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -111,6 +116,7 @@ pub fn serve(
         chat,
         engine: Mutex::new(store::read_only(engine_file).map_err(|e| e.to_string())?),
         about,
+        door,
         token: hex(&random),
         hosts,
     };
