@@ -100,7 +100,7 @@ fn plain(value: Expr) -> Arg {
     Arg { name: None, value }
 }
 
-/// `on Message(m) { send(m.from, think<Stream<Text>>(Context(ROLE, CHAT, m.text), ...)) }`
+/// `on Message(m) { transaction off  send(m.from, think<Stream<Text>>(Context(ROLE, CHAT, m.text), ...)) }`
 fn answer(span: Span, tools: Vec<Arg>) -> On {
     let word = |text: &str| Name {
         text: text.into(),
@@ -137,10 +137,17 @@ fn answer(span: Span, tools: Vec<Arg>) -> On {
         policy: Policy::Queue,
         cleanup: None,
         body: Block {
-            stmts: vec![Stmt {
-                kind: StmtKind::Expr(send),
-                span,
-            }],
+            // Each tool is a transaction of its own, so what one has done stays.
+            stmts: vec![
+                Stmt {
+                    kind: StmtKind::TransactionOff,
+                    span,
+                },
+                Stmt {
+                    kind: StmtKind::Expr(send),
+                    span,
+                },
+            ],
             depth: 5 * NEST,
         },
         span,

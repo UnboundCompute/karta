@@ -28,7 +28,7 @@ impl<'a> Checker<'a> {
             if let Some(a) = &mut self.agent {
                 a.works.push((e.work.name.text.clone(), vec![row]));
             }
-            let mut work = self.work(&e.work);
+            let mut work = self.work(&e.work, true);
             let text = &self.source.text[e.work.name.span.start..e.work.name.span.end];
             work.name = text.split_whitespace().collect::<Vec<_>>().join(" ");
             super::time::name(&mut work.name, &def.works);

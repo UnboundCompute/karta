@@ -76,12 +76,32 @@ impl Desk<'_> {
                     }
                     match &w.data {
                         Some(_) => self.look_at_records(program, hash, &of, w, &mine)?,
-                        None => self.look(program, hash, &of, w, true)?,
+                        None => {
+                            let mut runs = false;
+                            for e in &mine {
+                                runs = runs || !self.put_back(e)?;
+                            }
+                            self.look(program, hash, &of, w, runs)?
+                        }
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Was this only the end of a `whenever` that failed, and whose changes were taken back?
+    /// That makes nothing become true: it would run and fail again without end.
+    fn put_back(&self, e: &Entry) -> Res<bool> {
+        let (Some(_), Some(work)) = (e.undoes, e.by.work) else {
+            return Ok(false);
+        };
+        let base: Option<String> = self
+            .tx
+            .prepare_cached("SELECT base FROM karta_work WHERE id = ?1")?
+            .query_row([work], |r| r.get(0))
+            .optional()?;
+        Ok(base.is_some_and(|b| b.starts_with("whenever ")))
     }
 
     /// Looks at everything again that is not about one record, after something that no change
@@ -236,9 +256,13 @@ impl Desk<'_> {
                 continue;
             }
             let last = changes.iter().rfind(|after| after.id == e.id);
-            let Some(new) = last.and_then(|l| l.new.as_ref()) else {
+            let Some(last) = last.filter(|l| l.new.is_some()) else {
                 continue;
             };
+            let Some(new) = &last.new else { continue };
+            if self.put_back(last)? {
+                continue;
+            }
             let row = |p: &Past| Row {
                 id: e.id.clone(),
                 version: p.version,

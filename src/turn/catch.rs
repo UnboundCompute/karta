@@ -39,6 +39,9 @@ impl Frame {
 
     /// The first change to take back if this work ends here, without going on.
     pub fn undo_from(&self) -> Option<i64> {
+        if self.whole {
+            return Some(0);
+        }
         let turn = self.open().map(|o| o.changes);
         turn.into_iter().chain(self.tried_from()).min()
     }
@@ -112,6 +115,16 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
+    /// What this work has changed since its change number `from` is final.
+    pub(super) fn settle_notes(&mut self, f: &mut Frame, from: i64) -> Res<()> {
+        self.notes.retain(|(n, _)| *n < from);
+        if f.noted {
+            self.desk.forget_from(self.who()?.owner(), from)?;
+        }
+        f.changes = from;
+        Ok(())
+    }
+
     /// Notes a change, so that it can be taken back. Saved only if the work pauses first.
     pub(super) fn changed(&mut self, f: &mut Frame, what: Undo) {
         self.notes.push((f.changes, what));
@@ -122,6 +135,7 @@ impl<'a> Turn<'a> {
     pub(super) fn still_kept(&self, f: &mut Frame, work: Option<i64>) -> Res<()> {
         if let Some(work) = work
             && f.flow.is_none()
+            && !f.whole
         {
             f.keep = f.keep && self.desk.belongs(work)?;
         }

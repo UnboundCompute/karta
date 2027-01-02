@@ -265,15 +265,17 @@ impl<'a> Turn<'a> {
                     inputs,
                 } => {
                     let args = f.pop_many(inputs.as_ref().map_or(2, Vec::len))?;
-                    let args = match inputs {
-                        Some(_) => args,
+                    let (args, live) = match inputs {
+                        Some(_) => (args, false),
                         None => match self.written(f, action, args, *read)? {
-                            Written::Now(args) => args,
+                            Written::Now(args) => (args, false),
+                            Written::Live(args) => (args, true),
                             Written::Ask(id) => return Ok(End::Think(id)),
                             Written::Nothing => continue,
                         },
                     };
-                    let (id, blocked) = self.act(f, action, inputs.as_deref(), args, *read)?;
+                    let (id, blocked) =
+                        self.act_in_order(f, action, inputs.as_deref(), args, *read, live)?;
                     self.changed(f, Undo::Act(id));
                     match (read, blocked) {
                         (false, _) => f.push(Value::Unit),
@@ -310,7 +312,11 @@ impl<'a> Turn<'a> {
                 }
                 Op::AskPerson(a) => return self.ask_person(f, a),
                 Op::Hear(h) => return self.hear(f, h),
-                Op::Wait => return Ok(End::Wait(Some(time(f.pop()?)?))),
+                Op::Wait => {
+                    let time = time(f.pop()?)?;
+                    self.let_go_all(f)?;
+                    return Ok(End::Wait(Some(time)));
+                }
                 Op::WaitEvent { event, cond, timed } => {
                     return self.wait_event(f, event, cond.as_ref(), *timed);
                 }

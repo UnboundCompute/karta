@@ -167,17 +167,19 @@ impl Checker<'_> {
     }
 
     pub(super) fn transaction_off(&mut self, span: Span) {
-        if self.flow.case.is_none() {
+        if self.flow.case.is_none() && self.flow.whole.is_none() {
             self.wrong_hint(
                 span,
-                "`transaction off` can only be used in a case",
-                "It stands at the top of a `case exact ...`, `case if ...` or `case \"...\"`",
+                "`transaction off` can only be used in a case, an `on`, a `whenever` or an `every`",
+                "It stands at the top of the block",
             );
         } else if self.scopes.len() > 2 {
             self.wrong(
                 span,
-                "`transaction off` is for the whole case. Write it at its top",
+                "`transaction off` is for the whole block. Write it at its top",
             );
+        } else if let Some(whole) = &mut self.flow.whole {
+            *whole = false;
         }
     }
 

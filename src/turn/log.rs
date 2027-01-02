@@ -124,8 +124,12 @@ impl Frame {
         }
     }
 
-    /// The flow that it belongs to.
-    pub(super) fn flow_id(&self) -> Option<i64> {
+    /// The flow that it belongs to, or other work, as a number below zero, for a block that is
+    /// a transaction. Messages wait for its end.
+    pub fn flow_id(&self) -> Option<i64> {
+        if self.tools_stay && self.is_called() {
+            return None;
+        }
         self.flow.as_ref().map(|l| l.flow).or(self.branch_of)
     }
 

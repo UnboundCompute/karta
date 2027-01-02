@@ -39,11 +39,17 @@ impl<'a> Turn<'a> {
             }
         };
         self.desk.add_wait(work, who.agent, event, cond)?;
-        // Nobody can do what it waits for without having been told.
+        self.let_go_all(f)?;
+        Ok(End::Wait(time))
+    }
+
+    /// Before it waits: nobody can do what it waits for without having been told, and it may
+    /// wait in a loop that never ends.
+    pub(super) fn let_go_all(&self, f: &Frame) -> Res<()> {
         if let Some(flow) = f.flow_id() {
             self.desk.let_go(flow, None)?;
         }
-        Ok(End::Wait(time))
+        Ok(())
     }
 }
 

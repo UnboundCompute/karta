@@ -125,7 +125,9 @@ impl<'a> Turn<'a> {
         let who = self.who()?;
         let moved = *end == End::Moved;
         let over = matches!(end, End::Done | End::Cancelled);
-        if moved || (f.may_go_back() && (!over || f.keep)) {
+        // Nothing can take back what such a block has done once it has come to its end.
+        let keeps = f.keep && !(f.whole && *end == End::Done);
+        if moved || (f.may_go_back() && (!over || keeps)) {
             self.write_notes(f)?;
         } else {
             self.notes.clear();

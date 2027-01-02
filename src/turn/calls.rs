@@ -103,6 +103,9 @@ impl<'a> Turn<'a> {
             f.now = caller;
         }
         if guard.is_some() {
+            if let Some(from) = guard.filter(|_| f.tools_stay) {
+                self.settle_notes(f, from)?;
+            }
             return Ok(Some(End::Given(Value::variant("Done", Some(v)))));
         }
         f.push(v);

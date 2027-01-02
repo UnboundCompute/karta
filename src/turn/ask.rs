@@ -10,6 +10,8 @@ use crate::value::Value;
 /// What became of a text that is to be sent.
 pub(super) enum Written {
     Now(Vec<Value>),
+    /// The same for a text that its reader has seen being written.
+    Live(Vec<Value>),
     /// The AI writes it first.
     Ask(i64),
     /// There is none, and the code goes on.
@@ -26,9 +28,12 @@ impl Turn<'_> {
         mut args: Vec<Value>,
         read: bool,
     ) -> Res<Written> {
+        let live = std::mem::take(&mut f.now.live);
         match args.get(1) {
             Some(Value::Stream(q)) => {
                 let id = self.ask_live(action, &args[0], q)?;
+                self.let_go_before(f, &args[0])?;
+                f.now.live = true;
                 f.push(args.swap_remove(0));
                 f.now.pc -= 1;
                 return Ok(Written::Ask(id));
@@ -51,7 +56,41 @@ impl Turn<'_> {
             }
             _ => {}
         }
-        Ok(Written::Now(args))
+        Ok(match live {
+            true => Written::Live(args),
+            false => Written::Now(args),
+        })
+    }
+
+    /// Asks for an action after the messages that it must not overtake. `live`: its reader has
+    /// seen it being written, so it does not wait.
+    pub(super) fn act_in_order(
+        &mut self,
+        f: &mut Frame,
+        action: &str,
+        names: Option<&[String]>,
+        args: Vec<Value>,
+        read: bool,
+        live: bool,
+    ) -> Res<(i64, Option<Value>)> {
+        let to = args.first().filter(|_| live || read && action == "send");
+        let to = to.cloned();
+        if let Some(to) = &to {
+            self.let_go_before(f, to)?;
+        }
+        let asked = self.act(f, action, names, args, read)?;
+        if let Some(to) = to.filter(|_| live) {
+            self.let_go_before(f, &to)?;
+        }
+        Ok(asked)
+    }
+
+    /// What this person should have seen before the next message goes out.
+    fn let_go_before(&self, f: &Frame, to: &Value) -> Res<()> {
+        if let (Some(work @ ..0), Value::Person(person)) = (f.flow_id(), to) {
+            self.desk.let_go(work, Some(person))?;
+        }
+        Ok(())
     }
 
     pub(super) fn think(&mut self, f: &mut Frame, parts: Vec<Value>) -> Res<i64> {

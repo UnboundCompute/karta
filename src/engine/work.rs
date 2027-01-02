@@ -111,7 +111,23 @@ impl Engine {
         };
         let bytes = frame.len();
         let mut frame = Frame::read(&frame)?;
-        frame.keep = kept || parent.is_some();
+        if frame.is_ending() {
+            return self.tell_next(
+                &FlowWork {
+                    id,
+                    agent,
+                    name,
+                    hash,
+                    frame: String::new(),
+                    event,
+                    flow: -id,
+                },
+                frame,
+            );
+        }
+        let whole = frame.whole;
+        frame.keep = kept || parent.is_some() || whole;
+        let earlier = whole && frame.has_changed();
         let open = frame.open().map(|o| o.turn);
         let undo = frame.undo_from();
         let result = self.write("a turn", |desk| -> Result<(), Fault> {
@@ -136,6 +152,9 @@ impl Engine {
                 turn.touched.push(name.clone());
                 return Ok(self.settle_all(desk, agent, turn.touched)?);
             }
+            if whole && end == End::Done && frame.has_changed() {
+                desk.let_go(-id, None)?;
+            }
             let frame = match end {
                 End::Cancelled | End::Done => None,
                 _ => Some(turn.save(&frame)?),
@@ -145,7 +164,11 @@ impl Engine {
                 desk.clean_up(id)?;
             }
             turn.touched.push(name.clone());
-            let touched = turn.touched;
+            let mut touched = turn.touched;
+            if whole && end == End::Cancelled {
+                touched.extend(desk.take_back_whole(agent, id)?);
+                self.tell_of_work(desk, agent, id)?;
+            }
             if let End::Given(result) = end {
                 desk.end_call(&newest, id, result)?;
             }
@@ -158,7 +181,10 @@ impl Engine {
                 let at = desk.place();
                 desk.close_questions(id, None)?;
                 if let Some(changes) = undo {
-                    let stopped = desk.take_back(agent, id, changes)?;
+                    let stopped = match whole {
+                        true => desk.take_back_whole(agent, id)?,
+                        false => desk.take_back(agent, id, changes)?,
+                    };
                     self.settle_all(desk, agent, stopped)?;
                 }
                 if parent.is_some() {
@@ -174,9 +200,19 @@ impl Engine {
                     )?
                     .execute([id])?;
                 desk.clean_up(id)?;
+                if whole {
+                    self.tell_of_work(desk, agent, id)?;
+                }
                 desk.settle(agent, &name)?;
                 let what = if cleanup { "cleanup of" } else { "work" };
-                desk.report(agent, &format!("The {what} `{name}` stopped: {why}{at}"))
+                let back = match earlier {
+                    true => ". What it had done was taken back",
+                    false => "",
+                };
+                desk.report(
+                    agent,
+                    &format!("The {what} `{name}` stopped: {why}{at}{back}"),
+                )
             }),
         }
     }

@@ -36,14 +36,14 @@ fn a_failing_case_is_tried_twice_and_keeps_the_event_from_the_ai() {
 }
 
 #[test]
-fn an_error_undoes_its_turn_and_ends_only_that_work() {
+fn an_error_undoes_its_block_and_ends_only_that_work() {
     let b = Bench::new(
         "bad-work",
         &agent(
             "  allow send(to, _) if to == person
   data Log(line: Text) writer Helper keep 7.days
   on Message(m) as reply {
-    Log.add(\"kept\")
+    Log.add(\"earlier\")
     let a = think<Text>(Context(m.text))?
     Log.add(\"undone\")
     send(person, \"never\")
@@ -54,8 +54,9 @@ fn an_error_undoes_its_turn_and_ends_only_that_work() {
     );
     b.tell("bad");
     assert_eq!(b.chat.attempts().len(), 0);
-    assert_eq!(b.rows("SELECT line FROM \"Helper.Log\""), ["kept"]);
+    assert_eq!(b.rows("SELECT line FROM \"Helper.Log\""), [""; 0]);
     assert!(b.reports()[0].contains("The work `reply` stopped"));
+    assert!(b.reports()[0].ends_with("What it had done was taken back"));
     b.tell("good");
     assert_eq!(b.texts(), ["never", "answer to: good"]);
 }

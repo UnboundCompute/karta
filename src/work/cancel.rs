@@ -3,21 +3,32 @@
 use rusqlite::{OptionalExtension, Params, params};
 
 use super::{ACTIVE, ActionRow, Desk, Res, Spare, action_row};
+use crate::store::json;
 use crate::turn::Frame;
 
 impl Desk<'_> {
     /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
     /// its name. Gives the names of other work that was stopped with it, to be settled too.
     pub fn cancel_work(&self, id: i64, spare: Spare) -> Res<Vec<String>> {
+        let paused = self.paused(id)?;
+        // Code that cancels others leaves one alone that only tells people of its end.
+        let ending = paused.as_ref().is_some_and(|(_, f)| f.is_ending());
+        if ending && spare.turn.is_some() {
+            return Ok(Vec::new());
+        }
         self.close_questions(id, None)?;
         let mut names = self.stop_flow(id)?;
-        let undo = if spare.running == Some(id) {
-            None
-        } else {
-            self.undo_from(id)?
-        };
-        if let Some((agent, from)) = undo {
-            names.extend(self.take_back(agent, id, from)?);
+        let mut telling = Vec::new();
+        if let Some((agent, frame)) = paused.filter(|_| spare.running != Some(id)) {
+            if frame.whole {
+                names.extend(self.take_back_whole(agent, id)?);
+                // A newer event or a deleted person needs no word about it.
+                if spare.turn.is_some() {
+                    telling = self.told(-id)?;
+                }
+            } else if let Some(from) = frame.undo_from() {
+                names.extend(self.take_back(agent, id, from)?);
+            }
         }
         // Those of an open `try` are stopped already.
         let children: Vec<i64> = self
@@ -36,7 +47,7 @@ impl Desk<'_> {
             .prepare_cached("SELECT frame IS NOT NULL FROM karta_work WHERE id = ?1")?
             .query_row([id], |r| r.get(0))
             .optional()?;
-        if begun == Some(true) {
+        if begun == Some(true) && !ending {
             self.clean_up(id)?;
         }
         // What it belongs to may still take back what it has done.
@@ -54,6 +65,12 @@ impl Desk<'_> {
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE work = ?1 AND state IN ('asked','held','kept','sending','recovering')";
         self.stop_actions(sql, [id], spare)?;
+        if !telling.is_empty() {
+            let frame = Frame::of_ending(id, telling);
+            self.tx
+                .prepare_cached("UPDATE karta_work SET state = 'woken', frame = ?2 WHERE id = ?1")?
+                .execute(params![id, json(&frame)])?;
+        }
         Ok(names)
     }
 
@@ -90,9 +107,8 @@ impl Desk<'_> {
         Ok(())
     }
 
-    /// The first change of paused work that an open `try` or an unfinished turn has made, with
-    /// the agent of the work.
-    fn undo_from(&self, id: i64) -> Res<Option<(i64, i64)>> {
+    /// Where paused work stands, with its agent.
+    fn paused(&self, id: i64) -> Res<Option<(i64, Frame)>> {
         let paused: Option<(i64, String)> = self
             .tx
             .prepare_cached(
@@ -100,10 +116,9 @@ impl Desk<'_> {
             )?
             .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let Some((agent, frame)) = paused else {
-            return Ok(None);
-        };
-        Ok(Frame::read(&frame)?.undo_from().map(|from| (agent, from)))
+        paused
+            .map(|(agent, frame)| Ok((agent, Frame::read(&frame)?)))
+            .transpose()
     }
 
     fn stop_actions(&self, sql: &str, of: impl Params, spare: Spare) -> Res<()> {

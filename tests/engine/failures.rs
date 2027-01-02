@@ -35,7 +35,7 @@ fn a_cancel_takes_back_an_open_try() {
     let b = Bench::new("try-cancelled", NOTES);
     b.tell("go");
     b.tell("stop");
-    assert_eq!(b.texts(), ["stopped 1"]);
+    assert_eq!(b.texts(), ["stopped 0"]);
     assert_eq!(b.rows("SELECT what FROM karta_undo").len(), 0);
 }
 

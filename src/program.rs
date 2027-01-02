@@ -207,6 +207,10 @@ pub struct On {
     /// Runs once the work has ended, in whatever way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup: Option<Code>,
+    /// What it has done is taken back if it does not come to its end. Missing in programs of
+    /// older versions, whose work goes on by the rule that it began with.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -217,6 +221,10 @@ pub struct Work {
     /// Runs once the work has ended, in whatever way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup: Option<Code>,
+    /// What it has done is taken back if it does not come to its end. Missing in programs of
+    /// older versions, whose work goes on by the rule that it began with.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 impl Program {

@@ -14,7 +14,7 @@ impl<'a> Checker<'a> {
     pub(super) fn timed(&mut self, w: &Whole<'a>, def: &mut AgentDef) {
         for (key, e) in &w.every {
             self.key_as(key);
-            let mut work = self.work(&e.work);
+            let mut work = self.work(&e.work, true);
             name(&mut work.name, &def.works);
             def.every.push(Every {
                 work: def.works.len(),

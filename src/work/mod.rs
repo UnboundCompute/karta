@@ -265,15 +265,16 @@ impl Desk<'_> {
             .tx
             .prepare_cached("SELECT kind, key, start FROM karta_agents WHERE id = ?1")?
             .query_row([agent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        let code = WorkRef {
+        let place = WorkRef {
             is_on: first.is_on,
             place: first.place,
-        }
-        .code(&program, &kind)?;
+        };
+        let code = place.code(&program, &kind)?;
         let mut frame = Frame::new(code.slots, unjson(&key)?, unjson(&start)?);
         for (i, v) in inputs.into_iter().enumerate() {
             frame.set(crate::program::FIRST_SLOT + i, v);
         }
+        place.begin(&program, &kind, first.id, &mut frame);
         self.tx
             .prepare_cached(
                 "UPDATE karta_work SET state = 'ready', turns = 0, frame = ?2, event = ?3 WHERE id = ?1",

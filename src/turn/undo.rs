@@ -62,6 +62,15 @@ impl Desk<'_> {
         Ok(taken.stopped)
     }
 
+    /// The same for all that a block has done that is a transaction by itself.
+    pub fn take_back_whole(&self, agent: i64, owner: i64) -> Res<Vec<String>> {
+        let taken = self.take_back_all(agent, owner)?;
+        for why in &taken.left {
+            self.report(agent, why)?;
+        }
+        Ok(taken.stopped)
+    }
+
     /// Takes back all that one owner has done over any number of turns, the last thing first:
     /// its records, the work it started, and its actions through their `undo`. The owner must
     /// have kept its notes, with `Frame::keep`.

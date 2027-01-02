@@ -32,6 +32,7 @@ mod trees;
 mod undone;
 mod unsorted;
 mod versions;
+mod whole;
 
 use karta::adapters::{Incoming, ModelResult};
 

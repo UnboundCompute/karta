@@ -1,0 +1,33 @@
+// What an `on` does is done as a whole or not at all. If no label can be had, the order, the
+// reserved goods and the payment are taken back, and the customer hears nothing of it.
+use chat { Message, send }
+
+action pay(what: Text) -> Text within 20.seconds keyed {
+  return http.post("https://pay.example/pay", json: { "what": what, "key": key })?.json["id"].text
+} undo { http.post("https://pay.example/back", json: { "what": what })? }
+
+action label(what: Text) -> Text within 20.seconds keyed {
+  return http.post("https://parcel.example/label", json: { "what": what, "key": key })?.json["id"].text
+}
+
+data Parcel { by: Person  what: Text  label: Text?  seen by by }
+
+agent Sender(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  allow send(to, _) if to == customer
+
+  on Message(m) as order {
+    let parcel = Parcel.add(by: customer, what: m.text)
+    send(customer, "We are packing {m.text}.")
+    pay(m.text)?
+    parcel.change(label: Some(label(m.text)?))
+  }
+
+  // Each parcel stands for itself here, so what is done stays when a later one fails.
+  every day at "18:00" {
+    transaction off
+    for p in Parcel.where(p => p.by == customer and p.label == None) {
+      p.change(label: Some(label(p.what)?))
+    }
+  }
+}

@@ -103,7 +103,7 @@ impl<'a> Checker<'a> {
         }
         for (key, w) in &w.works {
             self.key_as(key);
-            def.works.push(self.work(w));
+            def.works.push(self.work(w, false));
         }
         self.timed(w, &mut def);
         self.whenever(w, &mut def);
@@ -211,7 +211,9 @@ impl<'a> Checker<'a> {
             event
         };
         self.bind_event(&o.pattern, given.clone());
+        self.flow.whole = Some(true);
         self.block(&o.body);
+        let whole = self.flow.whole == Some(true);
         self.op(Op::Return);
         let code = self.finish();
         let cleanup = o.cleanup.as_ref().map(|c| {
@@ -234,10 +236,12 @@ impl<'a> Checker<'a> {
             policy: o.policy,
             code,
             cleanup,
+            whole,
         }
     }
 
-    pub(super) fn work(&mut self, w: &ast::Work) -> program::Work {
+    /// `timed`: an `every` or a `whenever`.
+    pub(super) fn work(&mut self, w: &ast::Work, timed: bool) -> program::Work {
         let types: Vec<Type> = self
             .agent
             .iter()
@@ -247,19 +251,24 @@ impl<'a> Checker<'a> {
             .unwrap_or_default();
         let types = types.into_iter().chain(std::iter::repeat(Type::Any));
         let params: Vec<(&Name, Type)> = w.params.iter().map(|(n, _)| n).zip(types).collect();
-        let mut code = |body: &Block| {
+        let mut code = |body: &Block, whole: Option<bool>| {
             self.begin(Place::Work);
+            self.flow.whole = whole;
             for (n, ty) in &params {
                 self.declare(n, ty.clone(), false);
             }
             self.block(body);
             self.op(Op::Return);
-            self.finish()
+            let whole = self.flow.whole == Some(true);
+            (self.finish(), whole)
         };
+        let cleanup = w.cleanup.as_ref().map(|c| code(c, None).0);
+        let (code, whole) = code(&w.body, timed.then_some(true));
         program::Work {
             name: w.name.text.clone(),
-            code: code(&w.body),
-            cleanup: w.cleanup.as_ref().map(code),
+            code,
+            cleanup,
+            whole,
             params: (params.iter().map(|(n, t)| (n.text.clone(), t.clone()))).collect(),
         }
     }

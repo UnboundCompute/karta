@@ -16,6 +16,8 @@ pub(super) struct Flow {
     pub func: Option<usize>,
     /// The case that can have steps, whose body this is.
     pub case: Option<super::steps::Steps>,
+    /// Only for the block of an `on`, `every` or `whenever`: whether it is a transaction.
+    pub whole: Option<bool>,
 }
 
 pub(super) struct Loop {

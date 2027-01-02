@@ -145,6 +145,7 @@ const ADDED: [(&str, &str, &str); 28] = [
     ("karta_thinks", "event", "INTEGER"),
     ("karta_usage", "cost", "INTEGER"),
     ("karta_work", "flow", "INTEGER"),
+    // The flow that waits with its messages, or the number of other work below zero.
     ("karta_actions", "flow", "INTEGER"),
     // The AI call that says what the message belongs to, and the questions it was given.
     ("karta_events", "think", "INTEGER"),
@@ -183,6 +184,7 @@ CREATE INDEX IF NOT EXISTS karta_work_over ON karta_work(over) WHERE over IS NOT
 CREATE INDEX IF NOT EXISTS karta_work_alone ON karta_work(id) WHERE event IS NULL AND over IS NULL;
 CREATE INDEX IF NOT EXISTS karta_work_parent ON karta_work(parent, state)
   WHERE parent IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_actions_flow ON karta_actions(flow) WHERE flow IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_action_code_done ON karta_action_code(done_order)
   WHERE done_order IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_action_code_order ON karta_action_code(undo_order)

@@ -57,6 +57,14 @@ fn mistakes_say_how_to_write_it() {
             "  on Message(m) { remember 1.day }",
             "can only be used in a case",
         ),
+        (
+            "  on Message(m) { if 1 == 1 { transaction off } }",
+            "is for the whole block",
+        ),
+        (
+            "  on Message(m) { }  work go() { transaction off }",
+            "can only be used in a case, an `on`",
+        ),
     ] {
         let got = wrong(lines);
         assert!(got.contains(why), "{lines}\n{got}");

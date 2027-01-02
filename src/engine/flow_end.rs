@@ -14,12 +14,8 @@ use crate::work::{Change, Desk, Flow};
 /// For an agent without a model, and for an AI that gives no answer.
 const PLAIN: &str = "This could not be completed, so please disregard the last messages about it.";
 
-/// A message that has gone out, or may have.
-const OUT: &str = "('sending','recovering','done','unknown')";
-
 impl Engine {
-    /// Begins to tell everybody who was told something by this flow. A question told nobody
-    /// anything that could be wrong now.
+    /// Begins to tell everybody who was told something by this flow.
     pub(super) fn tell_all(
         &self,
         desk: &Desk,
@@ -28,21 +24,19 @@ impl Engine {
         flow: i64,
         mut frame: Frame,
     ) -> Res<()> {
-        let mut people: Vec<(String, i64)> = Vec::new();
-        for (id, inputs) in desk.messages(flow, None, OUT)? {
-            if desk.is_question(id)? {
-                continue;
-            }
-            let Some((_, Value::Person(person))) = inputs.into_iter().next() else {
-                continue;
-            };
-            people.retain(|(p, _)| *p != person);
-            people.push((person, id));
-        }
         if let Some(log) = frame.log_mut() {
-            log.telling = people;
+            log.telling = desk.told(flow)?;
         }
         self.tell(desk, agent, work, frame)
+    }
+
+    /// The same for an `on`, `every` or `whenever` that was taken back, if there is anybody.
+    pub(super) fn tell_of_work(&self, desk: &Desk, agent: i64, work: i64) -> Res<()> {
+        let people = desk.told(-work)?;
+        if people.is_empty() {
+            return Ok(());
+        }
+        self.tell(desk, agent, work, Frame::of_ending(work, people))
     }
 
     /// What somebody does to a flow by hand.
@@ -107,7 +101,14 @@ impl Engine {
 
     /// The words for the first person are there.
     pub(super) fn tell_next(&self, w: &FlowWork, mut frame: Frame) -> Res<()> {
-        let words = match frame.take_top() {
+        let top = frame.take_top();
+        if top.is_none() && frame.is_ending() {
+            // Other code has cancelled it, and nobody was told yet.
+            return self.write("the first word after a cancel", |desk| {
+                self.tell(desk, w.agent, w.id, frame.clone())
+            });
+        }
+        let words = match top {
             Some(Value::Variant(name, Some(v))) if name == "Answer" => v.show(),
             _ => PLAIN.to_string(),
         };
@@ -153,7 +154,7 @@ impl Engine {
         };
         desk.tx
             .prepare_cached(
-                "UPDATE karta_work SET state = ?2, think = ?3, frame = ?4 WHERE id = ?1",
+                "UPDATE karta_work SET state = ?2, think = ?3, frame = ?4, turns = 0 WHERE id = ?1",
             )?
             .execute(params![work, state, think, json(&frame)])?;
         // Its `cleanup` comes after the last word.

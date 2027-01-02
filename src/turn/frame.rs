@@ -30,13 +30,21 @@ pub struct Frame {
     /// must call `Desk::take_back` or `Desk::forget` in the end.
     #[serde(default)]
     pub keep: bool,
+    /// The block of an `on`, `every` or `whenever` that is a transaction: all that it has done
+    /// is taken back if it fails or is cancelled. It keeps its notes until then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
+    /// What a tool has done for the AI is final once the tool has ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) tools_stay: bool,
     /// Set while it is moved aside in the middle of a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) turn: Option<Open>,
     /// Set for a case that can wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) flow: Option<Box<Log>>,
-    /// The flow whose end its messages wait for, if it is only a branch of its work.
+    /// What its messages wait for the end of, if it is no case itself: the flow of a case, or
+    /// the number of other work below zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) branch_of: Option<i64>,
     /// The flow of the case that its case stands in.
@@ -63,6 +71,9 @@ pub(super) struct Call {
     /// knows, as when the database itself tests.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) quiet: usize,
+    /// The AI writes the text of a message right now, which its reader may be watching.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) live: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -104,6 +115,34 @@ impl Frame {
             ..Frame::default()
         }
     }
+    /// Makes it a transaction, for work with this number.
+    pub fn keep_whole(&mut self, work: i64, tools_stay: bool) {
+        self.keep = true;
+        self.whole = true;
+        self.tools_stay = tools_stay;
+        self.branch_of = Some(-work);
+    }
+
+    /// For work that was taken back and has people to tell so. `telling`: each one with the
+    /// last message to them.
+    pub fn of_ending(work: i64, telling: Vec<(String, i64)>) -> Frame {
+        let mut f = Frame::of_flow(-work, Value::Unit, Value::Unit, Value::Unit);
+        if let Some(log) = f.log_mut() {
+            log.telling = telling;
+        }
+        f
+    }
+
+    /// Has it done anything that can be taken back?
+    pub fn has_changed(&self) -> bool {
+        self.changes > 0
+    }
+
+    /// Is it such a one?
+    pub fn is_ending(&self) -> bool {
+        self.log().is_some_and(|l| l.flow < 0)
+    }
+
     /// Reads a saved frame, also one saved before there were functions.
     pub fn read(saved: &str) -> Result<Frame, EngineError> {
         if let Ok(old) = serde_json::from_str::<SingleCall>(saved) {
@@ -168,6 +207,23 @@ impl WorkRef {
                 }
             })
             .ok_or_else(|| EngineError::Other("saved work has lost its code".into()))
+    }
+
+    /// Makes the frame of this work a transaction if its block is one.
+    pub fn begin(&self, program: &Program, kind: &str, work: i64, frame: &mut Frame) {
+        let Some(agent) = program.agent(kind) else {
+            return;
+        };
+        let (whole, reply) = match self.is_on {
+            true => agent
+                .ons
+                .get(self.place)
+                .map_or((false, false), |o| (o.whole, o.name == "reply")),
+            false => (agent.works.get(self.place).is_some_and(|w| w.whole), false),
+        };
+        if whole {
+            frame.keep_whole(work, reply);
+        }
     }
 
     pub fn cleanup<'p>(&self, program: &'p Program, kind: &str, of_case: bool) -> Option<&'p Code> {

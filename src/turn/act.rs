@@ -142,9 +142,10 @@ impl<'a> Turn<'a> {
             None,
         )?;
         // A message of a case waits until the case has worked, unless the code needs to know
-        // what became of it.
+        // what became of it. It is let go by its person, so it has to have one.
         let flow = f.flow_id();
-        let waits = flow.is_some() && action == "send" && !read;
+        let to_person = matches!(inputs.first(), Some((_, Value::Person(_))));
+        let waits = flow.is_some() && action == "send" && !read && to_person;
         let tx = self.desk.tx;
         tx.prepare_cached(
             "INSERT INTO karta_actions (key, agent, work, turn, event, by_case, action, inputs, bytes,

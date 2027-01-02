@@ -95,9 +95,14 @@ impl Desk<'_> {
     /// The changes of this owner are final, and so are those of the work it began. What of
     /// that still runs drops its notes at its next turn.
     pub fn forget(&self, owner: i64) -> Res<()> {
-        let mut next = vec![owner];
-        while let Some(id) = next.pop() {
-            for what in self.notes(id, 0)? {
+        self.forget_from(owner, 0)
+    }
+
+    /// The same for its changes from number `from` on.
+    pub(super) fn forget_from(&self, owner: i64, from: i64) -> Res<()> {
+        let mut next = vec![(owner, from)];
+        while let Some((id, from)) = next.pop() {
+            for what in self.notes(id, from)? {
                 let Undo::Work(work) = what else { continue };
                 let over: Option<bool> = self
                     .tx
@@ -108,13 +113,16 @@ impl Desk<'_> {
                     .query_row([work, id], |r| r.get(0))
                     .optional()?;
                 if over == Some(true) {
-                    next.push(work);
+                    next.push((work, 0));
                 }
             }
             self.tx
-                .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1")?
-                .execute([id])?;
-            next.extend(self.branches_of(id, false)?);
+                .prepare_cached("DELETE FROM karta_undo WHERE owner = ?1 AND n >= ?2")?
+                .execute([id, from])?;
+            // Nobody knows which part of the work a branch belongs to, unless it is all of it.
+            if from == 0 {
+                next.extend(self.branches_of(id, false)?.into_iter().map(|id| (id, 0)));
+            }
         }
         Ok(())
     }

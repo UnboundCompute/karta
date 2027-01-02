@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS karta_answers (
 /// A flow can only go on, or be stopped, in these.
 pub const LIVE: &str = "('open','paused','gone')";
 
+/// A message that has gone out, or may have.
+const OUT: &str = "('sending','recovering','done','unknown')";
+
 /// What a step may do again: all but an action that was done and could not be undone.
 pub(super) const TAKEN_BACK: &str = "(action IS NULL OR action IN (
     SELECT a.id FROM karta_actions a LEFT JOIN karta_action_code c ON c.action = a.id
@@ -233,6 +236,23 @@ impl Desk<'_> {
             }
         }
         Ok(all)
+    }
+
+    /// Everybody who was told something by this flow, with the last message to them. A question
+    /// told nobody anything that could be wrong now.
+    pub(crate) fn told(&self, flow: i64) -> Res<Vec<(String, i64)>> {
+        let mut people: Vec<(String, i64)> = Vec::new();
+        for (id, inputs) in self.messages(flow, None, OUT)? {
+            if self.is_question(id)? {
+                continue;
+            }
+            let Some((_, Value::Person(person))) = inputs.into_iter().next() else {
+                continue;
+            };
+            people.retain(|(p, _)| *p != person);
+            people.push((person, id));
+        }
+        Ok(people)
     }
 
     /// Did this action send a question.
