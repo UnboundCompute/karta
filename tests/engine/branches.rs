@@ -60,3 +60,21 @@ fn a_line_of_a_match_can_leave() {
     let want = ["red at once blue 4!", "No -1", "2"];
     assert_eq!(sent("match_leaves", lines), want);
 }
+
+#[test]
+fn a_whole_number_beside_one_with_a_point_is_a_decimal_in_any_order() {
+    let lines = r#"
+    for n in [1, 2, 3] {
+      let a = if n == 1 { 7 } else { 2.5 }
+      let b = if n == 1 { 2.5 } else if n == 2 { 7 } else { 9 }
+      let c = match n { 1 => 7  2 => 2.5  _ => { let z = n  z } }
+      let all: List<Decimal> = [a, b, c]
+      send(person, "{a / 2} {b / 2} {c / 2} {all.size}")
+    }"#;
+    let want = [
+        "3.50 1.250 3.50 3",
+        "1.250 3.50 1.250 3",
+        "1.250 4.50 1.50 3",
+    ];
+    assert_eq!(sent("decimal_ways", lines), want);
+}

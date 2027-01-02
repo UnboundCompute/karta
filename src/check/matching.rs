@@ -20,6 +20,7 @@ impl Checker<'_> {
         let slot = self.slot();
         self.op(Op::Store(slot));
         let mut gives = Type::Never;
+        let mut whole = false;
         let mut ends = Vec::new();
         let mut covered: Vec<&Pattern> = Vec::new();
         for arm in arms {
@@ -80,6 +81,7 @@ impl Checker<'_> {
                     (t, arm.span)
                 }
             };
+            whole |= t == Type::Int;
             gives = self.joined(gives, t, at);
             ends.push(self.op(Op::Jump(0)));
             if let Some(f) = fail {
@@ -101,6 +103,7 @@ impl Checker<'_> {
         for e in ends {
             self.patch(e);
         }
+        self.one_number(whole, &gives);
         gives
     }
 
