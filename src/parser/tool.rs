@@ -1,6 +1,6 @@
 //! `tool` and `reply`.
 
-use super::{Parser, Res};
+use super::{NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::{Piece, Tok};
@@ -86,7 +86,7 @@ fn expr(kind: ExprKind, span: Span) -> Expr {
     Expr {
         kind,
         span,
-        depth: 4,
+        depth: 4 * NEST,
     }
 }
 
@@ -136,7 +136,7 @@ fn answer(span: Span, tools: Vec<Arg>) -> On {
                 kind: StmtKind::Expr(send),
                 span,
             }],
-            depth: 5,
+            depth: 5 * NEST,
         },
         span,
     }

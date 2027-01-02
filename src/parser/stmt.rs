@@ -2,7 +2,7 @@
 
 use super::expr::too_deep;
 use super::words::reserved;
-use super::{Failed, MAX_DEPTH, MAX_ERRORS, Parser, Res};
+use super::{Failed, MAX_DEPTH, MAX_ERRORS, NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::lexer::Tok;
@@ -16,7 +16,7 @@ impl Parser {
                 let from = p.at;
                 match p.stmt() {
                     Ok((stmt, depth)) => {
-                        block.depth = block.depth.max(depth + 1);
+                        block.depth = block.depth.max(depth + NEST);
                         if block.depth > MAX_DEPTH {
                             return p.error(too_deep(stmt.span));
                         }
@@ -100,7 +100,7 @@ impl Parser {
                     .depth
                     .max(then.depth)
                     .max(other.as_ref().map_or(0, |b| b.depth))
-                    + 1;
+                    + NEST;
                 if d > MAX_DEPTH {
                     return self.error(too_deep(span));
                 }
@@ -119,7 +119,7 @@ impl Parser {
                     list
                 };
                 let body = self.block()?;
-                let d = list.depth.max(body.depth) + 1;
+                let d = list.depth.max(body.depth) + NEST;
                 done(self, StmtKind::For { name, list, body }, d)
             }
             "return" => {
@@ -158,7 +158,7 @@ impl Parser {
             "cleanup" => {
                 self.next();
                 let body = self.block()?;
-                let d = body.depth + 1;
+                let d = body.depth + NEST;
                 done(self, StmtKind::Cleanup(body), d)
             }
             "handled" => {
@@ -177,7 +177,7 @@ impl Parser {
                     }
                 }
                 self.need(")")?;
-                let d = args.iter().map(|a| a.depth).max().unwrap_or(0) + 1;
+                let d = args.iter().map(|a| a.depth).max().unwrap_or(0) + NEST;
                 done(self, StmtKind::Do { name, args }, d)
             }
             _ => {

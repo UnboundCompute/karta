@@ -1,7 +1,7 @@
 //! Statements that steer: `while`, `if let`, `try`, `fail`, and assignments.
 
 use super::expr::too_deep;
-use super::{MAX_DEPTH, Parser, Res};
+use super::{MAX_DEPTH, NEST, NEXT_IF, Parser, Res};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 
@@ -22,7 +22,7 @@ impl Parser {
             "while" => {
                 let cond = self.expr()?;
                 let body = self.block()?;
-                let d = cond.depth.max(body.depth) + 1;
+                let d = cond.depth.max(body.depth) + NEST;
                 self.stmt_of(StmtKind::While { cond, body }, span, d)
             }
             "break" => self.stmt_of(StmtKind::Break, span, 0),
@@ -58,7 +58,7 @@ impl Parser {
                     false => Some(self.name("a name for the failure")?).filter(|n| n.text != "_"),
                 };
                 let except = self.block()?;
-                let d = body.depth.max(except.depth) + 1;
+                let d = body.depth.max(except.depth) + NEST;
                 self.stmt_of(StmtKind::Try { body, name, except }, span, d)
             }
         }
@@ -73,7 +73,7 @@ impl Parser {
         let then = self.block()?;
         let other = self.other()?;
         let d = value.depth.max(then.depth);
-        let d = d.max(other.as_ref().map_or(0, |b| b.depth)) + 1;
+        let d = d.max(other.as_ref().map_or(0, |b| b.depth)) + NEST;
         let kind = StmtKind::IfLet {
             pattern,
             value,
@@ -90,10 +90,11 @@ impl Parser {
         if !self.is_word("if") {
             return self.block().map(Some);
         }
-        let (inner, d) = self.deeper(|p| p.stmt())?;
+        let (inner, d) = self.deeper_by(NEXT_IF, |p| p.stmt())?;
+        // The `if` around it adds `NEST` again, so each further `else if` costs `NEXT_IF`.
         Ok(Some(Block {
             stmts: vec![inner],
-            depth: d + 1,
+            depth: d + NEXT_IF - NEST,
         }))
     }
 

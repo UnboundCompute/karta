@@ -31,8 +31,16 @@ use crate::diag::{Diag, Span};
 use crate::lexer::{Tok, Token, lex};
 use expr::too_deep;
 
-/// Limits how far constructs may nest, counted over the whole tree.
-const MAX_DEPTH: usize = 100;
+/// Limits how far constructs may nest, counted over the whole tree. The rest of the program
+/// walks the tree with plain recursion, so this is what keeps the stack safe.
+const MAX_DEPTH: usize = 100 * NEST;
+/// What one thing inside another counts.
+const NEST: usize = 20;
+/// A chain is not nested for a reader, and its links cost less stack. So one more term of a
+/// sum, one more `.field` or call, and one more `else if` count less.
+const TERM: usize = 1;
+const LINK: usize = 4;
+const NEXT_IF: usize = 10;
 const MAX_ERRORS: usize = 30;
 
 /// Reads one file, which stands in `text` from the place `from` to the end.
@@ -210,13 +218,17 @@ impl Parser {
     }
 
     fn deeper<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.deeper_by(NEST, f)
+    }
+
+    fn deeper_by<T>(&mut self, by: usize, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
         if self.depth >= MAX_DEPTH {
             let span = self.span();
             return self.error(too_deep(span));
         }
-        self.depth += 1;
+        self.depth += by;
         let r = f(self);
-        self.depth -= 1;
+        self.depth -= by;
         r
     }
 

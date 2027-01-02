@@ -1,14 +1,19 @@
 //! Expressions, with texts and the values inside them.
 
 use super::words::{reserved, soft, unsupported};
-use super::{MAX_DEPTH, Parser, Res};
+use super::{LINK, MAX_DEPTH, NEST, Parser, Res, TERM};
 use crate::ast::{self, *};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Piece, Tok, Token};
 
 impl Parser {
     pub(super) fn make(&mut self, kind: ExprKind, span: Span, inner: usize) -> Res<Expr> {
-        let depth = inner + 1;
+        self.link(kind, span, inner, NEST)
+    }
+
+    /// One more link of a chain, which counts less than nesting.
+    fn link(&mut self, kind: ExprKind, span: Span, inner: usize, cost: usize) -> Res<Expr> {
+        let depth = inner + cost;
         if depth > MAX_DEPTH {
             return self.error(too_deep(span));
         }
@@ -72,11 +77,8 @@ impl Parser {
                             .hint("Join two comparisons with `and`"),
                     );
                 }
-                left = p.make(
-                    ExprKind::Bin(op, Box::new(left), Box::new(right)),
-                    span,
-                    inner,
-                )?;
+                let kind = ExprKind::Bin(op, Box::new(left), Box::new(right));
+                left = p.link(kind, span, inner, TERM)?;
             }
             Ok(left)
         })
@@ -106,21 +108,21 @@ impl Parser {
                     return self.error(Diag::new(n.span, "Money is not supported yet"));
                 }
                 let (s, d) = (e.span.to(n.span), e.depth);
-                e = self.make(ExprKind::Field(Box::new(e), n), s, d)?;
+                e = self.link(ExprKind::Field(Box::new(e), n), s, d, LINK)?;
             } else if self.is("(") && !fresh {
                 let args = self.args()?;
                 let d = args.iter().map(|a| a.value.depth).max().unwrap_or(0);
                 let (s, d) = (e.span.to(self.last_span()), d.max(e.depth));
-                e = self.make(ExprKind::Call(Box::new(e), args), s, d)?;
+                e = self.link(ExprKind::Call(Box::new(e), args), s, d, LINK)?;
             } else if self.eat("?") {
                 let (s, d) = (e.span.to(self.last_span()), e.depth);
-                e = self.make(ExprKind::Try(Box::new(e)), s, d)?;
+                e = self.link(ExprKind::Try(Box::new(e)), s, d, LINK)?;
             } else if self.is("[") && !fresh {
                 self.next();
                 let at = self.expr()?;
                 self.need("]")?;
                 let (s, d) = (e.span.to(self.last_span()), e.depth.max(at.depth));
-                e = self.make(ExprKind::Index(Box::new(e), Box::new(at)), s, d)?;
+                e = self.link(ExprKind::Index(Box::new(e), Box::new(at)), s, d, LINK)?;
             } else {
                 return Ok(e);
             }

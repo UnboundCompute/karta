@@ -1,6 +1,6 @@
 //! `match` and its patterns.
 
-use super::{Parser, Res};
+use super::{NEST, Parser, Res};
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::lexer::{Piece, Tok};
@@ -28,7 +28,7 @@ impl Parser {
                 let (stmt, depth) = self.stmt()?;
                 ArmBody::Block(Block {
                     stmts: vec![stmt],
-                    depth: depth + 1,
+                    depth: depth + NEST,
                 })
             } else {
                 let e = self.expr()?;

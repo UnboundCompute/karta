@@ -34,7 +34,7 @@ impl Parser {
             }
         };
         let span = from.to(self.last_span());
-        if d + 1 > MAX_DEPTH {
+        if d + NEST > MAX_DEPTH {
             return self.error(too_deep(span));
         }
         let kind = StmtKind::Tell {
@@ -42,7 +42,7 @@ impl Parser {
             key: to.key,
             event,
         };
-        Ok((Stmt { kind, span }, d + 1))
+        Ok((Stmt { kind, span }, d + NEST))
     }
 
     /// `ask` and a name, which is how a question to an agent begins.

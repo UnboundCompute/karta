@@ -126,3 +126,26 @@ send(person, \"{[1, 2].map(end => end + 1).sum}\")";
     let lines = "send(person, tell(\"me\"))";
     assert_eq!(sent("soft_words_2", top, lines), ["told me"]);
 }
+
+#[test]
+fn a_long_sum_is_no_nesting() {
+    let sum = |term: &str| [term; 500].join(" + ");
+    let lines = format!(
+        "let n = 2\nsend(person, \"{{{}}}\")\nlet t = {}\nsend(person, \"{{t.size}}\")",
+        sum("n"),
+        sum("\"ab\""),
+    );
+    assert_eq!(sent("long_sum", "", &lines), ["1000", "1000"]);
+}
+
+#[test]
+fn a_long_choice_is_no_nesting() {
+    let more: Vec<String> = (1..150)
+        .map(|n| format!(" else if m.text.size == {n} {{ send(person, \"is {n}\") }}"))
+        .collect();
+    let lines = format!(
+        "if m.text == \"\" {{ send(person, \"empty\") }}{}",
+        more.concat()
+    );
+    assert_eq!(sent("long_choice", "", &lines), ["is 7"]);
+}

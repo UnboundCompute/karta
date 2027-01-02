@@ -89,7 +89,7 @@ pub fn compile_with(
     // stack of its own makes it safe from every caller, also from a small thread.
     std::thread::scope(|s| {
         std::thread::Builder::new()
-            .stack_size(16 << 20)
+            .stack_size(64 << 20)
             .spawn_scoped(s, || compile_here(source, folder, settings))
             .map_err(|e| vec![Diag::new(Span::new(0, 0), format!("Out of memory: {e}"))])?
             .join()
