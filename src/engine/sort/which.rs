@@ -4,17 +4,10 @@
 use super::super::events::Event;
 use super::super::{Engine, Res};
 use super::handled;
-use crate::ai::{Shape, heard};
+use crate::ai::heard;
 use crate::store::{Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::work::{Asked, Desk};
-
-/// Would a bare word like "yes" or "2" answer more than one of these. Then nothing in the
-/// message tells which, whatever the AI says.
-pub(super) fn is_bare(text: &str, asked: &[&Asked]) -> bool {
-    let fits = |q: &&&Asked| q.shape != Shape::Text && q.read_plain(text).is_some();
-    asked.iter().filter(fits).count() > 1
-}
 
 impl Engine {
     pub(super) fn ask_which(

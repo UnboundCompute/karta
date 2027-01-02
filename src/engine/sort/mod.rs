@@ -19,10 +19,9 @@ mod which;
 
 use rusqlite::params;
 
-use self::which::is_bare;
 use super::events::{Event, end_event};
 use super::{Engine, Res};
-use crate::moves::{holds, says};
+use crate::moves::{holds, is_bare, says};
 use crate::program::{Case, Plan, Program};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Turn, Who};
@@ -194,16 +193,18 @@ impl Engine {
             None => self.thinker(e, about)?,
         };
         if let Some(agent) = thinker {
-            // The AI could not tell either, and the person would get the same list again.
-            let bare = is_bare(text, &about.iter().collect::<Vec<_>>());
-            if bare
-                && self.write("a list just sent", |desk| {
-                    desk.just_listed(e.seq, &e.sender)
-                })?
+            let can_talk = e.agent == Some(agent) && self.reply_takes(e)?;
+            // Only the AI call of a `reply` can ask which one is meant. And somebody who just
+            // got the list picks from it.
+            if is_bare(text, about)
+                && (!can_talk
+                    || self.write("a list just sent", |desk| {
+                        desk.just_listed(e.seq, &e.sender)
+                    })?)
             {
                 return self.pick(e, text, about);
             }
-            if (e.agent == Some(agent) && self.reply_takes(e)?) || !self.choose(e, agent, text)? {
+            if can_talk || !self.choose(e, agent, text)? {
                 return self.belongs_nowhere(e);
             }
             return Ok(());

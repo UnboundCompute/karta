@@ -65,6 +65,12 @@ impl Desk<'_> {
                 outcome,
             });
         }
+        if super::is_bare(m.text(), &open) {
+            return refuse(
+                "The message fits more than one open question, and nothing in it tells which. \
+                 Ask the person which one is meant",
+            );
+        }
         let value = &input["value"];
         if value.is_null()
             && let Some(words) = input["unclear"].as_str()

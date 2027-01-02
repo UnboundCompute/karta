@@ -22,6 +22,7 @@ use crate::ai::{Shape, object};
 use crate::program::{DataDef, Program, Takes};
 use crate::value::Type;
 
+pub(crate) use answer::is_bare;
 pub(crate) use begin::{holds, says};
 pub use offer::Message;
 pub use run::Ran;

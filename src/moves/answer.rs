@@ -3,13 +3,20 @@
 use rusqlite::params;
 
 use super::Message;
-use crate::ai::heard;
+use crate::ai::{Shape, heard};
 use crate::store::{EngineError, Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
 use crate::work::{Asked, Desk};
 
 type Res<T> = Result<T, EngineError>;
+
+/// Would a bare word like "yes" or "2" answer more than one of these. Then nothing in the
+/// message tells which, whatever the AI says.
+pub(crate) fn is_bare(text: &str, open: &[Asked]) -> bool {
+    let fits = |q: &&Asked| q.shape != Shape::Text && q.read_plain(text).is_some();
+    open.iter().filter(fits).count() > 1
+}
 
 impl Desk<'_> {
     /// Only a record that the sender may see can be an answer, whoever gave its id.
