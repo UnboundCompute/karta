@@ -153,6 +153,11 @@ pub enum Op {
     Reminding(Box<Reminding>),
     /// The value of a step of the case around this one, or nothing if it has none yet.
     Outer(String, Type),
+    /// A detail of this case, or of one so many cases further out. `None` if it is not given
+    /// and need not be, and nothing if a case has none although it is needed.
+    Detail(String, Type, usize),
+    /// Fails if the needed detail in this slot is not there.
+    Given(usize, String),
     /// Takes a reason and a person, and goes back to what this person has answered last.
     FailAsk,
     Wait,

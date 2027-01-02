@@ -23,6 +23,7 @@ impl Parser {
             name,
             ty,
             default: None,
+            what: None,
         });
         let params = params.collect();
         let gives = match self.eat("->") {
@@ -136,7 +137,6 @@ fn answer(span: Span, tools: Vec<Arg>) -> On {
         name: None,
         policy: Policy::Queue,
         cleanup: None,
-        is_reply: true,
         body: Block {
             // Each tool is a transaction of its own, so what one has done stays.
             stmts: vec![

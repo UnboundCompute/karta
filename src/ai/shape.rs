@@ -42,6 +42,8 @@ pub enum Shape {
         /// Is the id a text. In a table of Karta it is a number.
         text: bool,
     },
+    /// With what it means, as the writer of the program says.
+    Noted(String, Box<Shape>),
 }
 
 impl Shape {
@@ -112,6 +114,7 @@ impl Shape {
                 let kind = if *text { "string" } else { "integer" };
                 json!({ "type": kind, "description": format!("The id of the {short}") })
             }
+            Shape::Noted(text, of) => super::notes::describe(of.schema(), text),
             Shape::List(of) => json!({ "type": "array", "items": of.schema() }),
             Shape::Option(of) => json!({ "anyOf": [of.schema(), { "type": "null" }] }),
             Shape::Record(fields) => object(fields.iter().map(|(n, s)| (&**n, s.schema()))),
@@ -206,6 +209,7 @@ impl Shape {
             Shape::Bool => v
                 .as_bool()
                 .map_or_else(|| wrong("true or false"), |b| Ok(Value::Bool(b))),
+            Shape::Noted(_, of) => of.read(v, place, zone),
             Shape::List(of) => {
                 let Some(items) = v.as_array() else {
                     return wrong("a list");

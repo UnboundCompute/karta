@@ -9,10 +9,12 @@
 //! The compiled program is saved too, named by its hash. Work that started on an older
 //! version finds the same instructions at the same places when it goes on.
 
+mod details;
 mod ops;
 mod outside;
 mod plan;
 
+pub use details::*;
 pub use ops::*;
 pub use outside::*;
 pub use plan::*;
@@ -47,6 +49,9 @@ pub struct Program {
     /// The types that hold themselves. All others stand where they are used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<(String, Type)>,
+    /// The texts for the AI on fields of types.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<AgentDef>,
     /// Every function, also those of agents. Code calls them by their place in this list.
@@ -163,6 +168,9 @@ pub struct Tool {
     pub inputs: Vec<(String, Type)>,
     /// The function that runs when the AI calls it.
     pub func: usize,
+    /// For a tool of a case: the values of the case that the function gets after the inputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sees: Vec<Sight>,
 }
 
 /// A `think` with more than a text to ask for.
@@ -211,9 +219,9 @@ pub struct On {
     /// older versions, whose work goes on by the rule that it began with.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
-    /// Written as `reply`, so its AI call can also start cases and answer questions.
+    /// It is the `reply` of the agent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_reply: bool,
+    pub reply: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

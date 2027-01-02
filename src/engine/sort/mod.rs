@@ -15,13 +15,12 @@
 mod answer;
 mod choose;
 mod pick;
-mod which;
 
 use rusqlite::params;
 
 use super::events::{Event, end_event};
 use super::{Engine, Res};
-use crate::moves::{holds, is_bare, says};
+use crate::moves::{holds, says};
 use crate::program::{Case, Plan, Program};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Turn, Who};
@@ -66,7 +65,7 @@ impl Engine {
                     return Ok(next_case(desk, e.seq, usize::from(u16::MAX))?);
                 }
             }
-            match desk.begin_cases(&m, None, &[plan])? {
+            match desk.begin_cases(&m, None, (&[plan], &Vec::new()))? {
                 // The message is for one of the cases in it, if they fit.
                 (_, true) => next_case(desk, e.seq, usize::from(u16::MAX))?,
                 (_, false) => handled(desk, e, "case")?,
@@ -105,7 +104,7 @@ impl Engine {
         {
             return Ok(false);
         }
-        self.write("the cases inside open ones", |desk| {
+        let result = self.write("the cases inside open ones", |desk| {
             // Once is enough, unless one of them has passed the message on to the others.
             if e.step > 0 && desk.passed_inside(e.seq)?.is_empty() {
                 return Ok(false);
@@ -121,8 +120,16 @@ impl Engine {
                 Some(true) => to(desk, e, "deliver")?,
                 Some(false) => handled(desk, e, "case")?,
             }
-            Ok(true)
-        })
+            Ok::<_, Fault>(true)
+        });
+        match result {
+            Ok(taken) => Ok(taken),
+            Err(Fault::Engine(e)) => Err(e),
+            Err(Fault::Error(why)) => self.write("a failed case", |desk| {
+                desk.report(agent, &format!("No case inside an open one began: {why}"))?;
+                Ok(false)
+            }),
+        }
     }
 
     /// Does a message from the page quote an open question, and can it be read as the answer?
@@ -192,16 +199,6 @@ impl Engine {
         };
         if let Some(agent) = thinker {
             let can_talk = e.agent == Some(agent) && self.reply_takes(e)?;
-            // Only the AI call of a `reply` can ask which one is meant. And somebody who just
-            // got the list picks from it.
-            if is_bare(text, about)
-                && (!can_talk
-                    || self.write("a list just sent", |desk| {
-                        desk.just_listed(e.seq, &e.sender)
-                    })?)
-            {
-                return self.pick(e, text, about);
-            }
             if can_talk || !self.choose(e, agent, text)? {
                 return self.belongs_nowhere(e);
             }
@@ -231,7 +228,7 @@ impl Engine {
         let (program, agent) = self.bound(e)?;
         let kind = self.kind(agent)?;
         let ons = program.agent(&kind).map_or(&[][..], |a| &a.ons);
-        let Some(reply) = ons.iter().find(|on| on.is_reply) else {
+        let Some(reply) = ons.iter().find(|on| on.reply) else {
             return Ok(false);
         };
         let newest = self.newest();
@@ -260,7 +257,7 @@ impl Engine {
                 turn: next_turn(desk.tx)?,
             };
             for on in ons.iter().filter(|on| on.event == e.kind) {
-                if on.is_reply {
+                if on.reply {
                     return Ok(true);
                 }
                 let mut frame = desk.event_frame(agent, on.cond.slots, &e.payload)?;

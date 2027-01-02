@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use rusqlite::OptionalExtension;
 
-use super::{Act, Move, Offered, Place, Run, all};
+use super::{Act, Does, Offered, fixed, moves, words};
+use crate::adapters::ToolInfo;
+use crate::gate;
 use crate::program::{Plan, Program};
 use crate::store::{EngineError, unjson};
 use crate::value::Value;
@@ -127,32 +129,55 @@ impl Desk<'_> {
     }
 
     /// The moves for this message, in an order that stays the same: what is always there, then
-    /// new cases, then what belongs to the case in use.
-    pub(crate) fn offer(&self, m: &Message) -> Res<Vec<Offered>> {
+    /// new cases, then what belongs to the case in use. `has_work`: work waits for the AI, so
+    /// the tools of an open case can run in it.
+    pub(crate) fn offer(&self, m: &Message, has_work: bool) -> Res<Vec<Offered>> {
         let flows = self.flows_for(m)?;
         let may = self.may(m)?;
+        let has_cases = m.is_own && !m.is_told && m.plans().next().is_some();
         let asks = !self.questions_for(m)?.is_empty();
-        let has_cases = m.is_own && m.plans().next().is_some();
         let mut offered = Vec::new();
-        for one in all(&m.program, &m.kind) {
-            let act = match &one.run {
-                // These two stand there also when nothing is open, so that the start of a
-                // request stays the same.
-                Run::Answer if may != May::NotAnswer && !m.is_told && (asks || has_cases) => {
-                    Some(Act::Answer)
+        // These stand there also when nothing is open, so that the start of a request stays
+        // the same.
+        if may != May::NotAnswer && !m.is_told && (asks || has_cases) {
+            offered.push(fixed::answer());
+        }
+        if has_cases {
+            offered.push(fixed::cancel());
+        }
+        if may == May::Answer {
+            return Ok(offered);
+        }
+        if has_cases {
+            offered.push(fixed::open());
+        }
+        for one in moves(&m.program, &m.kind) {
+            let found = match &one.does {
+                Does::Start { case } if m.is_own => {
+                    match (self.way_to(m, case, &flows)?, m.plan(case)) {
+                        (Some(act), Some(plan)) => Some((act, words::with_words(one.schema, plan))),
+                        _ => None,
+                    }
                 }
-                Run::Open if may != May::Answer && !m.is_told && has_cases => Some(Act::Open),
-                Run::Start(case) if may != May::Answer && m.is_own => {
-                    self.way_to(m, case, &flows)?
-                }
-                Run::Tool(_) if may != May::Answer => is_here(&one, &flows).map(Act::Tool),
+                // The names and inputs of a server are not known here.
+                Does::Tool { tool, .. } if has_work => match flows.first() {
+                    Some(flow) if !gate::hides(self, self.newest, m.agent, &m.kind, tool)? => {
+                        let from = self.tool_from(&one, flow)?;
+                        from.map(|flow| (Act::Tool(flow), one.schema))
+                    }
+                    _ => None,
+                },
                 _ => None,
             };
-            let info = |act| Offered {
-                info: one.info(&m.program.data),
-                act,
-            };
-            offered.extend(act.map(info));
+            if let Some((act, inputs)) = found {
+                let info = ToolInfo {
+                    name: one.name,
+                    what: one.what,
+                    inputs,
+                    loose: false,
+                };
+                offered.push(Offered { info, act });
+            }
         }
         offered.sort_by_key(|o| o.act.is_late());
         Ok(offered)
@@ -223,14 +248,4 @@ impl Desk<'_> {
             )?
             .query_row(rusqlite::params![m.event, m.agent, case], |r| r.get(0))?)
     }
-}
-
-/// The open case that a move belongs to, if that is the one in use and stands where the move
-/// needs it.
-fn is_here(one: &Move, flows: &[Flow]) -> Option<i64> {
-    let (Place::In { case, step }, Some(flow)) = (&one.place, flows.first()) else {
-        return None;
-    };
-    let is_there = step.as_ref().is_none_or(|s| *s == flow.step);
-    (flow.name == *case && is_there).then_some(flow.id)
 }

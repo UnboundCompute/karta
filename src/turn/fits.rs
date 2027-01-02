@@ -4,7 +4,7 @@ use crate::ai::Shape;
 use crate::program::Program;
 use crate::value::{RowId, Type, Value};
 
-pub(super) fn fits(v: &Value, ty: &Type, of: &Program) -> bool {
+pub(crate) fn fits(v: &Value, ty: &Type, of: &Program) -> bool {
     let data = &of.data;
     let inner = |v: &Value, ty: &Type| fits(v, ty, of);
     match (ty, v) {
@@ -68,6 +68,7 @@ pub(super) fn fits_shape(v: &Value, shape: &Shape) -> bool {
         | (Shape::Time, Value::Time(_))
         | (Shape::Id, Value::Id(_))
         | (Shape::Person, Value::Person(_)) => true,
+        (Shape::Noted(_, of), v) => fits_shape(v, of),
         (Shape::List(of), Value::List(all)) => all.iter().all(|v| fits_shape(v, of)),
         (Shape::Option(of), Value::Variant(n, v)) => match v {
             None => n == "None",

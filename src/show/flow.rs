@@ -109,6 +109,17 @@ impl<'a> Flow<'a> {
         line(text, &tokens[..end.unwrap_or(tokens.len())])
     }
 
+    /// The same, however long it is.
+    pub fn in_full(&self, span: Span) -> String {
+        let text = &self.loaded.source.text[span.start..span.end];
+        words(text, &lex(text, 0).0)
+    }
+
+    /// A path written at this place, as seen from the folder of the program.
+    pub fn path(&self, at: usize, path: &str) -> String {
+        import::find(&self.loaded.places, at).path(path)
+    }
+
     fn whole(&self, span: Span) -> String {
         let text = &self.loaded.source.text[span.start..span.end];
         line(text, &lex(text, 0).0)
@@ -162,6 +173,7 @@ impl<'a> Flow<'a> {
             StmtKind::Step(step) => {
                 let mut nodes = match &step.does {
                     StepDoes::Value(e) => self.value(step.head, e, true),
+                    StepDoes::Find(..) => vec![Node::leaf(self.whole(step.head))],
                     StepDoes::Block(b) => vec![Node::new(self.whole(step.head), self.block(b))],
                 };
                 if let Some(b) = &step.other {
@@ -176,6 +188,7 @@ impl<'a> Flow<'a> {
                 }
                 nodes
             }
+            StmtKind::Tool(t) => self.functions("tool", std::iter::once(&t.fun)),
             StmtKind::Inner(case) => {
                 let text = self.head(case.span) + &self.place(case.span.start);
                 let mut node = Node::new(text, self.block(&case.body));
@@ -275,6 +288,15 @@ impl<'a> Flow<'a> {
 
 /// The tokens as they are written, with one space where there was any room.
 fn line(text: &str, tokens: &[Token]) -> String {
+    let out = words(text, tokens);
+    if out.chars().count() <= WIDTH {
+        return out;
+    }
+    let cut: String = out.chars().take(WIDTH - 3).collect();
+    cut + "..."
+}
+
+fn words(text: &str, tokens: &[Token]) -> String {
     let mut out = String::new();
     let mut end = None;
     for t in tokens.iter().filter(|t| t.tok != Tok::End) {
@@ -285,10 +307,5 @@ fn line(text: &str, tokens: &[Token]) -> String {
         end = Some(t.span.end);
     }
     let out: Vec<&str> = out.split_whitespace().collect();
-    let out = out.join(" ");
-    if out.chars().count() <= WIDTH {
-        return out;
-    }
-    let cut: String = out.chars().take(WIDTH - 3).collect();
-    cut + "..."
+    out.join(" ")
 }

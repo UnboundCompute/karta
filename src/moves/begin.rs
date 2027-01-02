@@ -5,7 +5,7 @@ use crate::program::{FIRST_SLOT, Plan, Takes};
 use crate::store::{EngineError, Fault, next_turn, unjson};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
-use crate::work::Desk;
+use crate::work::{Desk, Given, Start};
 
 type Res<T> = Result<T, EngineError>;
 
@@ -102,14 +102,20 @@ impl Desk<'_> {
 
     /// Begins a case inside one of these open ones that takes the message without an AI, if
     /// there is one. Says if that is only a door, as `begin_cases` does.
-    pub(crate) fn inner_by_code(&self, m: &Message, flows: &[(i64, String)]) -> Res<Option<bool>> {
+    pub(crate) fn inner_by_code(
+        &self,
+        m: &Message,
+        flows: &[(i64, String)],
+    ) -> Result<Option<bool>, Fault> {
         let passed = self.passed_inside(m.event)?;
         for (flow, name) in flows {
             for plan in m.plans().filter(|p| p.within.as_ref() == Some(name)) {
                 let by_code = matches!(plan.when, Takes::Exact(_) | Takes::If)
                     && !passed.iter().any(|(f, n)| f == flow && *n == plan.name);
                 if by_code && says(plan, &m.payload) && self.case_fits(m, plan, Some(*flow))? {
-                    return Ok(Some(self.begin_cases(m, Some(*flow), &[plan])?.1));
+                    return Ok(Some(
+                        self.begin_cases(m, Some(*flow), (&[plan], &Vec::new()))?.1,
+                    ));
                 }
             }
         }
@@ -117,25 +123,37 @@ impl Desk<'_> {
     }
 
     /// Begins cases for the message, each inside the one before it. Gives the last one, and
-    /// says if it is only a door to the cases in it and none of those took the message.
+    /// says if it is only a door to the cases in it and none of those took the message. The
+    /// details are those of the last one.
     pub(crate) fn begin_cases(
         &self,
         m: &Message,
         outer: Option<i64>,
-        plans: &[&Plan],
-    ) -> Res<(i64, bool)> {
+        (plans, details): (&[&Plan], &Given),
+    ) -> Result<(i64, bool), Fault> {
         if let Some(outer) = outer {
             self.touch_flow(outer)?;
         }
         let mut last = outer;
-        for plan in plans {
+        let none = Given::new();
+        for (i, plan) in plans.iter().enumerate() {
             let turn = next_turn(self.tx)?;
             let within = last.map(|o| (o, m.person.as_str()));
-            let flow = self.begin_flow(m.agent, &plan.name, (m.event, turn), &m.hash, within)?;
-            last = Some(flow);
+            let start = Start {
+                agent: m.agent,
+                plan,
+                event: m.event,
+                turn,
+                program: &m.program,
+                hash: &m.hash,
+                outer: within,
+            };
+            let is_last = i + 1 == plans.len();
+            let given = if is_last { details } else { &none };
+            last = Some(self.start_case(start, given)?.map_err(Fault::Error)?);
         }
         let (Some(flow), Some(plan)) = (last, plans.last()) else {
-            return Err(EngineError::Other("a case without a name began".into()));
+            return Err(Fault::Error("There is no case to begin".into()));
         };
         let is_shut = match plan.only_cases {
             true => self

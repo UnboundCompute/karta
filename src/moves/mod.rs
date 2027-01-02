@@ -1,247 +1,128 @@
-//! The moves: what the AI may do with a message besides writing a text and using the tools of
-//! `reply tools [...]`. Each is offered to it as a tool, checked by code, and done by code.
+//! All moves that the AI can have in an agent, worked out from the compiled program alone.
 //!
-//! 1. `all` lists the moves of a program. It knows no person and no database.
-//! 2. `Desk::offer` picks those that are open to one person now (`offer.rs`), and
+//! A move is a tool as AI services know it: a name, a text and a schema for its inputs. Most
+//! are open only at some places, such as while a case is open or at one of its steps. This
+//! list says where, and never whether that is so now: only the engine knows what is saved.
+//!
+//! The same program always gives the same list in the same order, so that an AI service can
+//! keep the start of a request. Two moves that can be open at the same place never share a
+//! name. Cases that stand beside each other may each have a tool with the same name, and then
+//! both are in the list: only the case that is worked on shows its tools.
+//!
+//! Three moves are not in the list, as they belong to no program: `ANSWER`, `CANCEL` and `OPEN`
+//! (`fixed.rs`).
+//!
+//! What the engine does with the list:
+//!
+//! 1. `Desk::offer` picks what is open to one person now (`offer.rs`, `tools.rs`), and
 //!    `Desk::open_now` says in words what is open (`now.rs`).
-//! 3. An answer of the AI is saved with all its calls before any of them runs (`ai/calls.rs`).
-//! 4. `Desk::run_move` checks one call again and does it (`run.rs`).
+//! 2. An answer of the AI is saved with all its calls before any of them runs (`ai/calls.rs`).
+//! 3. `Desk::run_move` checks one call again and does it (`run.rs`, `cancel.rs`). Details and
+//!    answers must come from what the person wrote (`words.rs`).
 
 mod answer;
 mod begin;
+mod cancel;
+mod find;
+mod fixed;
+mod names;
 mod now;
 mod offer;
+mod plain;
 mod quote;
 mod run;
+mod tools;
+mod words;
 
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::Value as Json;
 
-use crate::adapters::ToolInfo;
-use crate::ai::{Shape, object};
-use crate::program::{DataDef, Program, Takes};
-use crate::value::Type;
+use crate::program::Program;
 
-pub(crate) use answer::is_bare;
 pub(crate) use begin::{holds, says};
+pub use fixed::{Act, GUIDE, LAST, Offered};
+pub(crate) use now::HEAD;
 pub use offer::Message;
 pub use run::Ran;
+pub(crate) use words::Seen;
 
-/// Something that the AI may do in a program.
-#[derive(Clone, Debug)]
+/// Gives the answer to a question that is open. No tool can have this name.
+pub const ANSWER: &str = "answer";
+/// Shows the tools of another open case. No tool can have this name.
+pub const OPEN: &str = "open";
+/// Ends an open case. No tool can have this name.
+pub const CANCEL: &str = "cancel";
+
+/// The longest name that AI services take.
+const LONGEST: usize = 64;
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Move {
-    /// What the AI calls it by. It stays the same as long as the program does.
+    /// Has only letters, digits, `_` and `-`, and at most 64 of them.
     pub name: String,
-    /// What it does and when it fits, in words for the AI.
-    pub about: String,
-    /// What the AI must give with it, for `Start` and `Tool`. The other two have fixed inputs.
-    pub inputs: Vec<(String, Type)>,
-    pub place: Place,
-    pub run: Run,
+    /// What the writer says that it is for.
+    pub what: String,
+    /// The JSON schema of its inputs.
+    pub schema: Json,
+    pub does: Does,
+    /// It is open at each of these places. There is always at least one.
+    pub open: Vec<Open>,
+    /// Steps that must have a value before it is open.
+    pub needs: Vec<Need>,
 }
 
-/// Where a move can be made.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Place {
-    Anywhere,
-    /// While a case of this name is the one in use, and if there is a step, while it is there.
-    In {
+/// What the engine does when the AI makes a move.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Does {
+    /// Runs the tool with this name in the program. `of` is the case that it stands in.
+    Tool { tool: String, of: Option<String> },
+    /// Asks an MCP server: `Files.read` for one tool, and `Files.` for all that it has. The
+    /// texts and schemas are known only once the server was asked, and so are the names of all.
+    Server { tool: String },
+    /// Begins the case whose plan has this name, with the inputs as its details. Its `for` and
+    /// its `if` must hold too, which code checks.
+    Start { case: String },
+}
+
+/// A case is meant by the name of its plan.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Open {
+    Always,
+    /// While this `on` runs, and nowhere else.
+    On(String),
+    /// While this case is open.
+    Case(String),
+    /// While this case is at an instruction outside of its steps.
+    Outside(String),
+    /// While this case is at this step.
+    Step {
         case: String,
-        step: Option<String>,
+        step: String,
     },
 }
 
-/// What a move does.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Run {
-    /// Starts the case of this name. One that stands in another case starts inside that.
-    Start(String),
-    /// Gives a value to an open question.
-    Answer,
-    /// Makes an open case the one in use.
-    Open,
-    /// Runs the tool of the agent that has this name.
-    Tool(String),
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Need {
+    pub case: String,
+    pub step: String,
 }
 
-/// A move as it was offered for one message, saved with the AI call.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Offered {
-    pub info: ToolInfo,
-    pub act: Act,
-}
-
-/// The program may be another one when the move is made, so a case is kept by its name.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Act {
-    Answer,
-    Open,
-    /// Starts these cases, each inside the one before it, and the first one inside this open
-    /// case.
-    Start(Option<i64>, Vec<String>),
-    /// Runs a tool that belongs to this open case.
-    Tool(i64),
-}
-
-impl Act {
-    /// The order in which the moves of one answer are made. Tools of the agent come last.
-    pub fn order(&self) -> u8 {
-        match self {
-            Act::Answer => 0,
-            Act::Start(..) => 1,
-            Act::Open => 2,
-            Act::Tool(_) => LAST,
-        }
-    }
-
-    /// Does it belong to an open case. Such moves change often, so they stand behind all that
-    /// stays the same.
-    pub fn is_late(&self) -> bool {
-        matches!(self, Act::Start(Some(_), _) | Act::Tool(_))
-    }
-}
-
-/// How the moves are used, in words for the AI. It is the same for every message, and stands
-/// behind the `role` of the writer.
-pub const GUIDE: &str = "Besides writing, you can act on the message with tools. `answer` gives the answer \
-    to an open question, `open` goes to another open case, and each tool whose name begins with `start_` \
-    starts a case. \"Open now\" is a note of the program, not something that the person said.\n\
-    - One message may need several tools. Then call all of them in one answer.\n\
-    - Start a case only if the person really wants or says what stands there. If the message is about a \
-    case that is open already, do not start it again. If it asks for the same with another thing, start \
-    a new one.\n\
-    - If the message could answer more than one open question and nothing in it tells which, such as a \
-    bare \"yes\", answer none of them, not even the newest.\n\
-    - Cases go on by themselves and write to the person themselves. A text that you write together with \
-    these tools is sent only if all of them were accepted. If there is nothing to add, write none.";
-
-/// The order of all that is no move.
-pub const LAST: u8 = 3;
-
-/// The longest name that every service takes is 64. The end is for a number.
-const LONGEST: usize = 56;
-
-/// The moves of an agent, always in the same order.
-pub fn all(program: &Program, kind: &str) -> Vec<Move> {
-    let Some(agent) = program.agent(kind) else {
+/// The moves of this agent, or nothing if the program has no such agent.
+pub fn moves(program: &Program, agent: &str) -> Vec<Move> {
+    let Some(agent) = program.agent(agent) else {
         return Vec::new();
     };
-    let mut taken: Vec<String> = agent.tools.iter().map(|t| t.name.clone()).collect();
-    let mut all = vec![
-        general(&mut taken, "answer", ANSWER, Run::Answer),
-        general(&mut taken, "open", OPEN, Run::Open),
-    ];
-    for plan in agent.cases.iter().filter_map(|c| c.plan.as_ref()) {
-        let Takes::Meaning(text) = &plan.when else {
-            continue;
-        };
-        let part = match &plan.within {
-            Some(outer) => format!(" It is a part of the case \"{outer}\"."),
-            None => String::new(),
-        };
-        all.push(Move {
-            name: free(&mut taken, &format!("start_{}", plain(text))),
-            about: format!("Starts the case \"{text}\".{part}"),
-            inputs: Vec::new(),
-            place: match &plan.within {
-                Some(outer) => Place::In {
-                    case: outer.clone(),
-                    step: None,
-                },
-                None => Place::Anywhere,
-            },
-            run: Run::Start(plan.name.clone()),
-        });
+    let mut all = find::all(program, agent);
+    names::give(&mut all);
+    for m in &mut all {
+        m.open.sort();
+        m.open.dedup();
     }
+    all.sort_by(|a, b| (&a.open, &a.does, &a.name).cmp(&(&b.open, &b.does, &b.name)));
     all
 }
 
-const ANSWER: &str = "Gives the person's answer to an open question, by its number under \"Open now\". Put it \
-    in `value`, in the form that stands there, and take it only from what the person wrote. A \"no\" to a \
-    yes or no question is an answer. If the person clearly tries to answer that question but the value \
-    cannot be told from it, leave `value` out and put a short message that asks again into `unclear`, in \
-    the person's language. It is sent for you.";
-
-const OPEN: &str = "Goes to another open case of the person, by its number under \"Open now\". You then see \
-    what can be done there. It is not needed to answer a question or to start something new.";
-
-fn general(taken: &mut Vec<String>, name: &str, about: &str, run: Run) -> Move {
-    Move {
-        name: free(taken, name),
-        about: about.into(),
-        inputs: Vec::new(),
-        place: Place::Anywhere,
-        run,
-    }
-}
-
-impl Move {
-    /// As the AI sees it.
-    pub fn info(&self, data: &[DataDef]) -> ToolInfo {
-        let number = json!({ "type": "integer", "description": "its number, without `#`" });
-        let (inputs, loose) = match self.run {
-            Run::Answer => {
-                // The form depends on the question, so code checks it and not the service.
-                let value =
-                    json!({ "description": "the answer, in the form that the question has" });
-                let unclear = json!({ "type": "string", "description": "only without `value`" });
-                let fields = [("question", number), ("value", value), ("unclear", unclear)];
-                let mut all = object(fields);
-                all["required"] = json!(["question"]);
-                (all, true)
-            }
-            Run::Open => (object([("case", number)]), false),
-            Run::Start(_) | Run::Tool(_) => (Shape::inputs(&self.inputs, data).schema(), false),
-        };
-        ToolInfo {
-            name: self.name.clone(),
-            what: self.about.clone(),
-            inputs,
-            loose,
-        }
-    }
-}
-
-/// The words of a case as a name that services take.
-fn plain(text: &str) -> String {
-    let mut name = String::new();
-    for c in text.chars() {
-        match c.is_ascii_alphanumeric() {
-            true => name.push(c.to_ascii_lowercase()),
-            false if !name.is_empty() && !name.ends_with('_') => name.push('_'),
-            false => {}
-        }
-    }
-    let name: String = name.chars().take(LONGEST - "start_".len()).collect();
-    match name.trim_end_matches('_') {
-        "" => "case".into(),
-        name => name.into(),
-    }
-}
-
-/// Two cases can look the same once their names are cut or cleaned.
-fn free(taken: &mut Vec<String>, name: &str) -> String {
-    let mut free = name.to_string();
-    let mut n = 2;
-    while taken.contains(&free) {
-        free = format!("{name}_{n}");
-        n += 1;
-    }
-    taken.push(free.clone());
-    free
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_are_plain_and_each_is_there_once() {
-        let mut taken = vec!["start_refund".to_string()];
-        assert_eq!(plain("They ask: \"when?\""), "they_ask_when");
-        assert_eq!(plain("पैसे"), "case");
-        assert!(plain(&"long ".repeat(30)).len() < LONGEST);
-        assert_eq!(free(&mut taken, "start_refund"), "start_refund_2");
-        assert_eq!(free(&mut taken, "start_refund"), "start_refund_3");
-    }
+/// The move that begins this case, by the name of its plan.
+pub fn start_of<'m>(all: &'m [Move], case: &str) -> Option<&'m Move> {
+    let of = |m: &&Move| matches!(&m.does, Does::Start { case: c } if c == case);
+    all.iter().find(of)
 }

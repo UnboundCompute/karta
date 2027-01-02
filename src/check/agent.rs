@@ -4,6 +4,7 @@ use super::fns::Todo;
 use super::whole::{self, Whole};
 use super::{AgentInfo, Checker, Place};
 use crate::ast::*;
+use crate::parser::MESSAGE;
 use crate::program::*;
 use crate::value::{Type, Value};
 use crate::{ast, program, prompt};
@@ -101,6 +102,7 @@ impl<'a> Checker<'a> {
             self.key_as(key);
             def.ons.push(self.on(i, o));
         }
+        self.free_reply(w.tools.iter().map(|(_, t)| &t.fun.name), &def.ons);
         for (key, w) in &w.works {
             self.key_as(key);
             def.works.push(self.work(w, false));
@@ -237,7 +239,8 @@ impl<'a> Checker<'a> {
             code,
             cleanup,
             whole,
-            is_reply: o.is_reply,
+            // No name in the code can have a space.
+            reply: o.pattern.bind.as_ref().is_some_and(|n| n.text == MESSAGE),
         }
     }
 

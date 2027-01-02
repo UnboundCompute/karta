@@ -15,7 +15,7 @@ use crate::work::{Change, Desk, Flow};
 const PLAIN: &str = "This could not be completed, so please disregard the last messages about it.";
 
 impl Engine {
-    /// Begins to tell everybody who was told something by this flow.
+    /// Begins to tell everybody who was told something by this flow, except one who knows.
     pub(super) fn tell_all(
         &self,
         desk: &Desk,
@@ -23,9 +23,11 @@ impl Engine {
         work: i64,
         flow: i64,
         mut frame: Frame,
+        knows: Option<&str>,
     ) -> Res<()> {
         if let Some(log) = frame.log_mut() {
             log.telling = desk.told(flow)?;
+            log.telling.retain(|(p, _)| Some(p.as_str()) != knows);
         }
         self.tell(desk, agent, work, frame)
     }
@@ -42,7 +44,7 @@ impl Engine {
     /// What somebody does to a flow by hand.
     pub(super) fn change_flow(&self, id: i64, change: &Change) -> Res<Result<(), String>> {
         self.write("a change of a flow", |desk| match change {
-            Change::Cancel => self.stop_flow(desk, id, false),
+            Change::Cancel => self.stop_flow(desk, id, (false, None)),
             _ => desk.change_flow(id, change),
         })
     }
@@ -54,9 +56,9 @@ impl Engine {
         };
         match self.goes_back(&flow)? {
             // It says itself why it cannot be, which is no matter here.
-            true => self.stop_flow(desk, id, true).map(|_ended| ()),
+            true => self.stop_flow(desk, id, (true, None)).map(|_ended| ()),
             false => {
-                self.end_inner(desk, id, true)?;
+                self.end_inner(desk, id, (true, None))?;
                 desk.close_flow(&flow)
             }
         }
@@ -68,9 +70,15 @@ impl Engine {
         Ok(find(&program, &kind, &flow.name).is_none_or(|(_, _, plan)| plan.transaction))
     }
 
-    /// Takes back what a case has done, and tells people.
-    fn stop_flow(&self, desk: &Desk, id: i64, closed: bool) -> Res<Result<(), String>> {
-        self.end_inner(desk, id, closed)?;
+    /// Takes back what a case has done, and tells people, except one who knows. `closed`: its
+    /// time is over.
+    pub(super) fn stop_flow(
+        &self,
+        desk: &Desk,
+        id: i64,
+        (closed, knows): (bool, Option<&str>),
+    ) -> Res<Result<(), String>> {
+        self.end_inner(desk, id, (closed, knows))?;
         let (flow, frame) = match desk.cancel_flow(id)? {
             Ok(found) => found,
             Err(why) => return Ok(Err(why)),
@@ -80,19 +88,24 @@ impl Engine {
         }
         // Without a transaction, what was said stays true.
         if self.goes_back(&flow)? {
-            self.tell_all(desk, flow.agent, flow.work, id, frame)?;
+            self.tell_all(desk, flow.agent, flow.work, id, frame, knows)?;
         }
         Ok(Ok(()))
     }
 
     /// Ends the open cases in this one before it, as they came later. Each one goes by its own
     /// `transaction`.
-    pub(super) fn end_inner(&self, desk: &Desk, outer: i64, closed: bool) -> Res<()> {
+    pub(super) fn end_inner(
+        &self,
+        desk: &Desk,
+        outer: i64,
+        (closed, knows): (bool, Option<&str>),
+    ) -> Res<()> {
         for id in desk.inner_open(outer)? {
             match closed {
                 true => self.close_flow(desk, id)?,
                 false => {
-                    let _ended = self.stop_flow(desk, id, false)?;
+                    let _ended = self.stop_flow(desk, id, (false, knows))?;
                 }
             }
         }

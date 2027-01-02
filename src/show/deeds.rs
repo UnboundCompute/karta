@@ -70,7 +70,10 @@ impl Deeds {
             | StmtKind::Wait(_)
             | StmtKind::WaitEvent(_)
             | StmtKind::Step(_)
+            | StmtKind::Unique(_)
+            | StmtKind::Tool(_)
             | StmtKind::TransactionOff
+            | StmtKind::CancelOff
             | StmtKind::Remember(_)
             | StmtKind::Remind(..)
             | StmtKind::Instruct(_)

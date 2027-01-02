@@ -42,11 +42,9 @@ fn runs(path: &Path, program: &Program) -> Result<(), String> {
 
 /// The program as a drawing. Mistakes are shown instead, as in `karta check`.
 pub fn show(path: &Path) -> Result<String, String> {
-    load(path)?;
-    Ok(karta::show::draw(
-        &source(path)?,
-        &Project::at(folder(path)),
-    ))
+    let (program, _) = load(path)?;
+    let drawn = karta::show::draw(&source(path)?, &Project::at(folder(path)));
+    Ok(drawn + &karta::show::can_do(&program))
 }
 
 fn folder(path: &Path) -> &Path {

@@ -92,6 +92,15 @@ impl Turn<'_> {
         Ok(true)
     }
 
+    /// Is it the one record that this person can choose, so that nobody has to name it.
+    pub(crate) fn is_only_choice(&mut self, v: &Value, person: &str) -> Res<bool> {
+        let Value::Ref(data, id) = v else {
+            return Ok(false);
+        };
+        let def = self.def(data)?;
+        Ok(self.choices(def, person)? == [id.clone()])
+    }
+
     fn choices(&mut self, def: &DataDef, person: &str) -> Res<Vec<RowId>> {
         let owner = self.owner(def)?;
         let table = self.book().table(def, owner)?;

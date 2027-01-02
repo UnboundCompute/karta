@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{NOTHING, Question};
 use crate::adapters::Round;
-use crate::moves::{Act, Message, Ran};
+use crate::moves::{Act, Message, Ran, Seen};
 use crate::program::Program;
 use crate::records::private::Pairs;
 use crate::store::{EngineError, json, unjson};
@@ -32,6 +32,7 @@ pub(crate) struct Ready {
     pub(crate) message: Message,
     pub(crate) act: Act,
     pub(crate) input: serde_json::Value,
+    pub(crate) seen: Seen,
 }
 
 struct Done {
@@ -83,10 +84,12 @@ impl Desk<'_> {
         let mut input = unjson(&input)?;
         let keeper = c.work.unwrap_or(-message.event);
         Pairs::of(self.tx, keeper)?.restore_json(&mut input);
+        let seen = Seen::of(&question, &self.rounds(c.think)?);
         Ok(Some(Ready {
             message,
             act,
             input,
+            seen,
         }))
     }
 
@@ -141,7 +144,7 @@ impl Desk<'_> {
         let is_over = message.is_some() && done.iter().all(|d| d.is_quiet);
         let keeper = work.unwrap_or_else(|| -event.unwrap_or(0));
         if let Some(m) = message.filter(|_| !is_over) {
-            question.moves = self.offer(&m)?;
+            question.moves = self.offer(&m, work.is_some())?;
             let now = self.open_now(&m, keeper)?;
             if let Some(last) = done.last_mut() {
                 last.result.push_str(&format!("\n\n{now}"));

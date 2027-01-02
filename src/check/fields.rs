@@ -139,6 +139,7 @@ impl Checker<'_> {
                     slot,
                     ty,
                     mutable: false,
+                    given: false,
                 });
             }
             self.want(e, &Type::Bool, "A condition");

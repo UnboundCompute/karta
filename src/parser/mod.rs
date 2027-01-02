@@ -8,6 +8,7 @@ mod agent;
 mod case;
 mod data;
 mod decl;
+mod details;
 mod expr;
 mod flow;
 mod lines;
@@ -56,6 +57,7 @@ pub fn parse(text: &str, from: usize) -> (File, Vec<Diag>) {
         told: Vec::new(),
         named: BTreeSet::new(),
         text_len: text.len(),
+        heads: false,
     };
     let mut file = p.file();
     file.told = p.told;
@@ -85,6 +87,8 @@ struct Parser {
     /// Words of the language that the program uses as names.
     named: BTreeSet<String>,
     text_len: usize,
+    /// While reading whom a case is for, which brackets with its details may follow.
+    heads: bool,
 }
 
 impl Parser {

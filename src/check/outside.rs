@@ -102,6 +102,7 @@ impl Checker<'_> {
                 slot,
                 ty,
                 mutable: false,
+                given: false,
             }));
         }
         for (n, t) in names {

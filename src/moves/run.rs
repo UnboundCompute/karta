@@ -1,15 +1,16 @@
 //! Makes one move that the AI has chosen. What was open may have ended since it was offered, so
 //! all is checked again here. Whoever calls this undoes everything if it fails.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde_json::Value as Json;
 
+use super::words::Seen;
 use super::{Act, Message};
 use crate::ai::Shape;
 use crate::program::Plan;
 use crate::store::{EngineError, Fault};
 use crate::value::Value;
-use crate::work::{Asked, Desk, TALK_TEXT};
+use crate::work::{Asked, Desk, Given, TALK_TEXT};
 
 /// A move that was accepted.
 #[derive(Debug)]
@@ -22,11 +23,11 @@ pub struct Ran {
     pub outcome: Option<&'static str>,
 }
 
-fn refuse<T>(why: impl Into<String>) -> Result<T, Fault> {
+pub(super) fn refuse<T>(why: impl Into<String>) -> Result<T, Fault> {
     Err(Fault::Error(why.into()))
 }
 
-fn number(input: &Json, name: &str) -> Result<i64, Fault> {
+pub(super) fn number(input: &Json, name: &str) -> Result<i64, Fault> {
     let v = &input[name];
     let text = || v.as_str()?.trim().trim_start_matches('#').parse().ok();
     match v.as_i64().or_else(text) {
@@ -36,17 +37,22 @@ fn number(input: &Json, name: &str) -> Result<i64, Fault> {
 }
 
 impl Desk<'_> {
-    /// Does one move, or says to the AI why it cannot be done.
-    pub(crate) fn run_move(&self, m: &Message, act: &Act, input: &Json) -> Result<Ran, Fault> {
+    /// Does one move, or says to the AI why it cannot be done. The engine itself cancels.
+    pub(crate) fn run_move(
+        &self,
+        m: &Message,
+        act: &Act,
+        (input, seen): (&Json, &Seen),
+    ) -> Result<Ran, Fault> {
         match act {
-            Act::Answer => self.answer_move(m, input),
+            Act::Answer => self.answer_move(m, input, seen),
             Act::Open => self.open_move(m, input),
-            Act::Start(flow, path) => self.start_move(m, *flow, path),
-            Act::Tool(_) => refuse("A tool does not run here"),
+            Act::Start(flow, path) => self.start_move(m, (*flow, path), (input, seen)),
+            Act::Cancel | Act::Tool(_) => refuse("This cannot be done here"),
         }
     }
 
-    fn answer_move(&self, m: &Message, input: &Json) -> Result<Ran, Fault> {
+    fn answer_move(&self, m: &Message, input: &Json, seen: &Seen) -> Result<Ran, Fault> {
         let id = number(input, "question")?;
         let open = self.questions_for(m)?;
         let Some(q) = open.iter().find(|q| q.id == id) else {
@@ -65,11 +71,8 @@ impl Desk<'_> {
                 outcome,
             });
         }
-        if super::is_bare(m.text(), &open) {
-            return refuse(
-                "The message fits more than one open question, and nothing in it tells which. \
-                 Ask the person which one is meant",
-            );
+        if let Some(why) = self.is_unclear(m, (q, &open), (input, seen))? {
+            return refuse(why);
         }
         let value = &input["value"];
         if value.is_null()
@@ -93,6 +96,9 @@ impl Desk<'_> {
             return refuse(format!(
                 "The value for question {id} is no record that this person can choose"
             ));
+        }
+        if let Some(why) = self.is_unheard(m, q, &v, input)? {
+            return refuse(why);
         }
         self.answered(m, q, &v)?;
         Ok(Ran {
@@ -132,52 +138,73 @@ impl Desk<'_> {
         })
     }
 
-    fn start_move(&self, m: &Message, flow: Option<i64>, path: &[String]) -> Result<Ran, Fault> {
-        let Some(case) = path.last() else {
+    fn start_move(
+        &self,
+        m: &Message,
+        (mut outer, mut path): (Option<i64>, &[String]),
+        (input, seen): (&Json, &Seen),
+    ) -> Result<Ran, Fault> {
+        let flows = self.flows_for(m)?;
+        // An earlier move may have opened a case that only holds others.
+        while let [door, _, ..] = path
+            && let Some(flow) = flows.iter().find(|f| f.name == *door)
+        {
+            (outer, path) = (Some(flow.id), &path[1..]);
+        }
+        let is_open = outer.is_none_or(|id| flows.iter().any(|f| f.id == id));
+        let plans: Option<Vec<&Plan>> = path.iter().map(|name| m.plan(name)).collect();
+        let Some(plans) = plans.filter(|_| is_open) else {
+            return refuse("This case cannot start any more: the case around it is closed");
+        };
+        let Some(plan) = plans.last() else {
             return refuse("There is no such case");
         };
+        let (details, note) = self.heard_details(m, plan, (input, seen))?;
         // Two starts that are the same are one: nothing would tell the cases apart.
-        if let Some(there) = self.started(m, flow, case)? {
+        if let Some(there) = self.started(m, outer, &plan.name, &details)? {
             return Ok(Ran {
                 text: format!("It is case #{there}, which this message has started already"),
                 is_look: false,
                 outcome: Some("case"),
             });
         }
-        let is_open = match flow {
-            Some(flow) => self.flows_for(m)?.iter().any(|f| f.id == flow),
-            None => true,
-        };
-        let plans: Option<Vec<&Plan>> = path.iter().map(|name| m.plan(name)).collect();
-        let Some(plans) = plans.filter(|_| is_open) else {
-            return refuse("This case cannot start any more: the case around it is closed");
-        };
         for (i, plan) in plans.iter().enumerate() {
-            if !self.case_fits(m, plan, flow.filter(|_| i == 0))? {
+            if !self.case_fits(m, plan, outer.filter(|_| i == 0))? {
                 return refuse("This case is not open to this person now");
             }
         }
-        let (id, is_shut) = self.begin_cases(m, flow, &plans)?;
+        let (id, is_shut) = self.begin_cases(m, outer, (&plans, &details))?;
         Ok(Ran {
-            text: format!("Started as case #{id}"),
-            is_look: is_shut,
+            text: match &note {
+                Some(note) => format!(
+                    "Started as case #{id}. {note}. Do not start it again for that: if it matters, ask the \
+                     person"
+                ),
+                None => format!("Started as case #{id}"),
+            },
+            is_look: is_shut || note.is_some(),
             outcome: (!is_shut).then_some("case"),
         })
     }
 
+    /// A case that this message has begun with the same details.
     fn started(
         &self,
         m: &Message,
         outer: Option<i64>,
         case: &str,
+        details: &Given,
     ) -> Result<Option<i64>, EngineError> {
-        Ok(self
-            .tx
-            .prepare_cached(
-                "SELECT id FROM karta_flows WHERE event = ?1 AND agent = ?2 AND name = ?3
-                   AND (?4 IS NULL OR outer = ?4) ORDER BY id DESC LIMIT 1",
-            )?
-            .query_row(params![m.event, m.agent, case, outer], |r| r.get(0))
-            .optional()?)
+        let mut stmt = self.tx.prepare_cached(
+            "SELECT id FROM karta_flows WHERE event = ?1 AND agent = ?2 AND name = ?3
+               AND (?4 IS NULL OR outer = ?4) AND state <> 'cancelled' ORDER BY id DESC",
+        )?;
+        let all = stmt.query_map(params![m.event, m.agent, case, outer], |r| r.get(0))?;
+        for id in all.collect::<Result<Vec<i64>, _>>()? {
+            if self.details_of(id)? == *details {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 }

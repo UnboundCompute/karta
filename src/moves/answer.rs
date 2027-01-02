@@ -11,11 +11,11 @@ use crate::work::{Asked, Desk};
 
 type Res<T> = Result<T, EngineError>;
 
-/// Would a bare word like "yes" or "2" answer more than one of these. Then nothing in the
-/// message tells which, whatever the AI says.
-pub(crate) fn is_bare(text: &str, open: &[Asked]) -> bool {
+/// Those of the questions that a bare word like "yes" or "2" answers. If there are several,
+/// nothing in the message tells which is meant.
+pub(super) fn fitting<'q>(text: &str, open: &'q [Asked]) -> Vec<&'q Asked> {
     let fits = |q: &&Asked| q.shape != Shape::Text && q.read_plain(text).is_some();
-    open.iter().filter(fits).count() > 1
+    open.iter().filter(fits).collect()
 }
 
 impl Desk<'_> {

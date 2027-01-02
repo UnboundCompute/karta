@@ -104,7 +104,7 @@ impl Parser {
         Ok(())
     }
 
-    fn names(&mut self, what: &str) -> Res<Vec<Name>> {
+    pub(super) fn names(&mut self, what: &str) -> Res<Vec<Name>> {
         let mut names = vec![self.name(what)?];
         while self.eat(",") {
             names.push(self.name(what)?);

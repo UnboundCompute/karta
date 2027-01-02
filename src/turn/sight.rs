@@ -116,7 +116,7 @@ impl<'a> Turn<'a> {
 
     /// The same with the id of each record, for the AI and for code outside, which give a
     /// record back by its id.
-    pub(super) fn open_ids(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
+    pub(crate) fn open_ids(&mut self, f: &mut Frame, v: Value) -> Res<Value> {
         let person = self.viewer()?;
         let v = self.opened(f, v, person.as_deref(), true, INSIDE)?;
         Ok(self.desk.local(v))

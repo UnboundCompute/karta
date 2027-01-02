@@ -34,6 +34,7 @@ mod undo;
 mod values;
 mod within;
 
+pub(crate) use fits::fits;
 pub use frame::{Frame, WorkRef};
 pub use log::Log;
 pub use undo::{Taken, Undo};

@@ -27,10 +27,24 @@ impl Parser {
         };
         let who = match how {
             CaseKind::Event => None,
-            _ if self.eat_word("for") => Some(self.expr()?),
+            _ if self.eat_word("for") => Some(self.head(Self::expr)?),
             _ => None,
         };
-        let cond = self.condition()?;
+        let details = match how {
+            CaseKind::Event => Vec::new(),
+            _ => self.details(&how)?,
+        };
+        let cond = match how {
+            CaseKind::Event => self.condition()?,
+            _ => self.head(Self::condition)?,
+        };
+        if cond.is_some() && self.is("(") && self.at_details() {
+            let at = self.span();
+            return self.error(
+                Diag::new(at, "The details of a case stand before its `if`")
+                    .hint("Write `case \"...\" for WHO (day: Time) if COND { ... }`"),
+            );
+        }
         let span = span.to(self.last_span());
         // A case about events is over at once, and has nothing to clean up.
         let (body, cleanup) = match how {
@@ -41,6 +55,7 @@ impl Parser {
             how,
             pattern,
             who,
+            details,
             cond,
             body,
             cleanup,
@@ -69,7 +84,7 @@ impl Parser {
     }
 
     /// A text without values in it.
-    fn fixed(&mut self, what: &str) -> Res<(String, Span)> {
+    pub(super) fn fixed(&mut self, what: &str) -> Res<(String, Span)> {
         let span = self.span();
         let text = match &self.token().tok {
             Tok::Text(pieces) => match pieces.as_slice() {
@@ -118,11 +133,27 @@ impl Parser {
                     ),
                 )
             }
+            "unique" => {
+                self.next();
+                Some(self.names("a detail").map(|names| {
+                    let span = span.to(self.last_span());
+                    let kind = StmtKind::Unique(names);
+                    (Stmt { kind, span }, 0)
+                }))
+            }
+            "tool" if self.ahead_is(2, "(") => Some(self.inner_tool(span)),
             "transaction" if next == "off" => {
                 self.next();
                 self.next();
                 let span = span.to(self.last_span());
                 let kind = StmtKind::TransactionOff;
+                Some(Ok((Stmt { kind, span }, 0)))
+            }
+            "cancel" if next == "off" => {
+                self.next();
+                self.next();
+                let span = span.to(self.last_span());
+                let kind = StmtKind::CancelOff;
                 Some(Ok((Stmt { kind, span }, 0)))
             }
             _ => None,
@@ -140,10 +171,15 @@ impl Parser {
             head: span,
         };
         let mut d;
-        if self.eat("=") {
+        let ty = match self.eat(":") {
+            true => Some(self.type_name()?),
+            false => None,
+        };
+        if ty.is_some() || self.is("=") {
+            self.need("=")?;
             let value = self.expr()?;
             d = value.depth;
-            step.does = StepDoes::Value(value);
+            step.does = self.found(ty, value, &mut d)?;
             step.head = span.to(self.last_span());
         } else {
             step.cond = self.condition()?;

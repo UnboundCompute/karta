@@ -26,6 +26,12 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn find_tool(&self, name: &str) -> Option<usize> {
+        // The code of a function runs for any case, and so for none of them.
+        if self.flow.func.is_none()
+            && let Some(t) = self.case_tools.iter().rev().find(|t| t.name == name)
+        {
+            return Some(t.func);
+        }
         let full = tool_name(&self.home, name);
         self.fns.iter().position(|f| f.name == full)
     }
@@ -38,7 +44,7 @@ impl<'a> Checker<'a> {
     /// What the AI must write to give this type.
     pub(super) fn shape(&mut self, ty: &Type, span: Span) -> Shape {
         match Shape::of(ty, &self.data) {
-            Ok(shape) => shape,
+            Ok(shape) => shape.with_notes(ty, &self.texts),
             Err(Type::Any) => Shape::Text,
             Err(Type::Own(name)) => {
                 let text = format!(
@@ -101,6 +107,7 @@ impl<'a> Checker<'a> {
             what: t.what.clone(),
             inputs: self.tool_inputs(name).unwrap_or_default(),
             func: self.find_tool(name).unwrap_or_default(),
+            sees: Vec::new(),
         }
     }
 

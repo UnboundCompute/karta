@@ -109,7 +109,7 @@ impl Parser {
                 }
                 let (s, d) = (e.span.to(n.span), e.depth);
                 e = self.link(ExprKind::Field(Box::new(e), n), s, d, LINK)?;
-            } else if self.is("(") && !fresh {
+            } else if self.is("(") && !fresh && !(self.heads && self.at_details()) {
                 let args = self.args()?;
                 let d = args.iter().map(|a| a.value.depth).max().unwrap_or(0);
                 let (s, d) = (e.span.to(self.last_span()), d.max(e.depth));

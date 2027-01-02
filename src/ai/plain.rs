@@ -21,6 +21,7 @@ impl Shape {
                 format!("one {short}, by its id or by what tells it apart from the others")
             }
             Shape::Person => "the name of a person".into(),
+            Shape::Noted(_, of) => of.describe(),
             Shape::List(of) => format!("one or more of these: {}", of.describe()),
             Shape::Option(of) => format!("{}, or nothing", of.describe()),
             Shape::Record(all) => fields(all),
@@ -39,7 +40,7 @@ impl Shape {
     pub fn rows(&self) -> Vec<&str> {
         match self {
             Shape::Row { data, .. } => vec![data],
-            Shape::List(of) | Shape::Option(of) => of.rows(),
+            Shape::List(of) | Shape::Option(of) | Shape::Noted(_, of) => of.rows(),
             Shape::Record(all) => all.iter().flat_map(|(_, s)| s.rows()).collect(),
             Shape::Variant(all) => {
                 let inner = all.iter().filter_map(|(_, s)| s.as_ref());
@@ -54,6 +55,7 @@ impl Shape {
         match self {
             Shape::Text | Shape::Int | Shape::Decimal | Shape::Bool | Shape::Row { .. } => true,
             Shape::Variant(all) => all.iter().all(|(_, s)| s.is_none()),
+            Shape::Noted(_, of) => of.is_plain(),
             _ => false,
         }
     }
@@ -64,6 +66,7 @@ impl Shape {
         let word = text.trim_end_matches(['.', '!']);
         match self {
             _ if text.is_empty() => None,
+            Shape::Noted(_, of) => of.read_plain(text),
             Shape::Text => Some(Value::text(text)),
             Shape::Int => word.parse().ok().map(Value::Int),
             Shape::Decimal => text.parse().ok().map(Value::Decimal),

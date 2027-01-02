@@ -141,7 +141,6 @@ impl Parser {
                     pattern,
                     cond,
                     name,
-                    is_reply: false,
                     policy,
                     body,
                     cleanup,

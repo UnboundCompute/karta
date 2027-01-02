@@ -6,9 +6,11 @@ use rusqlite::params;
 
 use super::gone::Piece;
 use super::{Engine, Res};
-use crate::ai::{Chosen, next_move};
+use crate::ai::{Chosen, Ready, next_move};
+use crate::moves::{Act, Ran};
 use crate::records::outside::{Key, Whose};
 use crate::store::Fault;
+use crate::work::Desk;
 
 impl Engine {
     pub(super) fn step_move(&self) -> Res<bool> {
@@ -29,7 +31,13 @@ impl Engine {
             let Some(ready) = desk.ready_move(c)? else {
                 return Err(Fault::Error("This cannot be done any more".into()));
             };
-            let ran = desk.run_move(&ready.message, &ready.act, &ready.input)?;
+            if let Some(why) = desk.not_cancelled(&ready.message, (c.think, &ready.act))? {
+                return Err(Fault::Error(why));
+            }
+            let ran = match &ready.act {
+                Act::Cancel => self.cancel_move(desk, c, &ready)?,
+                act => desk.run_move(&ready.message, act, (&ready.input, &ready.seen))?,
+            };
             if let Some(outcome) = ran.outcome {
                 // A case that was quick may have passed the message on already.
                 desk.tx
@@ -55,5 +63,25 @@ impl Engine {
             self.last_work.set(work - 1);
         }
         Ok(())
+    }
+
+    /// Ends a case in the same way as `karta flow cancel` does.
+    fn cancel_move(&self, desk: &Desk, c: &Chosen, ready: &Ready) -> Result<Ran, Fault> {
+        let Some(flow) = desk.to_cancel(&ready.message, &ready.input)? else {
+            return Ok(Ran {
+                text: "It is cancelled already".into(),
+                is_look: false,
+                outcome: Some("cancel"),
+            });
+        };
+        // The text of a `reply` tells the person. Without one the case does, like all others.
+        let told = c.work.map(|_| ready.message.person.as_str());
+        self.stop_flow(desk, flow, (false, told))?
+            .map_err(Fault::Error)?;
+        Ok(Ran {
+            text: format!("Case #{flow} is cancelled"),
+            is_look: false,
+            outcome: Some("cancel"),
+        })
     }
 }

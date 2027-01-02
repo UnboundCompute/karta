@@ -153,20 +153,27 @@ impl Turn<'_> {
         question.hidden = self.hidden(&who, &served)?;
         question.served = served.into_iter().cloned().collect();
         for name in own {
-            let Some(tool) = all.iter().find(|t| t.name == *name) else {
+            let of_case = match f.flow_id() {
+                Some(flow) => self
+                    .desk
+                    .case_tool(self.program, who.kind, (flow, name))?
+                    .map(|(tool, _)| tool),
+                None => None,
+            };
+            let Some(tool) = of_case.or_else(|| all.iter().find(|t| t.name == *name)) else {
                 return error(format!("The program is damaged: unknown tool `{name}`"));
             };
             if !gate::hides(self.desk, self.newest, who.agent, who.kind, name)? {
                 question.tools.push(ToolInfo {
                     name: name.clone(),
                     what: tool.what.clone(),
-                    inputs: Shape::inputs(&tool.inputs, &self.program.data).schema(),
+                    inputs: Shape::of_inputs(&tool.inputs, self.program).schema(),
                     loose: false,
                 });
             }
         }
         if let Some(m) = self.looped(f)? {
-            let moves = self.desk.offer(&m)?;
+            let moves = self.desk.offer(&m, true)?;
             if !moves.is_empty() || !self.desk.questions_for(&m)?.is_empty() {
                 let keeper = self.secret_keeper().unwrap_or(-m.event);
                 question.offer(moves, self.desk.open_now(&m, keeper)?);
@@ -193,7 +200,7 @@ impl Turn<'_> {
             .query_row([work], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let ons = self.program.agent(who.kind).map_or(&[][..], |a| &a.ons);
         match ons.get(place) {
-            Some(on) if is_on && on.is_reply => Ok(self.desk.message(event, who.agent)?),
+            Some(on) if is_on && on.reply => Ok(self.desk.message(event, who.agent)?),
             _ => Ok(None),
         }
     }

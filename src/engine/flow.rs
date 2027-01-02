@@ -164,7 +164,7 @@ impl Engine {
         let place = desk.place();
         desk.drop_thinks(w.id)?;
         desk.close_questions(w.id, None)?;
-        self.end_inner(desk, flow.id, false)?;
+        self.end_inner(desk, flow.id, (false, None))?;
         let taken = desk.take_back_all(w.agent, w.id)?;
         self.settle_all(desk, w.agent, taken.stopped)?;
         desk.clear_answers(flow.id, (!plan.transaction).then_some(step))?;
@@ -203,7 +203,7 @@ impl Engine {
             desk.report(w.agent, &left)?;
         }
         if plan.transaction {
-            self.tell_all(desk, w.agent, w.id, flow.id, frame)?;
+            self.tell_all(desk, w.agent, w.id, flow.id, frame, None)?;
         }
         Ok(())
     }

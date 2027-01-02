@@ -22,7 +22,7 @@ impl Engine {
             let Some(m) = desk.message(e.seq, agent)? else {
                 return Ok(false);
             };
-            let moves = desk.offer(&m)?;
+            let moves = desk.offer(&m, false)?;
             let can_start = moves.iter().any(|m| matches!(m.act, Act::Start(..)));
             if !can_start && desk.questions_for(&m)?.is_empty() {
                 return Ok(false);

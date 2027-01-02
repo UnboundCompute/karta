@@ -59,6 +59,8 @@ pub struct Field {
     pub name: Name,
     pub ty: TypeName,
     pub default: Option<Expr>,
+    /// What it means, for the AI that fills it in.
+    pub what: Option<String>,
 }
 
 #[derive(Debug)]
@@ -212,7 +214,7 @@ pub enum CaseKind {
     Exact(Vec<(String, Span)>),
     /// `case if COND`
     If,
-    /// `case "they want a refund"`
+    /// `case "what they want"`
     Meaning(String),
 }
 
@@ -222,6 +224,8 @@ pub struct Case {
     pub pattern: EventPattern,
     /// `for PERSON`, or a group or a list of people.
     pub who: Option<Expr>,
+    /// `(day: Time, note: Text? "only if they said one")`: what the AI fills in to begin it.
+    pub details: Vec<Field>,
     pub cond: Option<Expr>,
     pub body: Block,
     pub cleanup: Option<Block>,
@@ -245,8 +249,6 @@ pub struct On {
     pub policy: Policy,
     pub body: Block,
     pub cleanup: Option<Block>,
-    /// Written as `reply`.
-    pub is_reply: bool,
     pub span: Span,
 }
 

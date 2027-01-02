@@ -3,7 +3,7 @@
 use super::{Checker, Place};
 use crate::ast::*;
 use crate::diag::Span;
-use crate::program::{self, Code, Op, Plan, StepOp, StepPlan, Takes};
+use crate::program::{self, Code, Detail, Op, Plan, StepOp, StepPlan, Takes};
 use crate::value::{Type, Value};
 
 /// The steps of a case, while its body is checked.
@@ -13,28 +13,34 @@ pub(super) struct Steps {
     /// Inside the code of a step.
     inside: bool,
     transaction: bool,
+    no_cancel: bool,
     /// The values of its steps, with where each is written.
     pub(super) values: Vec<Outer>,
     /// What it stands in.
     pub(super) within: Option<String>,
+    pub(super) details: Vec<Detail>,
+    pub(super) unique: Vec<Vec<String>>,
 }
 
-/// The value of a step, as a case further in can use it.
+/// The value of a step or a detail, as a case further in can use it.
 #[derive(Clone)]
 pub(super) struct Outer {
     pub name: Name,
     pub ty: Type,
+    /// How many cases further out it belongs.
+    pub up: usize,
+    pub detail: bool,
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     /// A case and the cases in it, each of which is a flow of its own.
-    pub(super) fn long_case(&mut self, c: &Case, all: &mut Vec<program::Case>) {
+    pub(super) fn long_case(&mut self, c: &'a Case, all: &mut Vec<program::Case>) {
         self.case_in(c, all, None);
     }
 
     pub(super) fn case_in(
         &mut self,
-        c: &Case,
+        c: &'a Case,
         all: &mut Vec<program::Case>,
         outer: Option<(&str, &[Outer])>,
     ) {
@@ -49,15 +55,19 @@ impl Checker<'_> {
         }
         let message = self.event_type("Message");
         let known = outer.map_or(&[][..], |o| o.1);
+        let (details, mut own) = self.details(c, known);
         let mut needs = Vec::new();
         let cond = (c.cond.is_some() || c.who.is_some()).then(|| -> Code {
             self.begin(Place::Condition);
             self.bind_event(&c.pattern, message.clone());
             let slots = self.outer_values(known);
+            self.flow.later = c.details.iter().map(|d| d.name.text.clone()).collect();
             self.holds_for(c);
             self.used(&slots, &mut needs);
             self.finish()
         });
+        let tools_before = self.case_tools.len();
+        let mut tools = self.add_case_tools(c, &name);
         self.begin(Place::Work);
         let has = |what: fn(&StmtKind) -> bool| c.body.stmts.iter().any(|s| what(&s.kind));
         let inner = has(|s| matches!(s, StmtKind::Inner(_)));
@@ -66,16 +76,25 @@ impl Checker<'_> {
             use StmtKind as K;
             matches!(
                 s.kind,
-                K::Inner(_) | K::Remember(_) | K::Remind(..) | K::TransactionOff
+                K::Inner(_)
+                    | K::Remember(_)
+                    | K::Remind(..)
+                    | K::TransactionOff
+                    | K::CancelOff
+                    | K::Unique(_)
+                    | K::Tool(_)
             )
         };
         self.flow.case = Some(Steps {
             transaction: !has(|s| matches!(s, StmtKind::TransactionOff)),
+            no_cancel: has(|s| matches!(s, StmtKind::CancelOff)),
             within: outer.map(|o| o.0.to_string()),
+            details,
             ..Steps::default()
         });
         self.bind_event(&c.pattern, message.clone());
         let slots = self.outer_values(known);
+        self.outer_values(&own);
         self.block(&c.body);
         if inner && !steps {
             self.wait_for_inner(&name);
@@ -87,10 +106,16 @@ impl Checker<'_> {
         let cleanup = c.cleanup.as_ref().map(|body| {
             self.begin(Place::Work);
             self.bind_event(&c.pattern, message);
+            self.outer_details(known);
+            self.outer_values(&own);
             self.block(body);
             self.op(Op::Return);
             self.finish()
         });
+        let mut sees = own.clone();
+        sees.extend(steps.values.iter().cloned());
+        sees.extend(known.iter().cloned());
+        self.case_tools(c, &mut tools, &sees);
         all.push(program::Case {
             event: "Message".into(),
             code,
@@ -103,10 +128,14 @@ impl Checker<'_> {
                 cond,
                 cleanup,
                 transaction: steps.transaction,
+                no_cancel: steps.no_cancel,
                 steps: steps.plan,
                 within: steps.within,
                 needs,
                 only_cases: inner && c.body.stmts.iter().all(setting),
+                details: steps.details,
+                unique: steps.unique,
+                tools,
             }),
         });
         // The value of the last step is there only when the case ends.
@@ -115,7 +144,10 @@ impl Checker<'_> {
             StmtKind::Step(s) => Some(s.name.text.as_str()),
             _ => None,
         });
-        self.within(c, all, &name, &steps.values, last);
+        own.extend(steps.values);
+        own.extend(known.iter().filter(|o| o.detail).cloned());
+        self.within(c, all, &name, &own, last);
+        self.case_tools.truncate(tools_before);
     }
 
     /// How the case matches, and the name of its flows.
@@ -183,6 +215,21 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn cancel_off(&mut self, span: Span) {
+        if self.flow.case.is_none() {
+            self.wrong_hint(
+                span,
+                "`cancel off` can only be used in a case",
+                "It stands at the top of the case, and then its person cannot cancel it by a message",
+            );
+        } else if self.scopes.len() > 2 {
+            self.wrong(
+                span,
+                "`cancel off` is for the whole case. Write it at its top",
+            );
+        }
+    }
+
     pub(super) fn step(&mut self, s: &StepDecl) {
         if !self.may_step(s) {
             return;
@@ -208,6 +255,7 @@ impl Checker<'_> {
         });
         let ty = match &s.does {
             StepDoes::Value(e) => self.value(e),
+            StepDoes::Find(ty, task) => self.find_out(s.head, ty.as_ref(), task),
             StepDoes::Block(b) => {
                 self.block(b);
                 self.op(Op::Const(Value::Unit));
@@ -264,11 +312,13 @@ impl Checker<'_> {
             op.sets = outer;
         }
         self.draw(s, from);
-        if let StepDoes::Value(_) = s.does {
+        if !matches!(s.does, StepDoes::Block(_)) {
             if let Some(c) = &mut self.flow.case {
                 c.values.push(Outer {
                     name: s.name.clone(),
                     ty: ty.clone(),
+                    up: 0,
+                    detail: false,
                 });
             }
             let n = self.declare(&s.name, ty, false);
@@ -333,6 +383,14 @@ impl Checker<'_> {
                 s.name.span,
                 format!("This case already has a step `{}`", s.name.text),
                 "What a step gave is saved under its name, so each needs its own",
+            );
+            return false;
+        }
+        if case.details.iter().any(|d| d.name == s.name.text) {
+            self.wrong_hint(
+                s.name.span,
+                format!("This case already has a detail `{}`", s.name.text),
+                "Choose another name for the step",
             );
             return false;
         }
