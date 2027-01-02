@@ -118,6 +118,16 @@ impl<'a> Turn<'a> {
         f.changes += 1;
     }
 
+    /// Work that cancelled the case which it belonged to keeps what it does.
+    pub(super) fn still_kept(&self, f: &mut Frame, work: Option<i64>) -> Res<()> {
+        if let Some(work) = work
+            && f.flow.is_none()
+        {
+            f.keep = f.keep && self.desk.belongs(work)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn write_notes(&mut self, f: &mut Frame) -> Res<()> {
         let owner = self.who()?.owner();
         for (n, what) in std::mem::take(&mut self.notes) {

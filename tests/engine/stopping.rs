@@ -148,7 +148,14 @@ fn work_can_stop_itself_and_everything_else() {
     // What a case asked for because of the same event is spared, and older work is not.
     assert_eq!(
         b.texts(),
-        ["bye all", "bye self", "bye none", "after none", "slow all"]
+        [
+            "bye all",
+            "after all",
+            "bye self",
+            "bye none",
+            "after none",
+            "slow all"
+        ]
     );
     assert_eq!(b.reports(), [""; 0]);
 }

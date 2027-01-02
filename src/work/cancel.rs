@@ -1,6 +1,6 @@
 //! Cancels work, with the actions that it has not sent yet.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Params, params};
 
 use super::{ACTIVE, ActionRow, Desk, Res, Spare, action_row};
 use crate::turn::Frame;
@@ -53,7 +53,7 @@ impl Desk<'_> {
         self.drop_ask(id)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
                    WHERE work = ?1 AND state IN ('asked','held','kept','sending','recovering')";
-        self.stop_actions(sql, id, spare)?;
+        self.stop_actions(sql, [id], spare)?;
         Ok(names)
     }
 
@@ -106,11 +106,11 @@ impl Desk<'_> {
         Ok(Frame::read(&frame)?.undo_from().map(|from| (agent, from)))
     }
 
-    fn stop_actions(&self, sql: &str, param: i64, spare: Spare) -> Res<()> {
+    fn stop_actions(&self, sql: &str, of: impl Params, spare: Spare) -> Res<()> {
         let rows: Vec<ActionRow> = self
             .tx
             .prepare_cached(sql)?
-            .query_map([param], action_row)?
+            .query_map(of, action_row)?
             .collect::<Result<_, _>>()?;
         for a in rows {
             if spare.keeps(a.turn, a.by_case, a.event) {
@@ -142,9 +142,10 @@ impl Desk<'_> {
         self.cancel_where(agent, Some(base), me, spare)
     }
 
-    /// Stops all work, drops waiting events older than the one that caused this turn, and
-    /// drops every unsent action of the agent.
+    /// Stops all other work, and drops waiting events older than the one that caused this turn
+    /// and every unsent action of the agent. The work that calls it goes on to its end.
     pub fn cancel_all(&self, agent: i64, me: Option<i64>, spare: Spare) -> Res<Vec<String>> {
+        self.leave_open_case(me)?;
         let names = self.cancel_where(agent, None, me, spare)?;
         let sender: Option<String> = match spare.event {
             Some(e) => self
@@ -177,30 +178,26 @@ impl Desk<'_> {
         }
         self.look_at_asks(agent)?;
         let sql = "SELECT id, turn, by_case, event, state FROM karta_actions
-                   WHERE agent = ?1 AND state IN ('asked','held','kept','sending','recovering')";
-        self.stop_actions(sql, agent, spare)?;
+                   WHERE agent = ?1 AND state IN ('asked','held','kept','sending','recovering')
+                     AND (work IS NULL OR work NOT IN (SELECT value FROM json_each(?2)))";
+        self.stop_actions(sql, params![agent, self.beside(me)?], spare)?;
         Ok(names)
     }
 
     /// Stops all open work that an event of this person began, except `me`, what waits for it
     /// and the branches beside it. Gives the agents and names that must be settled.
     pub fn cancel_for(&self, person: &str, me: Option<i64>) -> Res<Vec<(i64, String)>> {
+        self.leave_open_case(me)?;
         let rows: Vec<(i64, i64, String)> = self
             .tx
             .prepare_cached(&format!(
-                "WITH RECURSIVE up(id) AS (
-                   SELECT ?2 UNION SELECT w.parent FROM karta_work w JOIN up ON w.id = up.id
-                   WHERE w.parent IS NOT NULL),
-                 mine(id) AS (
-                   SELECT id FROM up UNION SELECT w.id FROM karta_work w
-                   JOIN mine ON w.parent = mine.id)
-                 SELECT w.id, w.agent, w.name FROM karta_work w
+                "SELECT w.id, w.agent, w.name FROM karta_work w
                  JOIN karta_events e ON e.seq = w.event
                  WHERE e.sender = ?1 AND w.cleanup IS NOT 1
-                   AND NOT EXISTS (SELECT 1 FROM mine WHERE mine.id = w.id)
+                   AND w.id NOT IN (SELECT value FROM json_each(?2))
                    AND (w.state IN {ACTIVE} OR w.state = 'queued')"
             ))?
-            .query_map(params![person, me], |r| {
+            .query_map(params![person, self.beside(me)?], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?
             .collect::<Result<_, _>>()?;
@@ -227,10 +224,11 @@ impl Desk<'_> {
                 "SELECT id, name, turn, by_case, event FROM karta_work
                  WHERE agent = ?1 AND (?2 IS NULL OR base = ?2) AND cleanup IS NOT 1
                    AND (state IN {ACTIVE} OR (state IN ('queued','held') AND NOT is_on))
-                   -- A case that cancels the rest goes on itself
-                   AND (flow IS NULL OR id IS NOT ?3)"
+                   -- A case may cancel others of its name, and goes on itself
+                   AND (flow IS NULL OR id IS NOT ?3)
+                   AND (?2 IS NOT NULL OR id NOT IN (SELECT value FROM json_each(?4)))"
             ))?
-            .query_map(params![agent, base, spare.running], |r| {
+            .query_map(params![agent, base, spare.running, self.beside(me)?], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?
             .collect::<Result<_, _>>()?;

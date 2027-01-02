@@ -323,9 +323,7 @@ impl<'a> Turn<'a> {
                     let who = self.who()?;
                     let names = self.desk.cancel_all(who.agent, who.work, self.spare()?)?;
                     self.touched.extend(names);
-                    if who.work.is_some() && f.flow.is_none() {
-                        return Ok(End::Cancelled);
-                    }
+                    self.still_kept(f, who.work)?;
                 }
                 Op::CancelName(base) => {
                     // It may be the case that this work belongs to.

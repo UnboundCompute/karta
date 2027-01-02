@@ -147,6 +147,8 @@ impl<'a> Turn<'a> {
             Op::Forget => {
                 let person = f.pop()?;
                 self.forget(&person)?;
+                let work = self.who()?.work;
+                self.still_kept(f, work)?;
                 f.push(Value::Unit);
             }
             Op::Put { slot, path, op } => {
