@@ -1,6 +1,7 @@
 //! Expressions. Each leaves exactly one value on the stack.
 
 use super::fns::does;
+use super::methods::draws;
 use super::words::{a, capital};
 use super::{Checker, Place};
 use crate::ast::*;
@@ -223,12 +224,16 @@ impl Checker<'_> {
             return Type::Duration;
         }
         let mut t = match self.plain_var(of) {
-            Some((slot, t)) => {
+            Some((slot, t)) if !draws(&t, &name.text) => {
                 self.op(Op::Part(slot, name.text.clone()));
                 t
             }
-            None => {
+            _ => {
                 let t = self.value(of);
+                if draws(&t, &name.text) {
+                    self.random(name.span, false);
+                    return super::methods::part(&t, "random").unwrap_or(Type::Any);
+                }
                 self.op(Op::Field(name.text.clone()));
                 t
             }

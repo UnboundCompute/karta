@@ -16,7 +16,7 @@ pub(super) fn part(of: &Type, name: &str) -> Option<Type> {
         (T::Text, "lines" | "words") => T::list(T::Text),
         (T::Text, "to_int") => T::option(T::Int),
         (T::Text, "to_decimal") => T::option(T::Decimal),
-        (T::List(t), "first" | "last" | "min" | "max") => T::Option(t.clone()),
+        (T::List(t), "first" | "last" | "min" | "max" | "random") => T::Option(t.clone()),
         (T::List(_), "sort" | "reverse" | "unique") => of.clone(),
         (T::List(t), "sum") => match **t {
             T::Any => T::Int,
@@ -30,6 +30,11 @@ pub(super) fn part(of: &Type, name: &str) -> Option<Type> {
         (T::Decimal, "round" | "floor" | "ceil") => T::Int,
         _ => return None,
     })
+}
+
+/// `list.random` is remembered, so it is an instruction of its own.
+pub(super) fn draws(of: &Type, name: &str) -> bool {
+    name == "random" && matches!(of, Type::List(_))
 }
 
 /// The inputs of everything else, and what it gives.
@@ -134,6 +139,8 @@ impl Checker<'_> {
         }
         if n == "sum" {
             self.sum(&gives);
+        } else if draws(of, n) {
+            self.random(name.span, false);
         } else {
             self.op(Op::Method(n.into(), 0));
         }
@@ -175,7 +182,7 @@ impl Checker<'_> {
                 "A text has is, has, has_word, contains, starts_with, ends_with, split, replace, find, slice, repeat, size, is_empty, lower, upper, trim, lines, words, to_int and to_decimal"
             }
             Type::List(_) => {
-                "A list has size, is_empty, first, last, has, index_of, take, skip, slice, sort, reverse, unique, sum, min, max, join, any, all, where, map and find. Add to it with `list += [x]`"
+                "A list has size, is_empty, first, last, has, index_of, take, skip, slice, sort, reverse, unique, sum, min, max, random, join, any, all, where, map and find. Add to it with `list += [x]`"
             }
             Type::Map(..) => {
                 "A map has size, is_empty, keys, values, has, get and without. Set a value with `map[key] = value`"

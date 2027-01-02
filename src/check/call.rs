@@ -119,6 +119,21 @@ impl Checker<'_> {
                         format!("The {n} of a list is `list.{n}`"),
                     )
                 }
+                "random" if self.find_fn(n).is_none() => {
+                    let args = self.plain(args);
+                    if let [from, to] = args.as_slice() {
+                        self.want(from, &Type::Int, "The smallest number");
+                        self.want(to, &Type::Int, "The largest number");
+                    } else {
+                        self.wrong_hint(
+                            f.span,
+                            "`random` takes two whole numbers, and gives one from the first to the second",
+                            "Write `random(1, 6)`, for example. One of a list is `list.random`",
+                        );
+                    }
+                    self.random(f.span, true);
+                    Type::Int
+                }
                 "new_id" => {
                     self.op(Op::Const(Value::Unit));
                     self.wrong(f.span, format!("`{n}` is not supported yet"))

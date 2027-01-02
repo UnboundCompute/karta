@@ -73,6 +73,10 @@ pub enum Op {
     /// Marks the text on the stack as the role, for a `Context`.
     AsRole,
     Now,
+    /// Takes two numbers and gives one of their range, or takes a list and gives one of it.
+    Random {
+        range: bool,
+    },
     Data {
         table: usize,
         op: DataOp,

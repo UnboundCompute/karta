@@ -49,10 +49,28 @@ impl Checker<'_> {
     }
 
     /// Notes what the function that is being checked does.
-    pub(super) fn notes(&mut self, what: u8) {
+    pub(super) fn notes(&mut self, what: u16) {
         if let Some(f) = self.flow.func {
             self.fns[f].does |= what;
         }
+    }
+
+    /// Draws a number of a range, or one value of a list. What it takes is on the stack.
+    pub(super) fn random(&mut self, span: Span, range: bool) {
+        self.op(Op::Random { range });
+        self.notes(does::RANDOM);
+        let place = match self.place {
+            Place::Rule => "A rule",
+            Place::Plain(what) => what,
+            Place::Watch => "The condition of a `whenever`",
+            Place::Condition => "A condition",
+            _ => return,
+        };
+        self.wrong_hint(
+            span,
+            format!("{place} cannot draw a random number, because it may be tested again"),
+            "Draw it in an `on` or a `work`",
+        );
     }
 
     /// Passes what functions do on to those that call them, and checks the places that call.
@@ -84,7 +102,10 @@ impl Checker<'_> {
                 Place::Fn => continue,
                 Place::Work => ("A work", does::REACH),
                 Place::Case => ("A case", does::PAUSE | does::STOP | does::REACH),
-                Place::Outside => ("The code of an action", !(does::REACH | does::NOW)),
+                Place::Outside => (
+                    "The code of an action",
+                    !(does::REACH | does::NOW | does::RANDOM),
+                ),
                 Place::Rule => ("A rule", !does::DATA),
                 Place::Plain(p) => (p, !0),
                 Place::Watch => ("The condition of a `whenever`", !does::DATA),
@@ -97,6 +118,7 @@ impl Checker<'_> {
                 d if d & does::STOP != 0 => "stops the work it is in",
                 d if d & does::DATA != 0 => "reads data",
                 d if d & does::NOW != 0 => "uses `now`",
+                d if d & does::RANDOM != 0 => "draws a random number",
                 d if d & does::ROLE != 0 => "uses `role`",
                 _ => "reaches a service",
             };

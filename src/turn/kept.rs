@@ -38,6 +38,7 @@ impl Turn<'_> {
         };
         Some(match op {
             Op::Now => kept("now", 0),
+            Op::Random { range } => kept("random", if *range { 2 } else { 1 }),
             Op::Data { table, op } => match op {
                 DataOp::Add | DataOp::Set => {
                     let fields = self.program.data.get(*table).map_or(0, |d| d.fields.len());

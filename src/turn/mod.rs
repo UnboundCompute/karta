@@ -22,6 +22,7 @@ mod methods;
 mod more;
 mod parts;
 mod person;
+mod random;
 mod run;
 mod sight;
 mod slice;

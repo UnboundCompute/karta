@@ -4,6 +4,7 @@ use super::frame::Frame;
 use super::methods::as_list;
 use super::parts::{append, cost, index, put, sort_by};
 use super::time::came;
+use super::values::is_about_missing;
 use super::{Res, Turn, error, weigh};
 use crate::program::Op;
 use crate::value::Value;
@@ -13,6 +14,10 @@ impl<'a> Turn<'a> {
         match op {
             Op::Came(event) => {
                 let v = came(event, f.pop()?)?;
+                f.push(v);
+            }
+            Op::Random { range } => {
+                let v = super::random::random(f, *range)?;
                 f.push(v);
             }
             Op::Tell { agent, event } => self.tell(f, agent, event.as_deref())?,
@@ -58,6 +63,7 @@ impl<'a> Turn<'a> {
                 let mut of = f.now.locals.get(*slot).unwrap_or(&Value::Unit);
                 if let Value::Variant(n, Some(v)) = of
                     && n == "Some"
+                    && !is_about_missing(name)
                 {
                     of = v;
                 }

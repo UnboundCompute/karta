@@ -103,7 +103,15 @@ pub(super) fn binary(op: BinOp, l: Value, r: Value) -> Res<Value> {
     done.map_or_else(|| error(TOO_LARGE), Ok)
 }
 
+/// These ask about the value that may be missing, and not about what is in it.
+pub(super) fn is_about_missing(name: &str) -> bool {
+    matches!(name, "is_some" | "is_none")
+}
+
 pub(super) fn field(v: Value, name: &str) -> Res<Value> {
+    if is_about_missing(name) && matches!(v, Value::Variant(..)) {
+        return method(v, name, &[]);
+    }
     let v = match v {
         Value::Variant(n, Some(inner)) if n == "Some" => *inner,
         Value::Variant(n, None) if n == "None" => {

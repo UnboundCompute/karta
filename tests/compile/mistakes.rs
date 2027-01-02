@@ -140,3 +140,22 @@ fn a_rule_keeps_the_key_of_the_agent_in_reach() {
     let rule = inside("allow send(person, _) if person == person");
     assert!(errors(&rule).contains("`person` is the key of this agent"));
 }
+
+#[test]
+fn a_rule_or_a_condition_draws_no_random_number() {
+    one(
+        &inside("forbid send if random(1, 2) == 1"),
+        "8:16",
+        "A rule cannot draw a random number",
+    );
+    one(
+        &inside("on Message(m) if random(1, 2) == 1 { }"),
+        "8:18",
+        "A condition cannot draw a random number",
+    );
+    one(
+        &on("let a = random(6)"),
+        "8:9",
+        "`random` takes two whole numbers",
+    );
+}

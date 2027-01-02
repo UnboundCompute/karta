@@ -17,6 +17,7 @@ mod lost;
 mod names;
 mod outside;
 mod picking;
+mod random;
 mod rules;
 mod sorting;
 mod stopping;

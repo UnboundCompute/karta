@@ -1,7 +1,7 @@
 //! Reads and writes saved records.
 
 use super::frame::Frame;
-use super::values::field;
+use super::values::{field, is_about_missing};
 use super::{Res, Turn, error, weigh};
 use crate::ast::BinOp;
 use crate::program::{DataDef, DataOp, Filter, Pick, RowOp, With};
@@ -106,7 +106,9 @@ impl<'a> Turn<'a> {
     /// A field of any value. That of a saved record is read from the file.
     pub(super) fn part_of(&mut self, f: &mut Frame, of: Value, name: &str) -> Res<Value> {
         match of {
-            Value::Variant(n, Some(v)) if n == "Some" => self.part_of(f, *v, name),
+            Value::Variant(n, Some(v)) if n == "Some" && !is_about_missing(name) => {
+                self.part_of(f, *v, name)
+            }
             Value::Ref(data, id) => self.read_field(f, &data, &id, name),
             of => field(of, name),
         }

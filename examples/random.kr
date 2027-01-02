@@ -1,0 +1,20 @@
+// A small game: the agent throws a die, and picks who begins.
+use chat { Message, send }
+
+agent Game(player: Person) {
+  starts and receives Message(m) if m.from == player
+  allow send(to, _) if to == player
+
+  // `random` gives one of the whole numbers from the first to the second.
+  on Message(m) if m.text.is("roll") {
+    let mine = random(1, 6)
+    let yours = random(1, 6)
+    send(player, "You have {yours}, I have {mine}")
+  }
+
+  // A list may be empty, so what it gives may be missing.
+  on Message(m) if m.text.is("who begins") {
+    let who = ["You", "I"].random.or("You")
+    send(player, "{who} first")
+  }
+}

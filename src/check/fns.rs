@@ -14,15 +14,16 @@ use crate::value::{Type, Value};
 
 /// What code does that is not fine everywhere.
 pub(super) mod does {
-    pub const PAUSE: u8 = 1;
-    pub const CHANGE: u8 = 2;
-    pub const DATA: u8 = 4;
-    pub const NOW: u8 = 8;
-    pub const ROLE: u8 = 16;
-    pub const THINK: u8 = 32;
-    pub const STOP: u8 = 64;
+    pub const PAUSE: u16 = 1;
+    pub const CHANGE: u16 = 2;
+    pub const DATA: u16 = 4;
+    pub const NOW: u16 = 8;
+    pub const ROLE: u16 = 16;
+    pub const THINK: u16 = 32;
+    pub const STOP: u16 = 64;
     /// Uses `http` or `secret`, which only an action may.
-    pub const REACH: u8 = 128;
+    pub const REACH: u16 = 128;
+    pub const RANDOM: u16 = 256;
 }
 
 pub(super) struct FnInfo<'a> {
@@ -32,7 +33,7 @@ pub(super) struct FnInfo<'a> {
     /// Set for a tool, which only the AI calls.
     pub tool: bool,
     pub gives: Type,
-    pub does: u8,
+    pub does: u16,
     pub calls: Vec<usize>,
     pub code: program::Code,
 }
