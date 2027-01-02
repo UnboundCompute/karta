@@ -11,9 +11,18 @@ fn above(action: &str) -> String {
     )
 }
 
-/// One at a time for each agent, so that a person reads messages in the right order.
+/// One at a time for each agent, so that a person reads messages in the right order. A message
+/// whose result was lost still comes first, until it is there or the time for trying again is
+/// over. Other actions wait for such a one only while it goes out, as it may be tried for a day.
+///
+/// `?2` is the time and `?3` the ids of the actions that are out.
 pub(super) fn must_wait() -> &'static str {
-    "EXISTS (SELECT 1 FROM karta_actions b WHERE b.state = 'sending' AND b.agent = a.agent)"
+    "EXISTS (SELECT 1 FROM karta_actions b
+       WHERE b.agent = a.agent AND b.state IN ('sending','recovering')
+         AND CASE WHEN b.state = 'sending' THEN 1
+             WHEN a.action = 'send' THEN b.action = 'send'
+             ELSE b.action <> 'send' AND (b.next <= ?2
+               OR b.id IN (SELECT value FROM json_each(?3))) END)"
 }
 
 /// Code after a `try` goes on at once, but an action with code waits until what was done before

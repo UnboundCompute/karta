@@ -1,6 +1,7 @@
 //! What is taken back together: a case, its branches and the work that it began with `do`.
 
 use super::undone::{ok, paths, program};
+use crate::common::fakes::Fate;
 use crate::common::server::{Reply, Server};
 use crate::common::*;
 
@@ -91,4 +92,17 @@ fn an_action_under_way_is_undone_before_the_ones_before_it() {
     assert_eq!(paths(&s), ["/pay1", "/pay2", "/undo2", "/undo1"]);
     b.idle();
     assert_eq!(b.reports(), [""; 0]);
+}
+
+#[test]
+fn messages_keep_their_order_when_a_result_was_lost() {
+    let lines = "  allow send(to, _) if to == person
+  on Message(m) { send(person, \"one\")  send(person, \"two\") }";
+    let b = Bench::new("taken-order", &agent(lines));
+    b.chat.plan(&[Fate::LoseBefore, Fate::LoseBefore]);
+    b.tell("go");
+    assert_eq!(b.texts(), [""; 0]);
+    b.advance(HOUR);
+    b.idle();
+    assert_eq!(b.texts(), ["one", "two"]);
 }

@@ -13,7 +13,7 @@ use crate::adapters::{Letter, SendRequest};
 use crate::gate;
 use crate::outside::Ran;
 use crate::records::outside::Key;
-use crate::store::unjson;
+use crate::store::{json, unjson};
 use crate::value::Value;
 
 impl Engine {
@@ -22,6 +22,17 @@ impl Engine {
         let group = self.group.borrow();
         let new = group.after.iter().filter(|a| matches!(a, After::Send(..)));
         self.sends.borrow().len() + new.count()
+    }
+
+    /// The actions of which an attempt is out.
+    fn ids_out(&self) -> String {
+        let group = self.group.borrow();
+        let new = group.after.iter().filter_map(|a| match a {
+            After::Send(id, ..) => Some(*id),
+            _ => None,
+        });
+        let ids = self.sends.borrow().keys().map(|k| k.0).chain(new).collect();
+        json::<Vec<i64>>(&ids)
     }
 
     pub(super) fn step_send(&self) -> Res<bool> {
@@ -40,7 +51,10 @@ impl Engine {
                 must_wait(),
                 undo_first()
             ))?
-            .query_row([self.outside.resting_agents()], |r| r.get(0))
+            .query_row(
+                params![self.outside.resting_agents(), self.now(), self.ids_out()],
+                |r| r.get(0),
+            )
             .optional()?;
         match next {
             Some(id) => self.send_apart(id, false),
