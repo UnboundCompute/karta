@@ -78,7 +78,7 @@ impl Checker<'_> {
     }
 
     fn last_value(&mut self, s: &Stmt, want: &Type) -> Type {
-        if let Some(e) = value_of(s) {
+        if let Some(e) = s.gives() {
             return self.expr_as(e, want);
         }
         if let StmtKind::If { other: Some(_), .. } | StmtKind::IfLet { other: Some(_), .. } =
@@ -123,15 +123,6 @@ impl Checker<'_> {
     }
 }
 
-/// The value that a last line stands for. A text alone is one here, not a task for the AI.
-fn value_of(s: &Stmt) -> Option<&Expr> {
-    match &s.kind {
-        StmtKind::Expr(e) => Some(e),
-        StmtKind::Instruct(i) if i.tools.is_none() && i.until.is_none() => Some(&i.text),
-        _ => None,
-    }
-}
-
 fn value_span(b: &Block) -> Option<Span> {
     b.stmts.last().map(|s| s.span)
 }
@@ -145,6 +136,6 @@ fn one_value(b: &Block) -> bool {
         StmtKind::If { then, other, .. } | StmtKind::IfLet { then, other, .. } => {
             one_value(then) && other.as_ref().is_some_and(one_value)
         }
-        _ => value_of(s).is_some(),
+        _ => s.gives().is_some(),
     }
 }

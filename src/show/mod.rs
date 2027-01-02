@@ -3,12 +3,13 @@
 //! It is drawn from the parsed files, because they still have the words of the writer.
 
 mod chosen;
+mod deeds;
 mod flow;
 
 use std::fmt::Write;
 use std::path::Path;
 
-use crate::ast::{Agent, File, Fun, Items};
+use crate::ast::{Agent, File, Fun, Items, RetryDecl};
 use crate::diag::{Source, clean};
 use crate::import::{self, Loaded};
 use crate::program::HIDDEN;
@@ -57,6 +58,9 @@ fn all(loaded: &Loaded) -> String {
     let mut actions: Vec<Node> = Vec::new();
     for a in &file.outside.actions {
         let mut kids = flow.block(&a.code);
+        if let RetryDecl::Check(check, _) = &a.retry {
+            kids.push(Node::new("check", flow.block(check)));
+        }
         if let Some(undo) = &a.undo {
             kids.push(Node::new("undo", flow.block(undo)));
         }

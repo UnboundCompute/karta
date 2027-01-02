@@ -1,12 +1,11 @@
 //! The steps of a piece of code, as far as they can be seen from outside: what it sends, asks,
 //! changes and waits for, and on what this depends.
 
-use std::collections::BTreeSet;
-
-use crate::ast::{ArmBody, Block, Expr, ExprKind, Fun, StepDoes, Stmt, StmtKind};
+use super::deeds::Deeds;
+use crate::ast::{ArmBody, Block, Expr, ExprKind, StepDoes, Stmt, StmtKind};
 use crate::diag::Span;
 use crate::import::{self, Loaded};
-use crate::lexer::{Piece, Tok, Token, lex};
+use crate::lexer::{Tok, Token, lex};
 
 /// Longer lines are cut.
 const WIDTH: usize = 100;
@@ -21,6 +20,13 @@ impl Node {
     pub fn new(text: impl Into<String>, kids: Vec<Node>) -> Node {
         let text = text.into();
         Node { text, kids }
+    }
+
+    fn only_leaves(&self) -> bool {
+        match self.kids.is_empty() {
+            true => ["break", "continue"].contains(&self.text.as_str()),
+            false => self.kids.iter().all(Node::only_leaves),
+        }
     }
 
     pub fn leaf(text: impl Into<String>) -> Node {
@@ -41,8 +47,7 @@ pub fn write(out: &mut String, nodes: &[Node], before: &str) {
 
 pub struct Flow<'a> {
     loaded: &'a Loaded,
-    /// What does something when it is called: actions, servers, and functions that use them.
-    deeds: BTreeSet<String>,
+    deeds: Deeds,
     /// Every wait, with the code it stands in.
     pub timers: Vec<Node>,
     home: String,
@@ -50,40 +55,16 @@ pub struct Flow<'a> {
 
 impl<'a> Flow<'a> {
     pub fn new(loaded: &'a Loaded) -> Flow<'a> {
-        let file = &loaded.file;
-        let outside = &file.outside;
-        let actions = outside.actions.iter().map(|a| &a.name);
-        let names = actions.chain(outside.servers.iter().map(|s| &s.name));
-        let known = ["send", "say", "ask", "think", "http", "report"];
-        let deeds = names.map(|n| n.text.clone());
-        let mut flow = Flow {
+        Flow {
             loaded,
-            deeds: deeds.chain(known.map(String::from)).collect(),
+            deeds: Deeds::new(loaded),
             timers: Vec::new(),
             home: String::new(),
-        };
-        let agents = file.agents.iter().map(|a| &a.items);
-        let items = agents.chain(file.parts.iter().map(|p| &p.items));
-        let fns: Vec<&Fun> = file.fns.iter().chain(items.flat_map(|i| &i.fns)).collect();
-        // A function may call one that stands further down.
-        loop {
-            let before = flow.deeds.len();
-            for f in &fns {
-                if !flow.deeds.contains(&f.name.text)
-                    && f.body.stmts.iter().any(|s| flow.does(s.span))
-                {
-                    flow.deeds.insert(f.name.text.clone());
-                }
-            }
-            if flow.deeds.len() == before {
-                break;
-            }
         }
-        flow
     }
 
     pub fn reaches(&self, name: &str) -> bool {
-        self.deeds.contains(name)
+        self.deeds.has(name)
     }
 
     /// Where something stands, as it is put behind its line.
@@ -133,32 +114,6 @@ impl<'a> Flow<'a> {
         line(text, &lex(text, 0).0)
     }
 
-    fn does(&self, span: Span) -> bool {
-        let text = &self.loaded.source.text[span.start..span.end];
-        self.any_deed(&lex(text, 0).0)
-    }
-
-    fn any_deed(&self, tokens: &[Token]) -> bool {
-        tokens.iter().enumerate().any(|(i, t)| match &t.tok {
-            Tok::Word(w) if t.fresh && ["wait", "do", "cancel"].contains(&w.as_str()) => true,
-            Tok::Word(w) => {
-                let after = tokens.get(i + 1).map(|t| &t.tok);
-                let field = i > 0 && tokens[i - 1].tok == Tok::Sym(".");
-                let record = ["add", "change", "remove"].contains(&w.as_str());
-                match after {
-                    Some(Tok::Sym("(")) => self.deeds.contains(w) || (field && record),
-                    Some(Tok::Sym("<" | ".")) => !field && self.deeds.contains(w),
-                    _ => false,
-                }
-            }
-            Tok::Text(pieces) => pieces.iter().any(|p| match p {
-                Piece::Value(tokens) => self.any_deed(tokens),
-                Piece::Plain(_) => false,
-            }),
-            _ => false,
-        })
-    }
-
     pub fn block(&mut self, block: &Block) -> Vec<Node> {
         block.stmts.iter().flat_map(|s| self.stmt(s)).collect()
     }
@@ -168,24 +123,41 @@ impl<'a> Flow<'a> {
     pub(super) fn stmt(&mut self, s: &Stmt) -> Vec<Node> {
         let head = || self.head(s.span);
         match &s.kind {
-            StmtKind::Break | StmtKind::Continue => Vec::new(),
-            StmtKind::If { then, other, .. } | StmtKind::IfLet { then, other, .. } => {
-                let text = head();
-                self.branches(vec![(text, then)], other.as_ref())
+            StmtKind::If {
+                cond: of,
+                then,
+                other,
             }
-            StmtKind::For { body, .. } | StmtKind::While { body, .. } => {
+            | StmtKind::IfLet {
+                value: of,
+                then,
+                other,
+                ..
+            } => {
                 let text = head();
-                self.branches(vec![(text, body)], None)
+                let does = self.deeds.has_one(of);
+                self.branches(does, vec![(text, then)], other.as_ref())
+            }
+            StmtKind::For { list: of, body, .. } | StmtKind::While { cond: of, body } => {
+                let text = head();
+                let does = self.deeds.has_one(of);
+                let mut nodes = self.branches(does, vec![(text, body)], None);
+                // Leaving a loop that does nothing else is nothing either.
+                if !does && nodes.iter().all(Node::only_leaves) {
+                    nodes.clear();
+                }
+                nodes
             }
             StmtKind::Try { body, name, except } => {
                 let name = name.as_ref().map_or("", |n| n.text.as_str());
                 let except = (format!("except {name}").trim_end().into(), except);
-                self.branches(vec![("try".into(), body), except], None)
+                self.branches(false, vec![("try".into(), body), except], None)
             }
-            StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
-                self.value(s.span, value, false)
+            StmtKind::Let { value, .. } | StmtKind::Expr(value) => self.value(s.span, value, false),
+            StmtKind::Assign { path, value, .. } => {
+                let does = self.deeds.in_assign(path, value);
+                self.value(s.span, value, does)
             }
-            StmtKind::Expr(value) => self.value(s.span, value, false),
             StmtKind::Return(Some(value)) => self.value(s.span, value, true),
             StmtKind::Step(step) => {
                 let mut nodes = match &step.does {
@@ -226,8 +198,14 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// Blocks of which one runs, in their order. Nothing if none of them does anything.
-    fn branches(&mut self, parts: Vec<(String, &Block)>, other: Option<&Block>) -> Vec<Node> {
+    /// Blocks of which one runs, in their order. Nothing if none of them does anything, and
+    /// what decides between them does nothing either.
+    fn branches(
+        &mut self,
+        does: bool,
+        parts: Vec<(String, &Block)>,
+        other: Option<&Block>,
+    ) -> Vec<Node> {
         let mut nodes = Vec::new();
         for (text, block) in parts {
             nodes.push(Node::new(text, self.block(block)));
@@ -246,7 +224,7 @@ impl<'a> Flow<'a> {
             Some((block, _)) => nodes.push(Node::new("else", self.block(block))),
             None => {}
         }
-        match nodes.iter().all(|n| n.kids.is_empty()) {
+        match !does && nodes.iter().all(|n| n.kids.is_empty()) {
             true => Vec::new(),
             false => nodes,
         }
@@ -258,7 +236,7 @@ impl<'a> Flow<'a> {
         while let ExprKind::Try(of) = &inner.kind {
             inner = of;
         }
-        let does = self.does(span);
+        let does = self.deeds.has_one(value);
         let kids = match &inner.kind {
             _ if !does && !always => return Vec::new(),
             ExprKind::Match(_, arms) => {
