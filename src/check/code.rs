@@ -108,7 +108,7 @@ impl Checker<'_> {
         if before != at {
             let file = crate::import::find(self.places, at);
             self.at_line = file.line(at);
-            self.at_file = file.name();
+            self.at_file = file.shown();
         }
         before
     }

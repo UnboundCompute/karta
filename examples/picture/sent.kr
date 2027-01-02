@@ -1,0 +1,30 @@
+// Pictures and files that come with a message, or as base64 in a webhook.
+// Start it with BILL_KEY in the environment, --web and --people ana.
+use chat { Message, send }
+keep history 30.days
+
+model Main = openai("gpt-6-luna")
+
+event Bill(id: Id, by: Person, files: List<File>)
+  from webhook "/bills" signed hmac("X-Signature", secret("BILL_KEY")) {
+  let bill = File(base64: body["data"].text, name: body["name"].text)
+  return Bill(id: body["id"].id, by: body["by"].id, files: [bill])
+}
+
+agent Viewer(person: Person) uses model Main {
+  starts and receives Message(m) if m.from == person
+  starts and receives Bill(b) if b.by == person
+  allow send(to, _) if to == person
+
+  case Message(m) if m.text.is("count") {
+    send(person, "{m.files.size} files came, and the first picture is {m.image}")
+  }
+  on Message(m) if m.text.is("describe") as describe {
+    send(person, think<Text>(Context("Describe this in one line.", m.image))?)
+  }
+  on Bill(b) as total {
+    send(person, think<Text>(Context("What is the total?", b.files))?)
+  }
+  // Gives the AI the files of the message too.
+  reply
+}

@@ -29,7 +29,25 @@ pub struct Happened {
     /// The person it comes from, or else the service.
     pub sender: String,
     pub payload: Value,
+    /// The bytes of the files that the payload points at. They are saved with it.
+    pub files: Vec<Attached>,
 }
+
+impl Happened {
+    /// A message with files: `m.files`, and the first picture of them as `m.image`.
+    #[must_use]
+    pub fn with(mut self, files: Vec<Attached>) -> Happened {
+        if let (Value::Record(fields), false) = (&mut self.payload, files.is_empty()) {
+            let all = files.iter().map(|f| Value::File(f.point())).collect();
+            fields.push((FILES.into(), Value::List(all)));
+        }
+        self.files = files;
+        self
+    }
+}
+
+/// The field of a message for its files. A message without any is saved without it.
+pub const FILES: &str = "files";
 
 impl From<Incoming> for Happened {
     fn from(e: Incoming) -> Happened {
@@ -42,6 +60,7 @@ impl From<Incoming> for Happened {
             id: e.id,
             kind: "Message".into(),
             sender: e.from,
+            files: Vec::new(),
         }
     }
 }

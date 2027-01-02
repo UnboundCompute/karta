@@ -16,6 +16,8 @@ pub use run::{Given, Job, Part, Ran, evaluate, run};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::adapters::Attached;
+use crate::ai::{self, FileRef};
 use crate::program::Program;
 use crate::value::{RowId, Value};
 use mcp::Servers;
@@ -77,7 +79,12 @@ pub struct Hands {
     pub(crate) said: bool,
     /// Where in the program its code failed, in words.
     place: String,
+    /// The files that the code has in its hands, until its result is saved.
+    files: Vec<Attached>,
 }
+
+/// All files that one piece of code may hold.
+const MOST_HELD: usize = 30_000_000;
 
 const LATE: &str = "The action took longer than its `within`";
 
@@ -100,7 +107,25 @@ impl Hands {
             unreached: false,
             said: false,
             place: String::new(),
+            files: Vec::new(),
         }
+    }
+
+    pub(crate) fn hold(&mut self, mut file: Attached) -> Result<FileRef, String> {
+        // A service may have sent a secret back, and a file leaves this code as it is.
+        let clean = Cleaner::new(&self.program.outside.secrets);
+        file.name = clean.text(file.name);
+        if file.media == "text/plain" {
+            let text = String::from_utf8_lossy(&file.bytes).into_owned();
+            file.bytes = clean.text(text).into_bytes();
+        }
+        let held: usize = self.files.iter().map(|f| f.bytes.len()).sum();
+        if held + file.bytes.len() > MOST_HELD {
+            return Err("This code holds more than 30 MB of files".into());
+        }
+        let at = file.point();
+        self.files.push(file);
+        Ok(at)
     }
 
     fn lose(&mut self, why: &str) {
@@ -131,7 +156,20 @@ impl Hands {
         let (reply, changes) = match what.split_once('.') {
             _ if left.is_zero() => (Reply::Failed(LATE.into()), false),
             Some(("http", method)) => {
-                let reply = http::call(method, args, left);
+                let url = args
+                    .0
+                    .iter()
+                    .find(|(n, _)| n == "url")
+                    .map(|(_, v)| v.clone());
+                let mut file = None;
+                let trust = &self.servers.settings.trust;
+                let mut reply = http::call(method, args, left, trust, &mut file);
+                if let (Some(bytes), Reply::Done(Value::Record(fields))) = (file, &mut reply)
+                    && let Ok(file) = ai::arrived(&http::file_name(url.as_ref()), bytes, false)
+                    && let Ok(at) = self.hold(file)
+                {
+                    fields.push(("file".into(), Value::File(at)));
+                }
                 let refused = matches!(&reply, Reply::Done(v)
                     if matches!(v.field("status"), Some(Value::Int(400..=499))));
                 // The service may have done a part before it broke.

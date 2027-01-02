@@ -256,6 +256,7 @@ impl Checker<'_> {
             vec![
                 ("status".into(), Type::Int),
                 ("text".into(), Type::Text),
+                ("file".into(), Type::File),
                 ("json".into(), Type::Json),
                 ("headers".into(), headers()),
             ],

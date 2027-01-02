@@ -18,11 +18,14 @@ tokio-postgres-rustls = { version = "0.14", default-features = false, features =
 # The TLS that ureq uses too, and the usual list of trusted certificates.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 webpki-roots = "1"
+# The same list as whole certificates, which ureq needs when others are added to it.
+webpki-root-certs = "1"
 # Time zones, for `every day at`. Brings the list of zones along, as not every system has one.
 jiff = { version = "1.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rusqlite = { version = "0.37", features = ["bundled", "collation"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
 saphyr-parser = "0.5.0"
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Names program versions, and lets counts compare action inputs without keeping their text.
@@ -34,7 +37,7 @@ ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 # A server with a certificate that nobody trusts, to test that it is refused.
-rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 
 [lints.rust]
 unsafe_code = "forbid"

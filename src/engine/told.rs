@@ -135,9 +135,20 @@ pub(super) fn give(desk: &Desk, e: &Event, agent: i64, hash: &str, from: &str) -
     if let Some(Value::Text(text)) = e.payload.field("text")
         && !from.is_empty()
     {
-        crate::ai::heard(desk, agent, from, text, e.seq)?;
+        let text = with_files(text, &e.payload);
+        crate::ai::heard(desk, agent, from, &text, e.seq)?;
     }
     Ok(())
+}
+
+/// The words of a message and the names of its files, for the chat that `reply` reads later.
+fn with_files(text: &str, message: &Value) -> String {
+    let files = match message.field(crate::adapters::FILES) {
+        Some(Value::List(files)) if !files.is_empty() => files.iter().map(Value::show),
+        _ => return text.into(),
+    };
+    let names = files.collect::<Vec<_>>().join(", ");
+    format!("{text} [with {names}]").trim_start().into()
 }
 
 /// An event that came too early may belong to an agent that is there now.

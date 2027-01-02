@@ -6,7 +6,9 @@ use crate::diag::{Diag, Span};
 use crate::lexer::{Piece, Tok};
 
 /// Names with a space cannot clash with a name in the code.
-const MESSAGE: &str = "this message";
+pub const MESSAGE: &str = "this message";
+/// The files of the message.
+pub const FILES: &str = "these files";
 pub const CHAT: &str = "this chat";
 /// The role, or nothing if the agent has none. Another part may hold it, so the parser
 /// cannot know.
@@ -116,7 +118,10 @@ fn answer(span: Span, tools: Vec<Arg>) -> On {
     let parts = [ROLE, CHAT].map(|n| plain(name(n, span)));
     let context = call(
         "Context",
-        parts.into_iter().chain([field("text")]).collect(),
+        parts
+            .into_iter()
+            .chain([field("text"), plain(name(FILES, span))])
+            .collect(),
     );
     let args = std::iter::once(plain(context)).chain(tools).collect();
     let stream = ty("Stream", vec![ty("Text", vec![])]);

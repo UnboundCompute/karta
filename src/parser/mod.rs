@@ -20,7 +20,7 @@ mod tool;
 mod types;
 mod words;
 
-pub use tool::{CHAT, ROLE};
+pub use tool::{CHAT, FILES, MESSAGE, ROLE};
 use words::soft;
 pub use words::{TOP_WORDS, called, reserved, unit_ms, unsupported};
 

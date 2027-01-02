@@ -6,6 +6,7 @@ keep history 30.days
 data Order in db("SHOP_DB", table: "orders") {
   customer: Person
   count:    Int
+  price:    Decimal
   due:      Time?
 }
 
@@ -14,8 +15,8 @@ agent Shop(customer: Person) {
   allow send(to, _) if to == customer
 
   on Message(m) if m.text.is("order") as order {
-    let o = Order.add(customer: customer, count: 1, due: now + 3.days)
-    send(customer, "Order {o.id} comes on {o.due?}")
+    let o = Order.add(customer: customer, count: 1, price: 4.50, due: now + 3.days)
+    send(customer, "Order {o.id} for {o.price} comes on {o.due?}")
   }
   on Message(m) if m.text.is("orders") as list {
     send(customer, "You have {Order.where(o => o.customer == customer).size} orders")

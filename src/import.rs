@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::ast::File;
 use crate::diag::{Diag, Source, Span};
-use crate::prompt;
+use crate::project::{Inner, Project};
 
 const MAX_FILES: usize = 200;
 
@@ -32,13 +32,18 @@ impl At {
         }
     }
 
+    /// The path of an imported file, and nothing for the file that was started.
+    pub fn name(&self) -> Option<&str> {
+        (self.start > 0).then_some(&self.source.name)
+    }
+
     pub fn line(&self, at: usize) -> usize {
         let at = at.saturating_sub(self.start);
         self.lines.partition_point(|begin| *begin <= at).max(1)
     }
 
     /// Its name, as seen from the folder of the program.
-    pub fn name(&self) -> String {
+    pub fn shown(&self) -> String {
         let name = Path::new(&self.source.name).file_name().unwrap_or_default();
         self.path(&name.to_string_lossy())
     }
@@ -62,14 +67,14 @@ pub fn find(places: &[At], at: usize) -> &At {
     &places[n.saturating_sub(1)]
 }
 
-pub fn load(source: &Source, folder: &Path) -> Loaded {
+pub fn load(source: &Source, project: &Project) -> Loaded {
     let name = Path::new(&source.name).file_name().unwrap_or_default();
     let main = At {
         start: 0,
         source: Arc::new(source.clone()),
         lines: lines(&source.text),
         folder: PathBuf::new(),
-        real: folder.join(name).canonicalize().unwrap_or_default(),
+        real: project.real(Path::new(name)),
     };
     let (file, errors) = crate::parser::parse(&source.text, 0);
     let mut all = Loaded {
@@ -78,27 +83,31 @@ pub fn load(source: &Source, folder: &Path) -> Loaded {
         file: File::default(),
         errors,
     };
-    all.add(file, folder, &mut vec![0]);
+    all.add(file, project, &mut vec![0]);
     all
 }
 
 impl Loaded {
     /// `open` are the files that are being read now, each imported by the one before it.
-    fn add(&mut self, mut file: File, root: &Path, open: &mut Vec<usize>) {
+    fn add(&mut self, mut file: File, project: &Project, open: &mut Vec<usize>) {
         let imports = std::mem::take(&mut file.imports);
         self.file.extend(file);
         for (path, span) in imports {
-            if let Err(why) = self.import(&path, root, open) {
+            if let Err(why) = self.import(&path, project, open) {
                 self.errors.push(Diag::new(span, why));
             }
         }
     }
 
-    fn import(&mut self, path: &str, root: &Path, open: &mut Vec<usize>) -> Result<(), String> {
+    fn import(
+        &mut self,
+        path: &str,
+        project: &Project,
+        open: &mut Vec<usize>,
+    ) -> Result<(), String> {
         let from = &self.places[open.last().copied().unwrap_or(0)];
         let path = from.path(path);
-        let text = prompt::load(root, &path)?;
-        let real = root.join(&path).canonicalize().unwrap_or_default();
+        let Inner { real, text } = project.read(&path)?;
         if let Some(i) = self.places.iter().position(|p| p.real == real) {
             if !open.contains(&i) {
                 return Ok(());
@@ -133,7 +142,7 @@ impl Loaded {
         let (file, errors) = crate::parser::parse(&self.source.text, start);
         self.errors.extend(errors);
         open.push(self.places.len() - 1);
-        self.add(file, root, open);
+        self.add(file, project, open);
         open.pop();
         Ok(())
     }

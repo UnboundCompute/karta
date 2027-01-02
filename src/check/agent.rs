@@ -122,8 +122,10 @@ impl<'a> Checker<'a> {
                 values,
             } => {
                 self.unique(values.iter().map(|(n, _)| n));
-                let pieces = prompt::load(self.folder, &self.path(path_span.start, path))
-                    .and_then(|t| prompt::split(&t));
+                let pieces = self
+                    .project
+                    .read(&self.path(path_span.start, path))
+                    .and_then(|f| prompt::split(&f.text));
                 let pieces = match pieces {
                     Ok(p) => p,
                     Err(message) => {

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::super::cells::Cell;
 use super::{lite, postgres};
+use crate::trust::Trust;
 use crate::value::Type;
 
 /// Why something did not work.
@@ -84,7 +85,7 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub fn open(address: &str, own: &Path, file: i64) -> Result<Link, String> {
+    pub fn open(address: &str, own: &Path, file: i64, trust: &Trust) -> Result<Link, String> {
         let url = match std::env::var(address) {
             Ok(url) if !url.trim().is_empty() => url.trim().to_string(),
             _ => {
@@ -94,7 +95,7 @@ impl Link {
             }
         };
         let (session, dialect) = if postgres::is_address(&url) {
-            postgres::open(&url)?
+            postgres::open(&url, trust)?
         } else {
             lite::open(&url, own)?
         };

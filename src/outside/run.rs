@@ -7,6 +7,8 @@ use rusqlite::Connection;
 
 use super::mcp::Servers;
 use super::{Cleaner, Hands};
+use crate::adapters::Attached;
+use crate::ai;
 use crate::program::{ActionDef, Code, FIRST_SLOT, Program, Retry};
 use crate::store::{EngineError, Fault};
 use crate::turn::{Frame, Turn};
@@ -74,7 +76,7 @@ pub fn evaluate(
     code: &Code,
     given: Given,
     within: Duration,
-) -> Result<Value, String> {
+) -> Result<(Value, Vec<Attached>), String> {
     attempt(program, servers, code, given, within).map_err(|(hands, why)| why + &hands.place)
 }
 
@@ -84,7 +86,7 @@ fn attempt(
     code: &Code,
     given: Given,
     within: Duration,
-) -> Result<Value, (Box<Hands>, String)> {
+) -> Result<(Value, Vec<Attached>), (Box<Hands>, String)> {
     let hands = Hands::new(program.clone(), servers.clone(), within);
     let db = match Connection::open_in_memory() {
         Ok(db) => db,
@@ -110,7 +112,10 @@ fn attempt(
     let result = turn.eval(code, &mut frame);
     let clean = Cleaner::new(&program.outside.secrets);
     match (result, turn.outside.take()) {
-        (Ok(v), _) => Ok(clean.value(v)),
+        (Ok(v), hands) => {
+            let files = hands.map_or(Vec::new(), |h| h.files);
+            Ok((clean.value(v.clone()), ai::used(&v, files)))
+        }
         (Err(e), Some(mut hands)) => {
             hands.place = desk.place();
             let why = clean.text(match e {
@@ -125,23 +130,29 @@ fn attempt(
 
 /// Runs one attempt. This may take as long as `within` says, so it is called on a thread of
 /// its own, never on the thread that owns the database.
-pub fn run(job: Job) -> Ran {
+/// The files are those that the result points at.
+pub fn run(job: Job) -> (Ran, Vec<Attached>) {
+    let mut files = Vec::new();
+    (run_job(job, &mut files), files)
+}
+
+fn run_job(job: Job, files: &mut Vec<Attached>) -> Ran {
     let program = job.program.clone();
     let Some(def) = program.outside.action(&job.action) else {
         return built_in(job);
     };
     match (job.part, &def.retry) {
         (Part::Undo, _) => match &def.undo {
-            Some(code) => once(&job, code),
+            Some(code) => once(&job, code, files),
             None => Ran::Failed {
                 why: format!("`{}` has no `undo`", def.name),
                 every: true,
             },
         },
-        (Part::Again, Retry::Check(check)) => match once(&job, check) {
+        (Part::Again, Retry::Check(check)) => match once(&job, check, files) {
             Ran::Done(v) => match was_done(def, v) {
                 Some(result) => Ran::Done(result),
-                None => match once(&job, &def.code) {
+                None => match once(&job, &def.code, files) {
                     Ran::Failed { why, .. } => Ran::Failed { why, every: true },
                     other => other,
                 },
@@ -149,7 +160,7 @@ pub fn run(job: Job) -> Ran {
             // Nothing is known yet. It is asked again later.
             Ran::Failed { why, .. } | Ran::Lost(why) | Ran::Unsure(why) => Ran::Lost(why),
         },
-        _ => once(&job, &def.code),
+        _ => once(&job, &def.code, files),
     }
 }
 
@@ -163,14 +174,17 @@ fn was_done(def: &ActionDef, v: Value) -> Option<Value> {
     }
 }
 
-fn once(job: &Job, code: &Code) -> Ran {
+fn once(job: &Job, code: &Code, files: &mut Vec<Attached>) -> Ran {
     let given = Given {
         key: Value::Text(job.key.clone()),
         start: job.result.clone().unwrap_or_default(),
         inputs: job.inputs.iter().map(|(_, v)| v.clone()).collect(),
     };
     match attempt(&job.program, &job.servers, code, given, job.within) {
-        Ok(v) => Ran::Done(v),
+        Ok((v, held)) => {
+            files.extend(held);
+            Ran::Done(v)
+        }
         // The code itself says that it failed, and only the writer can know that.
         Err((hands, why)) if hands.said => Ran::Failed { why, every: false },
         Err((hands, why)) => match hands.lost {

@@ -105,7 +105,13 @@ impl Engine {
             (Some((id, _, starter)), RouteKind::StartsOn) => Found::Repeat(id, starter),
             (Some((id, ..)), _) => Found::Agent(id, false),
             (None, _) => {
-                let agent = desk.make_agent(def, &key, &e.payload, &e.sender)?;
+                // Only `starts on` gives the event a name that lasts as long as the agent. Of
+                // other first events the files go with the history, like those of later ones.
+                let start = match route.kind {
+                    RouteKind::StartsOn => e.payload.clone(),
+                    _ => crate::ai::without_files(&e.payload),
+                };
+                let agent = desk.make_agent(def, &key, &start, &e.sender)?;
                 Found::Agent(agent, true)
             }
         })

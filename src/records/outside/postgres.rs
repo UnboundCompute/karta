@@ -10,13 +10,14 @@ use std::time::Duration;
 use postgres::error::SqlState;
 use postgres::types::{ToSql, Type as Kind};
 use postgres::{Client, Config, Row, Statement};
+use rustls::ClientConfig;
 use rustls::pki_types::{CertificateDer, pem::PemObject};
-use rustls::{ClientConfig, RootCertStore};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use super::super::cells::Cell;
 use super::super::names::quote_path;
 use super::link::{Columns, Dialect, Opened, Out, Session, Why};
+use crate::trust::Trust;
 use crate::value::Type;
 
 /// Statements that are kept ready.
@@ -26,7 +27,7 @@ pub(super) fn is_address(url: &str) -> bool {
     url.starts_with("postgres://") || url.starts_with("postgresql://")
 }
 
-pub(super) fn open(url: &str) -> Result<Opened, String> {
+pub(super) fn open(url: &str, trust: &Trust) -> Result<Opened, String> {
     // A certificate is always checked in full, so these mean the same as `require` here.
     let url = url
         .replace("sslmode=verify-full", "sslmode=require")
@@ -42,7 +43,7 @@ pub(super) fn open(url: &str) -> Result<Opened, String> {
     if config.get_application_name().is_none() {
         config.application_name("karta");
     }
-    let mut client = config.connect(tls()?).map_err(|e| match why(&e) {
+    let mut client = config.connect(tls(trust)?).map_err(|e| match why(&e) {
         Why::Refused(s) | Why::Busy(s) | Why::Lost(s) => s,
     })?;
     client
@@ -55,11 +56,10 @@ pub(super) fn open(url: &str) -> Result<Opened, String> {
     Ok((Box::new(session), Box::new(Sql)))
 }
 
-/// Trusts the usual authorities, and those in the file that PGSSLROOTCERT names.
-fn tls() -> Result<MakeRustlsConnect, String> {
-    let mut roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
+/// Trusts the usual authorities, those of `config.yaml`, and those in the file that
+/// PGSSLROOTCERT names.
+fn tls(trust: &Trust) -> Result<MakeRustlsConnect, String> {
+    let mut roots = trust.roots();
     if let Some(path) = std::env::var_os("PGSSLROOTCERT") {
         let bad = |e: &dyn std::fmt::Display| format!("the certificates in PGSSLROOTCERT: {e}");
         for cert in CertificateDer::pem_file_iter(&path).map_err(|e| bad(&e))? {
@@ -86,15 +86,17 @@ fn why(e: &postgres::Error) -> Why {
             }
             inner = i.source();
         }
-        if text.contains("certificate") {
+        if text.contains("UnknownIssuer") {
             text.push_str(
-                ". Name the file with its authority in PGSSLROOTCERT, or end the address with ?sslmode=disable",
+                ". Name the file with its authority in config.yaml (`certificates: company.pem`) or in PGSSLROOTCERT",
             );
         }
         return Why::Lost(text);
     };
     let mut text = db.message().to_string();
-    if let Some(more) = db.detail() {
+    // After a broken rule of the table this is the whole row, with columns that the program does
+    // not even name. The text already says which rule it was.
+    if let Some(more) = db.detail().filter(|_| !db.code().code().starts_with("23")) {
         text.push_str(&format!(" ({more})"));
     }
     let code = db.code();
@@ -223,7 +225,6 @@ impl Dialect for Sql {
                 format!("floor(extract(epoch FROM {c}) * 1000)::bigint")
             }
             Type::Bool if kind == "boolean" => format!("{c}::int::bigint"),
-            Type::Decimal if kind == "money" => format!("{c}::numeric::text"),
             Type::Data(_) if !is_int(kind) => format!("{c}::text"),
             Type::Int | Type::Duration | Type::Time | Type::Bool | Type::Data(_) => {
                 if is_int(kind) {
@@ -233,6 +234,8 @@ impl Dialect for Sql {
                     format!("trim_scale({c}::text::numeric)::text::bigint")
                 }
             }
+            // `money` and `double precision` have texts of their own.
+            Type::Decimal => format!("{c}::numeric::text"),
             _ => format!("{c}::text"),
         }
     }
@@ -254,6 +257,7 @@ impl Dialect for Sql {
                 format!("(${n}::text::bigint * interval '1 millisecond')")
             }
             (Type::Bool, "boolean") => format!("(${n}::text::int <> 0)"),
+            (Type::Decimal, _) => format!("${n}::text::numeric::{kind}"),
             _ => format!("${n}::text::{kind}"),
         }
     }

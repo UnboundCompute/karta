@@ -168,8 +168,11 @@ impl Engine {
                 let result = self.install(*program)?;
                 let _ = tx.send(result);
             }
-            Msg::Sent(id, attempt, result) => {
+            Msg::Sent(id, attempt, result, files) => {
                 self.sends.borrow_mut().remove(&(id, attempt));
+                if !files.is_empty() {
+                    self.write("files", |desk| crate::ai::keep_all(desk.tx, &files))?;
+                }
                 self.finish(id, attempt, result)?;
             }
             Msg::Thought(id, thought) => {

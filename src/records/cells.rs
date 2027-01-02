@@ -73,6 +73,7 @@ pub fn to_cell(ty: &Type, v: &Value) -> Result<Cell, String> {
         (Type::Id, Value::Id(s)) => Cell::Text(s.clone()),
         (Type::Int, Value::Int(n)) => Cell::Integer(*n),
         (Type::Decimal, Value::Decimal(n)) => Cell::Text(n.to_string()),
+        (Type::Decimal, Value::Int(n)) => Cell::Text(n.to_string()),
         (Type::Duration, Value::Duration(n)) => Cell::Integer(*n),
         (Type::Time, Value::Time(n)) => Cell::Integer(*n),
         (Type::Bool, Value::Bool(b)) => Cell::Integer(i64::from(*b)),

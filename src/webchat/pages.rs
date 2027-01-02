@@ -1,8 +1,9 @@
 //! What the page shows.
 
-use rusqlite::{OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 use serde::Serialize;
 
+use super::files::NAMES;
 use super::{Res, WebChat};
 use crate::adapters::lock;
 
@@ -27,6 +28,11 @@ pub struct Message {
     pub at: i64,
     /// The ID from the page, so that it can tell which of its messages has arrived.
     pub client: Option<String>,
+    /// The beginning of the message that it quotes.
+    pub quote: Option<String>,
+    /// The names of its files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -44,10 +50,10 @@ impl WebChat {
                WHERE m.person = p.id AND m.seq > p.seen AND NOT m.mine)
              FROM karta_people p ORDER BY id",
         )?;
-        let mut last = conn.prepare_cached(
-            "SELECT seq, mine, substr(text, 1, 80), at, client FROM karta_messages WHERE person = ?1
-             ORDER BY seq DESC LIMIT 1",
-        )?;
+        let mut last = conn.prepare_cached(&format!(
+            "SELECT seq, mine, substr(text, 1, 80), at, client, NULL, {NAMES} FROM karta_messages m
+             WHERE person = ?1 ORDER BY seq DESC LIMIT 1"
+        ))?;
         let people = stmt.query_map([], |r| {
             let id = r.get(0)?;
             Ok(Person {
@@ -66,7 +72,7 @@ impl WebChat {
         self.page(
             person,
             seq,
-            "SELECT seq, mine, text, at, client FROM karta_messages WHERE person = ?1 AND seq > ?2
+            "SELECT seq, mine, text, at, client, {quote}, {files} FROM karta_messages m WHERE person = ?1 AND seq > ?2
              ORDER BY seq",
         )
     }
@@ -76,7 +82,7 @@ impl WebChat {
         let mut page = self.page(
             person,
             seq,
-            "SELECT seq, mine, text, at, client FROM karta_messages WHERE person = ?1 AND seq < ?2
+            "SELECT seq, mine, text, at, client, {quote}, {files} FROM karta_messages m WHERE person = ?1 AND seq < ?2
              ORDER BY seq DESC",
         )?;
         page.messages.reverse();
@@ -85,7 +91,11 @@ impl WebChat {
 
     fn page(&self, person: i64, seq: i64, sql: &str) -> Res<Messages> {
         let conn = lock(&self.reader);
-        let mut stmt = conn.prepare_cached(sql)?;
+        let quote = "(SELECT CASE WHEN trim(q.text) <> '' THEN substr(q.text, 1, 120)
+             ELSE (SELECT group_concat(name, ', ') FROM karta_attached WHERE message = q.seq) END
+             FROM karta_messages q WHERE q.seq = m.about)";
+        let mut stmt =
+            conn.prepare_cached(&sql.replace("{quote}", quote).replace("{files}", NAMES))?;
         let mut rows = stmt.query([person, seq])?;
         let (mut messages, mut bytes) = (Vec::new(), 0);
         while let Some(r) = rows.next()? {
@@ -103,6 +113,22 @@ impl WebChat {
             messages,
             more: false,
         })
+    }
+
+    /// The name of somebody who uses this chat.
+    pub fn member(&self, person: i64) -> Res<Option<String>> {
+        Ok(lock(&self.reader)
+            .prepare_cached("SELECT name FROM karta_people WHERE id = ?1 AND member")?
+            .query_row([person], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The number of the message that an action has sent to this person.
+    pub fn seq_of(&self, person: i64, action: &str) -> Res<Option<i64>> {
+        Ok(lock(&self.reader)
+            .prepare_cached("SELECT seq FROM karta_messages WHERE person = ?1 AND action = ?2")?
+            .query_row(params![person, action], |r| r.get(0))
+            .optional()?)
     }
 
     /// Puts the words of a message where the engine only names its ID.
@@ -136,5 +162,7 @@ fn message(r: &Row) -> Result<Message, rusqlite::Error> {
         text: r.get(2)?,
         at: r.get(3)?,
         client: r.get(4)?,
+        quote: r.get(5)?,
+        files: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
     })
 }
