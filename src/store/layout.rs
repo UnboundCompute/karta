@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 28] = [
+const ADDED: [(&str, &str, &str); 29] = [
     ("karta_events", "frame", "TEXT"),
     // the agent that another one told this, in which turn, and how many questions led to it
     ("karta_events", "target", "TEXT"),
@@ -159,6 +159,8 @@ const ADDED: [(&str, &str, &str); 28] = [
     ("karta_flows", "remember", "INTEGER"),
     ("karta_flows", "remind", "TEXT"),
     ("karta_flows", "reminded", "INTEGER NOT NULL DEFAULT 0"),
+    // What was filled in when it began, by the names of the details.
+    ("karta_flows", "details", "TEXT"),
     // Not a question: it waits for a message (1), or for a case inside the case (2).
     ("karta_questions", "talk", "INTEGER NOT NULL DEFAULT 0"),
     // Its number in the last list of open questions, and the message that led to the list.

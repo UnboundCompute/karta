@@ -23,6 +23,7 @@ impl Parser {
             name,
             ty,
             default: None,
+            what: None,
         });
         let params = params.collect();
         let gives = match self.eat("->") {

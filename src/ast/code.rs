@@ -36,6 +36,8 @@ pub struct Instruct {
 
 #[derive(Debug)]
 pub enum StepDoes {
+    /// `step NAME: T = "find out why" tools [...]`. Without a type it is a text.
+    Find(Option<TypeName>, Instruct),
     Value(Expr),
     Block(Block),
 }
@@ -95,6 +97,10 @@ pub enum StmtKind {
     Remind(Vec<Expr>, Option<Expr>),
     /// `"text in quotes" tools [...] until COND`
     Instruct(Box<Instruct>),
+    /// `unique order`: details that no two open cases may share.
+    Unique(Vec<Name>),
+    /// A tool inside a case, which is there only while the case is open.
+    Tool(Box<Tool>),
     /// A case inside a case.
     Inner(Box<Case>),
     /// `fail "why" ask PERSON`

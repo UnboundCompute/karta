@@ -88,7 +88,7 @@ impl Parser {
     }
 
     /// Takes the word, if it is not a name that the next line begins with.
-    fn goes_on(&mut self, word: &str) -> bool {
+    pub(super) fn goes_on(&mut self, word: &str) -> bool {
         let name = ["=", ".", "("].iter().any(|s| self.ahead_is(1, s));
         !(self.token().fresh && name) && self.eat_word(word)
     }

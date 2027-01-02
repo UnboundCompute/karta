@@ -59,6 +59,8 @@ pub struct Field {
     pub name: Name,
     pub ty: TypeName,
     pub default: Option<Expr>,
+    /// What it means, for the AI that fills it in.
+    pub what: Option<String>,
 }
 
 #[derive(Debug)]
@@ -222,6 +224,8 @@ pub struct Case {
     pub pattern: EventPattern,
     /// `for PERSON`, or a group or a list of people.
     pub who: Option<Expr>,
+    /// `(order: Order, reason: Text? "why")`: what the AI fills in to begin it.
+    pub details: Vec<Field>,
     pub cond: Option<Expr>,
     pub body: Block,
     pub cleanup: Option<Block>,

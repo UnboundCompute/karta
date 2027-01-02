@@ -14,6 +14,7 @@ mod clock;
 mod code;
 mod data;
 mod deeds;
+mod details;
 mod expr;
 mod fields;
 mod filter;
@@ -130,6 +131,8 @@ fn compile_here(
         project,
         settings,
         errors: loaded.errors.clone(),
+        case_tools: Vec::new(),
+        texts: Vec::new(),
         used: BTreeSet::new(),
         data: Vec::new(),
         writers: Vec::new(),
@@ -186,6 +189,8 @@ struct Var {
     slot: usize,
     ty: Type,
     mutable: bool,
+    /// A needed detail of a case. Cases that began before it was written do not have it.
+    given: bool,
 }
 
 struct AgentInfo {
@@ -216,6 +221,10 @@ struct Checker<'a> {
     project: &'a Project,
     settings: &'a Settings,
     errors: Vec<Diag>,
+    /// The tools of the cases that are checked now.
+    case_tools: Vec<details::CaseTool>,
+    /// The texts for the AI on fields of types.
+    texts: Vec<crate::program::Note>,
     used: BTreeSet<String>,
     data: Vec<DataDef>,
     writers: Vec<Vec<String>>,
@@ -352,6 +361,7 @@ impl<'a> Checker<'a> {
         }
         let (shared, own) = self.signatures(file, &agents);
         self.check_types();
+        self.field_texts(&file.types);
         self.can_be_made();
         for t in &shared {
             self.compile_fn(t);
@@ -366,12 +376,14 @@ impl<'a> Checker<'a> {
         self.overlaps(&agents);
         self.check_calls();
         let types = self.own_types();
+        let notes = std::mem::take(&mut self.texts);
         let mut program = Program {
             format: FORMAT,
             name: self.source.name.clone(),
             models,
             data: std::mem::take(&mut self.data),
             types,
+            notes,
             forbids,
             agents: defs,
             outside,

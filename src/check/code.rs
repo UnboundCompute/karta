@@ -18,6 +18,8 @@ pub(super) struct Flow {
     pub case: Option<super::steps::Steps>,
     /// Only for the block of an `on`, `every` or `whenever`: whether it is a transaction.
     pub whole: Option<bool>,
+    /// The details of the case whose condition this is. They are known only after it.
+    pub later: Vec<String>,
 }
 
 pub(super) struct Loop {
@@ -69,6 +71,7 @@ impl Checker<'_> {
                 slot: KEY_SLOT,
                 ty: a.key.1.clone(),
                 mutable: false,
+                given: false,
             });
             if let Some((n, t)) = &a.start {
                 base.push(Var {
@@ -76,6 +79,7 @@ impl Checker<'_> {
                     slot: START_SLOT,
                     ty: t.clone(),
                     mutable: false,
+                    given: false,
                 });
             }
         }
@@ -157,6 +161,7 @@ impl Checker<'_> {
                 slot,
                 ty,
                 mutable,
+                given: false,
             });
         }
         slot
@@ -170,6 +175,7 @@ impl Checker<'_> {
                 slot,
                 ty,
                 mutable: false,
+                given: false,
             });
         }
     }
@@ -177,11 +183,16 @@ impl Checker<'_> {
     /// Where a name of this code or of the code around it can be read from here. The name that
     /// was given last hides the others.
     pub(super) fn var(&mut self, name: &str) -> Option<(usize, Type)> {
-        let (scope, slot, ty) = self.scopes.iter().enumerate().rev().find_map(|(i, s)| {
-            let v = s.iter().rev().find(|v| v.name == name)?;
-            Some((i, v.slot, v.ty.clone()))
-        })?;
-        Some((self.captured(self.outer.len(), scope, slot), ty))
+        let (scope, slot, ty, given) =
+            self.scopes.iter().enumerate().rev().find_map(|(i, s)| {
+                let v = s.iter().rev().find(|v| v.name == name)?;
+                Some((i, v.slot, v.ty.clone(), v.given))
+            })?;
+        let slot = self.captured(self.outer.len(), scope, slot);
+        if given {
+            self.op(Op::Given(slot, name.into()));
+        }
+        Some((slot, ty))
     }
 
     /// A branch has local values of its own, so what it uses from outside is copied in.

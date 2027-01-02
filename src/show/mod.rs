@@ -5,6 +5,7 @@
 mod chosen;
 mod deeds;
 mod flow;
+mod moves;
 
 use std::fmt::Write;
 use std::path::Path;
@@ -15,12 +16,13 @@ use crate::import::{self, Loaded};
 use crate::program::HIDDEN;
 use crate::project::Project;
 use flow::{Flow, Node};
+pub use moves::can_do;
 
 /// The program must be known to be correct. What does not parse is missing in the drawing.
 pub fn draw(source: &Source, project: &Project) -> String {
     // The same stack as for checking, as it walks the same tree.
     std::thread::scope(|s| {
-        let work = || clean(&all(&import::load(source, project)));
+        let work = || clean(&all(&import::load(source, project), project));
         let thread = std::thread::Builder::new().stack_size(crate::check::STACK);
         match thread.spawn_scoped(s, work).map(|t| t.join()) {
             Ok(Ok(text)) => text,
@@ -30,7 +32,7 @@ pub fn draw(source: &Source, project: &Project) -> String {
     })
 }
 
-fn all(loaded: &Loaded) -> String {
+fn all(loaded: &Loaded, project: &Project) -> String {
     let file = &loaded.file;
     let name = Path::new(&loaded.source.name).file_name();
     let mut out = format!("{}\n", name.unwrap_or_default().to_string_lossy());
@@ -83,7 +85,7 @@ fn all(loaded: &Loaded) -> String {
     section(&mut out, "Timers in shared code", &timers);
 
     for a in &file.agents {
-        agent(&mut out, &mut flow, a, file);
+        agent(&mut out, &mut flow, a, (file, project));
     }
     out
 }
@@ -101,7 +103,7 @@ fn section(out: &mut String, title: &str, nodes: &[Node]) {
     }
 }
 
-fn agent(out: &mut String, flow: &mut Flow, a: &Agent, file: &File) {
+fn agent(out: &mut String, flow: &mut Flow, a: &Agent, (file, project): (&File, &Project)) {
     let model = a.model.as_ref();
     let model = model.map_or(String::new(), |m| format!(" uses model {}", m.text));
     let (key, ty) = (&a.key.0.text, &a.key.1.name.text);
@@ -133,6 +135,10 @@ fn agent(out: &mut String, flow: &mut Flow, a: &Agent, file: &File) {
         )));
     }
     section(out, "Who it is for", &who);
+
+    let told = all().flat_map(|i| &i.roles);
+    let told: Vec<Node> = told.map(|r| moves::told(flow, r, project)).collect();
+    section(out, "What its AI is told", &told);
 
     let rules = all().flat_map(|i| &i.rules);
     let rules: Vec<Node> = rules.map(|r| Node::leaf(flow.head(r.span))).collect();
@@ -197,7 +203,11 @@ fn takers(flow: &mut Flow, items: &[&Items]) -> Vec<(String, Vec<Node>)> {
 
 impl Flow<'_> {
     /// Tools are all shown. Of functions only those that do more than work something out.
-    fn functions<'f>(&mut self, kind: &str, fns: impl Iterator<Item = &'f Fun>) -> Vec<Node> {
+    pub(super) fn functions<'f>(
+        &mut self,
+        kind: &str,
+        fns: impl Iterator<Item = &'f Fun>,
+    ) -> Vec<Node> {
         let mut nodes = Vec::new();
         for f in fns {
             if kind == "fn" && !self.reaches(&f.name.text) {

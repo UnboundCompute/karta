@@ -26,7 +26,7 @@ impl Parser {
         self.next();
         let name = self.name("a name for the function")?;
         self.need("(")?;
-        let params = self.fields(")")?;
+        let params = self.fields(")", false)?;
         self.need(")")?;
         let gives = if self.eat("->") {
             Some(self.type_name()?)
@@ -42,8 +42,9 @@ impl Parser {
         })
     }
 
-    /// `a: Int, b: Text = "x"`, up to `end`. A new line can stand for the comma.
-    fn fields(&mut self, end: &str) -> Res<Vec<Field>> {
+    /// `a: Int, b: Text = "x"`, up to `end`. A new line can stand for the comma. With `texts`,
+    /// each can end with a text for the AI that fills it in.
+    pub(super) fn fields(&mut self, end: &str, texts: bool) -> Res<Vec<Field>> {
         let mut fields = Vec::new();
         while !self.is(end) && (!self.is_word("fn") || self.ahead_is(1, ":")) {
             let name = self.name("a name")?;
@@ -59,7 +60,16 @@ impl Parser {
                 true => Some(self.expr()?),
                 false => None,
             };
-            fields.push(Field { name, ty, default });
+            let what = match self.token().tok {
+                Tok::Text(_) if texts => Some(self.fixed("What a field means")?.0),
+                _ => None,
+            };
+            fields.push(Field {
+                name,
+                ty,
+                default,
+                what,
+            });
             if !self.eat(",") && !self.token().fresh {
                 break;
             }
@@ -78,7 +88,7 @@ impl Parser {
                 let mut fields = Vec::new();
                 if self.is("(") && !self.token().fresh {
                     self.next();
-                    fields = self.fields(")")?;
+                    fields = self.fields(")", true)?;
                     self.need(")")?;
                 }
                 all.push((variant, fields));
@@ -92,7 +102,7 @@ impl Parser {
             });
         }
         self.need("{")?;
-        let fields = self.fields("}")?;
+        let fields = self.fields("}", true)?;
         let mut fns = Vec::new();
         while self.is_word("fn") {
             fns.push(self.fun()?);

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Code;
+use super::{Code, Detail, Tool};
 use crate::value::Type;
 
 /// A case that can take days. Each time it runs, it runs from its top.
@@ -32,6 +32,15 @@ pub struct Plan {
     /// It holds nothing but other cases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub only_cases: bool,
+    /// What the AI fills in to begin it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<Detail>,
+    /// No two open cases may have the same values for the details of one of these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unique: Vec<Vec<String>>,
+    /// Tools that are there only while the case is open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<Tool>,
 }
 
 impl Plan {

@@ -4,6 +4,7 @@
 //! records what it does, and each place that calls it is checked once all are known.
 
 use super::code::Gives;
+use super::steps::Outer;
 use super::whole::Whole;
 use super::words::{a, plural};
 use super::{Checker, Param, Place};
@@ -167,39 +168,49 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn compile_fn(&mut self, t: &Todo<'a>) {
-        let params = self.fns[t.func].params.clone();
-        let gives = self.fns[t.func].gives.clone();
         self.key_as(t.key);
+        self.compile_with(t.func, t.decl, &[]);
+    }
+
+    /// With the values of a case as its last inputs. Gives the names of those that it reads.
+    pub(super) fn compile_with(
+        &mut self,
+        func: usize,
+        decl: &'a Fun,
+        sees: &[Outer],
+    ) -> Vec<String> {
+        let params = self.fns[func].params.clone();
+        let gives = self.fns[func].gives.clone();
         self.defaults(&params);
         self.begin(Place::Fn);
-        self.flow.func = Some(t.func);
+        self.flow.func = Some(func);
         self.flow.gives = Gives::This(gives.clone());
-        let names = t.decl.params.iter().map(|p| &p.name);
-        let skip = params.len() - t.decl.params.len();
+        let names = decl.params.iter().map(|p| &p.name);
+        let skip = params.len() - sees.len() - decl.params.len();
         if skip == 1 {
             self.declare_this(params[0].ty.clone());
         }
         for (n, p) in names.zip(&params[skip..]) {
             self.declare(n, p.ty.clone(), false);
         }
-        let left = self.block(&t.decl.body);
+        let slots: Vec<_> = sees.iter().map(|o| self.see(o)).collect();
+        let left = self.block(&decl.body);
         if !left {
             if !gives.fits(&Type::Unit) {
                 self.wrong_hint(
-                    t.decl.name.span,
-                    format!(
-                        "`{}` can end without giving {}",
-                        t.decl.name.text,
-                        a(&gives)
-                    ),
+                    decl.name.span,
+                    format!("`{}` can end without giving {}", decl.name.text, a(&gives)),
                     "End every way through it with `return` and a value, or with `fail`",
                 );
             }
             self.op(Op::Const(Value::Unit));
             self.op(Op::Return);
         }
+        let mut used = Vec::new();
+        self.used(&slots, &mut used);
         let code = self.finish();
-        self.fns[t.func].code = code;
+        self.fns[func].code = code;
+        used
     }
 
     /// Values used when an input is left out. They see no names of the caller or the callee.

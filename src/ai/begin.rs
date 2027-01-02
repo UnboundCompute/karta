@@ -62,7 +62,8 @@ impl Desk<'_> {
                 None => return Ok(Err(no_tool(&call.tool))),
             }
         } else {
-            match self.own_call(&program, newest, &who, call, &input)? {
+            let flow = Frame::read(&w.frame)?.flow_id();
+            match self.own_call((&program, newest), &who, call, &input, flow)? {
                 Ok(own) => own,
                 Err(why) => return Ok(Err(why)),
             }
@@ -88,17 +89,29 @@ impl Desk<'_> {
     /// The function of a tool that the program has, and its inputs, or why it may not run.
     pub(super) fn own_call(
         &self,
-        program: &Program,
-        newest: &Program,
+        (program, newest): (&Program, &Program),
         who: &Who,
         call: &Open,
         input: &serde_json::Value,
+        flow: Option<i64>,
     ) -> Res<Result<(usize, Vec<Value>), String>> {
         let tools = program.agent(who.kind).map_or(&[][..], |a| &a.tools);
-        let Some(tool) = tools.iter().find(|t| t.name == call.tool) else {
+        let of_case = match flow {
+            Some(flow) => self.case_tool(program, who.kind, (flow, &call.tool))?,
+            None => None,
+        };
+        let own = tools.iter().find(|t| t.name == call.tool);
+        let Some(tool) = of_case.map(|(tool, _)| tool).or(own) else {
             return Ok(Err(no_tool(&call.tool)));
         };
-        let given = Shape::inputs(&tool.inputs, &program.data).read(input, "input", &self.zone());
+        let seen = match of_case {
+            Some((tool, flow)) => match self.seen_by(tool, flow, program)? {
+                Ok(seen) => seen,
+                Err(why) => return Ok(Err(why)),
+            },
+            None => Vec::new(),
+        };
+        let given = Shape::of_inputs(&tool.inputs, program).read(input, "input", &self.zone());
         if let Ok(v) = &given {
             match Turn::new(self, program, newest, Some(*who)).check_refs(v) {
                 Ok(()) => {}
@@ -116,7 +129,7 @@ impl Desk<'_> {
             self.log(who.agent, &text)?;
             return Ok(Err("The rules do not allow this call".into()));
         }
-        let inputs = given.into_iter().map(|(_, v)| v).collect();
+        let inputs = given.into_iter().map(|(_, v)| v).chain(seen).collect();
         Ok(Ok((tool.func, inputs)))
     }
 }

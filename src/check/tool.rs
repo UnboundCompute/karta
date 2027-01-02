@@ -26,6 +26,12 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn find_tool(&self, name: &str) -> Option<usize> {
+        // The code of a function runs for any case, and so for none of them.
+        if self.flow.func.is_none()
+            && let Some(t) = self.case_tools.iter().rev().find(|t| t.name == name)
+        {
+            return Some(t.func);
+        }
         let full = tool_name(&self.home, name);
         self.fns.iter().position(|f| f.name == full)
     }
@@ -101,6 +107,7 @@ impl<'a> Checker<'a> {
             what: t.what.clone(),
             inputs: self.tool_inputs(name).unwrap_or_default(),
             func: self.find_tool(name).unwrap_or_default(),
+            sees: Vec::new(),
         }
     }
 

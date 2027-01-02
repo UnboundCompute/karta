@@ -15,6 +15,7 @@ mod import;
 pub mod lexer;
 mod macho;
 pub mod model;
+pub mod moves;
 pub mod parser;
 pub mod program;
 pub mod project;

@@ -108,6 +108,8 @@ impl Checker<'_> {
                 self.op(Op::Wait);
             }
             StmtKind::Step(step) => self.step(step),
+            StmtKind::Unique(names) => self.unique_details(s.span, names),
+            StmtKind::Tool(_) => self.inner_tool(s.span),
             StmtKind::Remember(time) => self.remember(s.span, time),
             StmtKind::Remind(times, text) => self.remind(s.span, times, text.as_ref()),
             StmtKind::Instruct(i) => self.instruct(s.span, i),

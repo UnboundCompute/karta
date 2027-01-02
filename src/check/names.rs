@@ -57,6 +57,8 @@ impl Checker<'_> {
         let d = Diag::new(span, format!("There is no {what} called `{name}` here"));
         let d = if event_fields(name).is_some() || action_inputs(name).is_some() {
             d.hint(format!("`{name}` cannot be used this way"))
+        } else if self.is_later(name) {
+            d.hint("It is a detail, which is known only once the case has begun. Test it in a step")
         } else if self
             .data
             .iter()

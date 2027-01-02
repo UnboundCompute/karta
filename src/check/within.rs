@@ -19,7 +19,7 @@ const HOW: &str = "Use the tools that you have for it, if it needs any. Your ans
 /// The purpose of a reminder that has no text.
 const REMINDER: &str = "Remind them that an answer to this is still missing";
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     /// `for WHO` and `if COND` of a case, as one value that is true or false.
     pub(super) fn holds_for(&mut self, c: &ast::Case) {
         let Some(who) = &c.who else {
@@ -61,15 +61,34 @@ impl Checker<'_> {
         }
     }
 
-    /// Declares the values of the steps around a case. Gives their slots.
+    /// Declares the values of the steps around a case. Gives the slots of the steps.
     pub(super) fn outer_values(&mut self, known: &[Outer]) -> Vec<(String, usize)> {
         let one = |o: &Outer| {
-            let slot = self.declare(&o.name, o.ty.clone(), false);
-            self.op(Op::Outer(o.name.text.clone(), o.ty.clone()));
+            let (name, slot) = self.see(o);
+            self.op(match o.detail {
+                true => Op::Detail(name.clone(), o.ty.clone(), o.up),
+                false => Op::Outer(name.clone(), o.ty.clone()),
+            });
             self.op(Op::Store(slot));
-            (o.name.text.clone(), slot)
+            (!o.detail).then_some((name, slot))
         };
-        known.iter().map(one).collect()
+        known.iter().filter_map(one).collect()
+    }
+
+    /// The same for the details alone, in code that runs once the case is over.
+    pub(super) fn outer_details(&mut self, known: &[Outer]) {
+        let all: Vec<Outer> = known.iter().filter(|o| o.detail).cloned().collect();
+        self.outer_values(&all);
+    }
+
+    /// Declares one of them. Gives its name and slot.
+    pub(super) fn see(&mut self, o: &Outer) -> (String, usize) {
+        let slot = self.declare(&o.name, o.ty.clone(), false);
+        let needed = o.detail && !matches!(o.ty, Type::Option(_));
+        if let Some(v) = self.scopes.last_mut().and_then(|s| s.last_mut()) {
+            v.given = needed;
+        }
+        (o.name.text.clone(), slot)
     }
 
     /// Adds the names of those that the code reads.
@@ -78,6 +97,7 @@ impl Checker<'_> {
             let reads = |op: &Op| match op {
                 Op::Load(s) | Op::Part(s, _) | Op::Item(s) => s == slot,
                 Op::Match { slot: s, .. } | Op::Next { list: s, .. } => s == slot,
+                Op::Parallel { captured, .. } => captured.iter().any(|(s, _)| s == slot),
                 _ => false,
             };
             if self.code.ops.iter().any(reads) && !needs.contains(name) {
@@ -89,7 +109,7 @@ impl Checker<'_> {
     /// The cases in a case, and its reminder.
     pub(super) fn within(
         &mut self,
-        c: &ast::Case,
+        c: &'a ast::Case,
         all: &mut Vec<program::Case>,
         name: &str,
         values: &[Outer],
@@ -99,8 +119,12 @@ impl Checker<'_> {
             if let StmtKind::Inner(inner) = &s.kind {
                 // Only steps that are written above it.
                 let above = values.iter();
-                let above = above.filter(|v| v.name.span.start < inner.span.start);
-                let above: Vec<Outer> = above.cloned().collect();
+                let above = above.filter(|v| v.detail || v.name.span.start < inner.span.start);
+                let further = |v: &Outer| Outer {
+                    up: v.up + 1,
+                    ..v.clone()
+                };
+                let above: Vec<Outer> = above.map(further).collect();
                 let first = all.len();
                 self.case_in(inner, all, Some((name, &above)));
                 let plan = all.get(first).and_then(|c| c.plan.as_ref());
@@ -165,6 +189,9 @@ impl Checker<'_> {
                 within: Some(name.into()),
                 needs: Vec::new(),
                 only_cases: false,
+                details: Vec::new(),
+                unique: Vec::new(),
+                tools: Vec::new(),
             }),
         }
     }
@@ -207,7 +234,10 @@ impl Checker<'_> {
         self.op(Op::Const(Value::text(HOW)));
         self.op(Op::Context(6));
         let tools = match &i.tools {
-            Some(tools) => self.tool_names(tools),
+            Some(tools) => {
+                self.free_moves(tools);
+                self.tool_names(tools)
+            }
             None => Vec::new(),
         };
         self.op(match tools.is_empty() {

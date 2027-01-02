@@ -6,6 +6,7 @@ mod calls;
 mod chat;
 mod files;
 mod give;
+mod notes;
 mod plain;
 mod question;
 mod served;

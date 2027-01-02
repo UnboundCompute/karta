@@ -23,6 +23,28 @@ impl Turn<'_> {
                 let v = self.checked(v.filter(fits).unwrap_or(Value::Unit))?;
                 f.push(v);
             }
+            Op::Detail(name, ty, up) => {
+                let (flow, up) = match (f.flow_id(), f.outer) {
+                    (Some(flow), _) => (Some(flow), *up),
+                    // The condition of a case that has not begun yet.
+                    (None, Some(outer)) => (Some(outer), up.saturating_sub(1)),
+                    // A `cleanup`, which is work of its own.
+                    (None, None) => (self.desk.flow_of_work(self.who()?.work)?, *up),
+                };
+                let v = match flow {
+                    Some(flow) => self.desk.detail(flow, (name, ty, up), self.program)?,
+                    None => Value::Unit,
+                };
+                let v = self.checked(v)?;
+                f.push(v);
+            }
+            Op::Given(slot, name) => {
+                if f.now.local(*slot) == Value::Unit {
+                    return error(format!(
+                        "This case has no value for `{name}`. It began before the program asked for one"
+                    ));
+                }
+            }
             Op::ChatNow => {
                 let person = sender(f)?;
                 let who = self.who()?;
