@@ -36,6 +36,7 @@ pub(crate) use asked::{TALK_INNER, TALK_TEXT};
 pub use control::{Change, entries, flows as all_flows, waiting_for};
 pub(crate) use control::{forget as forget_flows, forget_asked};
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
+pub use listed::done_and_open;
 pub(crate) use listed::{Listed, PICKED};
 pub(crate) use open::{Due, Reminders};
 pub(crate) use questions::QUOTES;

@@ -91,3 +91,26 @@ agent Shop(customer: Person) uses model Main {
         "10 2027-07-01 10:00:00 +02:00 2027-01-01 10:00:00 +01:00; 2027-01-01 11:00:00 +01:00"
     );
 }
+
+#[test]
+fn the_flows_say_which_parts_of_a_list_are_answered() {
+    let text = r#"agent Cafe(guest: Person) {
+  case exact "extras" {
+    step all_of = ask<List<Bool>>(guest, "Which?", ["milk", "sugar", "ice"], exact: true)
+    step last { send(guest, "{all_of}") }
+  }
+}"#;
+    let mut b = Bench::new("commands-parts", text);
+    b.say_as("ana", "extras");
+    b.handle().idle().unwrap();
+    b.say_as("ana", "1. yes, 3. no");
+    b.handle().idle().unwrap();
+    b.take().stop().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_karta"))
+        .args(["flows", "--db"])
+        .arg(&b.db)
+        .output()
+        .unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(out.contains("answered: 1, 3, still open: 2"), "{out}");
+}

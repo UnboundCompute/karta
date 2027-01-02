@@ -93,3 +93,37 @@ fn only_the_person_of_a_flow_can_change_it() {
     assert_eq!(change("Ann", "cancel"), 200);
     until("no flow", || count(&open(&web, "Ann"), "flows") == 0);
 }
+
+#[test]
+fn a_question_about_a_list_says_which_parts_are_answered() {
+    let dir = folder("web-flow-parts");
+    let server = Server::start([]);
+    let lines = "
+  allow send(to, _) if to == person
+  case exact \"extras\" {
+    step want = ask<List<Bool>>(person, \"Which?\", [\"milk\", \"sugar\", \"ice\"], exact: true)
+    send(person, \"{want}\")
+  }";
+    program(&dir, &server, lines);
+    let web = Web::start(&dir, &["--people", "Ann, Bob"]);
+    web.say("Ann", "extras");
+    until("the question", || count(&open(&web, "Ann"), "lists") == 1);
+    let list = open(&web, "Ann")["lists"][0].clone();
+    assert_eq!(
+        (&list["done"], &list["open"]),
+        (&json!([]), &json!([1, 2, 3]))
+    );
+
+    web.say("Ann", "2. yes");
+    until("the part", || {
+        open(&web, "Ann")["lists"][0]["done"] == json!([2])
+    });
+    let now = open(&web, "Ann")["lists"][0].clone();
+    assert_eq!((&now["seq"], &now["open"]), (&list["seq"], &json!([1, 3])));
+    assert_eq!(count(&open(&web, "Bob"), "lists"), 0);
+
+    web.say("Ann", "1. no, 3. no");
+    until("the whole answer", || {
+        count(&open(&web, "Ann"), "lists") == 0
+    });
+}
