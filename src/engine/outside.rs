@@ -12,6 +12,7 @@ use super::{Engine, MAX_OUT, Msg, Res, SECOND};
 use crate::adapters::{SendRequest, SendResult};
 use crate::outside::{Job, Part, Ran};
 use crate::program::{Program, Retry, WITHIN};
+use crate::records::outside::Key;
 use crate::store::{json, unjson};
 use crate::value::Value;
 use crate::work::{Desk, Programs};
@@ -187,22 +188,29 @@ impl Engine {
             .conn
             .prepare_cached(
                 "SELECT o.action FROM karta_action_code o JOIN karta_actions a ON a.id = o.action
-                 WHERE (o.undo = 'recovering' AND o.undo_next <= ?1)
+                 WHERE (?2 IS NULL OR a.agent NOT IN (SELECT value FROM json_each(?2)))
+                   AND ((o.undo = 'recovering' AND o.undo_next <= ?1)
                     OR (o.undo = 'asked' AND NOT EXISTS (
                          SELECT 1 FROM karta_action_code p JOIN karta_actions b ON b.id = p.action
-                         WHERE p.undo = 'sending' AND b.agent = a.agent))
+                         WHERE p.undo = 'sending' AND b.agent = a.agent)))
                  ORDER BY o.undo_order LIMIT 1",
             )?
-            .query_row([self.now()], |r| r.get(0))
+            .query_row(params![self.now(), self.outside.resting_agents()], |r| {
+                r.get(0)
+            })
             .optional()?;
         let Some(id) = next else { return Ok(false) };
-        let out = self.write("an undo", |desk| self.undo(desk, id));
-        let done = out.map(|out| {
-            if let Some((attempt, job)) = out {
-                self.after(After::Send(-id, attempt, Order::Code(Box::new(job))));
-            }
-        });
-        self.or_end(done, Piece::Undo(id)).map(|()| true)
+        let whose = || self.whose_row("karta_actions", id);
+        self.apart(&Key::new("undo", id), whose, || {
+            let out = self.write("an undo", |desk| self.undo(desk, id));
+            let done = out.map(|out| {
+                if let Some((attempt, job)) = out {
+                    self.after(After::Send(-id, attempt, Order::Code(Box::new(job))));
+                }
+            });
+            self.or_end(done, Piece::Undo(id))
+        })?;
+        Ok(true)
     }
 
     fn undo(&self, desk: &Desk, id: i64) -> Res<Option<(i64, Job)>> {

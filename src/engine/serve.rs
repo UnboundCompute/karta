@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::group::After;
 use super::{Engine, Idle, MINUTE, Msg, Res};
+use crate::records::outside::{Key, Whose};
 use crate::store::{EngineError, write_report};
 
 /// Each part of a group ends after this many steps or this much time, whichever is first. So
@@ -40,12 +41,17 @@ impl Engine {
         loop {
             let busy = match self.fill(from, &mut waiting) {
                 Ok(Some(busy)) => busy,
-                Ok(None) | Err(EngineError::Stopped) => return self.save(),
+                Ok(None) | Err(EngineError::Stopped) => {
+                    self.save()?;
+                    self.outside.finish();
+                    return Ok(());
+                }
                 Err(e) => return Err(e),
             };
             self.save()?;
             self.start_thinks()?;
-            if busy || self.has_event()? || !self.later.borrow().is_empty() {
+            let ready = self.look_outside();
+            if busy || ready || self.has_event()? || !self.later.borrow().is_empty() {
                 continue;
             }
             let next = self.next_time()?;
@@ -66,7 +72,9 @@ impl Engine {
                 .chain(self.outside.retry().map(|t| self.now() + millis(t)))
                 .min();
             // At most a minute, because the clock of the machine may be set.
-            let sleep = next.map_or(MINUTE, |t| (t - self.now()).clamp(1, MINUTE));
+            // What is due may wait for another database, which wakes this thread by itself.
+            let least = if self.outside.is_out() { 20 } else { 1 };
+            let sleep = next.map_or(MINUTE, |t| (t - self.now()).clamp(least, MINUTE));
             match from.recv_timeout(Duration::from_millis(sleep.unsigned_abs())) {
                 Ok(msg) => self.later.borrow_mut().push_back(msg),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -82,6 +90,7 @@ impl Engine {
     /// right after one more look at what has arrived. Nothing can be saved between the check
     /// of a send and the save of its group.
     fn fill(&self, from: &Receiver<Msg>, waiting: &mut Vec<Sender<Idle>>) -> Res<Option<bool>> {
+        self.look_outside();
         let events = || repeat(STEPS, PART, || self.step_event());
         let Some(mut busy) = self.take_in(from, waiting)? else {
             return Ok(None);
@@ -153,31 +162,57 @@ impl Engine {
                 })?;
             }
             Msg::Undo(id, tx) => {
-                let result = self.write("asking for an undo", |desk| desk.undo_action(id));
-                let result = self.or_say(result)?;
-                self.after(After::Undoing(tx, result));
+                let key = Key::new("take back", id);
+                let whose = || self.whose_row("karta_actions", id);
+                let done = self.apart(&key, whose, || {
+                    let result = self.write("asking for an undo", |desk| desk.undo_action(id));
+                    let result = self.or_say(result)?;
+                    self.after(After::Undoing(tx.clone(), result));
+                    Ok(())
+                })?;
+                if done.is_none() {
+                    self.hold(key, Msg::Undo(id, tx));
+                }
             }
             Msg::Flow(id, change, tx) => {
-                let result = self.or_say(self.change_flow(id, &change))?;
-                self.after(After::Undoing(tx, result));
+                let key = Key::new("flow", id);
+                let whose = || self.whose_row("karta_flows", id);
+                let done = self.apart(&key, whose, || {
+                    let result = self.or_say(self.change_flow(id, &change))?;
+                    self.after(After::Undoing(tx.clone(), result));
+                    Ok(())
+                })?;
+                if done.is_none() {
+                    self.hold(key, Msg::Flow(id, change, tx));
+                }
             }
             Msg::Answer(id, text, tx) => {
-                let result = self.write("an answer", |desk| desk.answer_question(id, &text));
-                let result = self.or_say(result)?;
-                self.after(After::Undoing(tx, result));
+                let key = Key::new("answer", id);
+                let done = self.apart(
+                    &key,
+                    || Ok(Whose::default()),
+                    || {
+                        let result =
+                            self.write("an answer", |desk| desk.answer_question(id, &text));
+                        let result = self.or_say(result)?;
+                        self.after(After::Undoing(tx.clone(), result));
+                        Ok(())
+                    },
+                )?;
+                if done.is_none() {
+                    self.hold(key, Msg::Answer(id, text, tx));
+                }
             }
             Msg::Replace(program, tx) => {
                 let result = self.install(*program)?;
+                self.save()?;
                 let _ = tx.send(result);
             }
             Msg::Sent(id, attempt, result, files) => {
                 self.sends.borrow_mut().remove(&(id, attempt));
-                if !files.is_empty() {
-                    self.write("files", |desk| crate::ai::keep_all(desk.tx, &files))?;
-                }
-                self.finish(id, attempt, result)?;
+                self.ran(id, attempt, result, files)?;
             }
-            Msg::Thought(id, thought) => self.finish_think(id, &thought)?,
+            Msg::Thought(id, thought) => self.thought(id, thought)?,
         }
         Ok(true)
     }

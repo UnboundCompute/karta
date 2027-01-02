@@ -10,6 +10,7 @@
 //! saved: no send, no AI call, and no word to a caller that an event was taken. A crash
 //! undoes the whole group, which is as if none of its steps had run yet.
 
+mod aside;
 mod by_hand;
 mod deliver;
 mod due;
@@ -46,7 +47,7 @@ use crate::outside::Ran;
 use crate::outside::mcp::Servers;
 use crate::program::{FORMAT, OLDEST_FORMAT, Program};
 use crate::records::keep::Sweep;
-use crate::records::outside::Outsides;
+use crate::records::outside::{Key, Outsides};
 use crate::records::shape;
 use crate::settings::Settings;
 use crate::store;
@@ -173,6 +174,10 @@ struct Engine {
     /// Where the deleting of old records has got to.
     sweep: Cell<Sweep>,
     outside: Outsides,
+    /// Where the step that runs began, once it has written something.
+    before: RefCell<Option<aside::Before>>,
+    /// Messages whose steps wait for another database.
+    held: RefCell<Vec<(Key, Msg)>>,
 }
 
 /// Opens the file, takes it over and starts the engine.
@@ -211,12 +216,20 @@ pub fn start_at(
         stop: stop.clone(),
         last_case: Cell::new(0),
         sweep: Cell::default(),
-        outside,
+        outside: outside.waking(Arc::new({
+            let back = to.clone();
+            move || {
+                let _ = back.send(Msg::Wake);
+            }
+        })),
+        before: RefCell::default(),
+        held: RefCell::default(),
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
-    engine.cancel_waiting()?;
+    // Taking back needs the earlier changes to be there.
     engine.step_outside()?;
+    engine.cancel_waiting()?;
     engine.save()?;
     let changed = engine.changed.take();
     let thread = std::thread::Builder::new()

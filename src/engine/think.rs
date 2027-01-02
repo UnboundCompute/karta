@@ -23,6 +23,15 @@ pub(super) struct Out {
     model: Option<ModelDef>,
 }
 
+impl Out {
+    /// The answer is there and waits for a slow database, so no time is up any more.
+    pub(super) fn held(out: Option<Self>) -> Self {
+        let model = out.and_then(|o| o.model);
+        let until = i64::MAX;
+        Self { until, model }
+    }
+}
+
 impl Engine {
     /// Starts the AI calls that are saved and not out yet. Never while a group is open, so
     /// that no call is made for something that a crash could still undo.
@@ -180,16 +189,15 @@ impl Engine {
     /// Saves the answer and what follows from it in one step, so an answer that was saved is
     /// never asked for again. What it used is counted even if nobody waits for it any more, or
     /// if the person whom it was for is forgotten and the call deleted.
-    pub(super) fn finish_think(&self, id: i64, thought: &Thought) -> Res<()> {
-        let out = self.thinks.borrow_mut().remove(&id);
+    pub(super) fn finish_think(&self, id: i64, out: Option<&Out>, thought: &Thought) -> Res<()> {
         self.or_end(self.save_thought(id, out, thought), gone::Piece::Think(id))
     }
 
-    fn save_thought(&self, id: i64, out: Option<Out>, thought: &Thought) -> Res<()> {
+    fn save_thought(&self, id: i64, out: Option<&Out>, thought: &Thought) -> Res<()> {
         let asks = self.asks(id)?;
         let is_there = asks.is_some();
         let def = match out {
-            Some(out) => out.model,
+            Some(out) => out.model.clone(),
             None => asks.and_then(|(_, def)| def),
         };
         let newest = self.newest();

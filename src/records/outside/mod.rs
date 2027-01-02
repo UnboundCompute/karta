@@ -5,34 +5,44 @@
 //! Karta's file is saved first. Then the other database saves the changes, together with the
 //! number of the last one in its small table `karta_done`. After a crash in between, that
 //! number says if the changes must be made again.
+//!
+//! Each database has a thread of its own. `steps` tells what happens when it is slow.
 
+mod aside;
+mod away;
+mod line;
 mod link;
 mod lite;
 mod pending;
 mod postgres;
+mod steps;
+mod worker;
 
 use std::cell::{Cell as Shared, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
-use super::cells::Cell;
 use super::table::Db;
 use crate::program::{DataDef, Program};
-use crate::store::{Fault, write_report};
+use crate::store::{EngineError, Fault, write_report};
 use crate::trust::Trust;
-use crate::value::{RowId, Type, Value};
-use link::{Link, Why};
+use crate::value::{RowId, Value};
+use away::Away;
+use line::{Known, Line};
+use steps::Steps;
+pub use steps::{Key, Whose};
+use worker::{Ask, REST, Reply, Worker};
 
 type Res<T> = Result<T, Fault>;
 
-/// How long a database that did not answer is left alone.
-const REST: Duration = Duration::from_secs(5);
+/// Called when a database has answered that nobody waited for any more.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
-/// The connections, by the name of the environment variable with the address.
+/// The databases, by the name of the environment variable with the address.
 #[derive(Default)]
 pub struct Outsides {
     /// Its number.
@@ -41,11 +51,16 @@ pub struct Outsides {
     own: PathBuf,
     /// Who may sign the certificate of a database.
     trust: Trust,
-    links: RefCell<BTreeMap<String, Arc<Mutex<Link>>>>,
-    down: RefCell<BTreeMap<String, (Instant, String)>>,
+    wake: Option<Wake>,
+    lines: RefCell<BTreeMap<String, Line>>,
+    steps: RefCell<Steps>,
     /// There may be changes that are not noted as done yet.
     open: Shared<bool>,
     spent: Shared<Duration>,
+    /// The newest program has such tables.
+    used: Shared<bool>,
+    /// Until when the time of this step is counted in `spent`, as far as it only repeats.
+    mark: Shared<Option<Instant>>,
 }
 
 /// One change, to be able to make it again.
@@ -55,10 +70,6 @@ pub struct Redo {
     pub id: RowId,
     pub old: Option<Vec<Value>>,
     pub new: Option<Vec<Value>>,
-}
-
-fn lock(link: &Mutex<Link>) -> MutexGuard<'_, Link> {
-    link.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Outsides {
@@ -72,6 +83,11 @@ impl Outsides {
         }
     }
 
+    pub fn waking(mut self, wake: Wake) -> Outsides {
+        self.wake = Some(wake);
+        self
+    }
+
     /// Trusts these authorities too.
     pub fn trusting(mut self, trust: &Trust) -> Outsides {
         self.trust = trust.clone();
@@ -83,158 +99,191 @@ impl Outsides {
         self.spent.get()
     }
 
-    fn timed<T>(&self, f: impl FnOnce() -> T) -> T {
-        let start = Instant::now();
-        let out = f();
-        self.spent.set(self.spent.get() + start.elapsed());
-        out
+    fn spend(&self, since: Instant) {
+        self.spent.set(self.spent.get() + since.elapsed());
     }
 
-    fn link(&self, address: &str) -> Res<Arc<Mutex<Link>>> {
-        if let Some(link) = self.links.borrow().get(address) {
-            return Ok(link.clone());
+    /// Asks a database, on its own thread. An `Aside` says that this step is undone and runs
+    /// again when the answer is there.
+    fn call(&self, address: &str, ask: Ask) -> Res<Reply> {
+        let aside = || Err(Fault::Engine(EngineError::Aside));
+        let (mut lines, mut steps) = (self.lines.borrow_mut(), self.steps.borrow_mut());
+        if steps.now.as_ref().is_some_and(|s| s.aside) {
+            return aside();
         }
-        if let Some((since, why)) = self.down.borrow().get(address)
-            && since.elapsed() < REST
-        {
-            return Err(Fault::Error(why.clone()));
-        }
-        match self.timed(|| Link::open(address, &self.own, self.file, &self.trust)) {
-            Ok(link) => {
-                self.down.borrow_mut().remove(address);
-                let link = Arc::new(Mutex::new(link));
-                let mut links = self.links.borrow_mut();
-                links.insert(address.into(), link.clone());
-                Ok(link)
+        lines
+            .entry(address.to_string())
+            .or_insert_with(|| self.connect(address));
+        let start = Instant::now();
+        let mine = steps.claim(&mut lines, address);
+        self.spend(start);
+        let Some(line) = lines.get_mut(address).filter(|_| mine) else {
+            return aside();
+        };
+        loop {
+            match line.known(&ask) {
+                Known::Answer(a) => {
+                    // What only repeats takes no time from the turn.
+                    if let Some(mark) = self.mark.replace(Some(Instant::now())) {
+                        self.spend(mark);
+                    }
+                    return a.result.map_err(Fault::Error);
+                }
+                Known::Other => {
+                    steps.start_over();
+                    return aside();
+                }
+                Known::New => {}
             }
-            Err(why) => {
-                let why = format!("The database in {address} cannot be used: {why}");
-                let now = (Instant::now(), why.clone());
-                self.down.borrow_mut().insert(address.into(), now);
-                Err(Fault::Error(why))
+            line.ask(ask.clone());
+            let start = Instant::now();
+            let left = steps.now.as_ref().and_then(|s| s.left);
+            let came = line.wait(left);
+            self.spend(start);
+            self.mark.set(Some(Instant::now()));
+            if let Some(step) = &mut steps.now {
+                step.left = left.map(|l| l.saturating_sub(start.elapsed()));
+                step.aside |= !came;
+            }
+            if !came {
+                return aside();
             }
         }
+    }
+
+    fn connect(&self, address: &str) -> Line {
+        Line::new(|late| Worker {
+            address: address.into(),
+            own: self.own.clone(),
+            trust: self.trust.clone(),
+            file: self.file,
+            late,
+            wake: self.wake.clone(),
+            link: None,
+            down: None,
+        })
     }
 
     /// The database of a table, for everything that reads and writes it.
     pub fn db<'a>(&'a self, tx: &'a Connection, address: &str) -> Res<Box<dyn Db + 'a>> {
         // Changes that are still to be made again come before anything new.
-        if !self.links.borrow().contains_key(address) && pending::any(tx, Some(address))? {
+        let whole = {
+            let mut lines = self.lines.borrow_mut();
+            let steps = self.steps.borrow();
+            let can_wait = steps.now.as_ref().is_some_and(|s| s.left.is_some());
+            lines.get_mut(address).is_some_and(|l| {
+                // While they are being saved, `call` puts the step aside.
+                if l.saving && !can_wait {
+                    l.wait(None);
+                }
+                l.whole || l.saving
+            })
+        };
+        if !whole && pending::any(tx, Some(address))? {
             self.open.set(true);
+            // If it is not down, they are made again soon.
+            let is_up = self.away(address).line(|l| l.down.is_none());
+            if is_up && self.steps.borrow_mut().wait_for(address) {
+                return Err(Fault::Engine(EngineError::Aside));
+            }
             return Err(Fault::Error(format!(
                 "The database in {address} does not have all earlier changes yet"
             )));
         }
-        Ok(Box::new(Away {
+        let away = self.away(address);
+        if !whole {
+            away.line(|l| l.whole = true);
+        }
+        Ok(Box::new(away))
+    }
+
+    fn away(&self, address: &str) -> Away<'_> {
+        let mut lines = self.lines.borrow_mut();
+        let line = lines
+            .entry(address.to_string())
+            .or_insert_with(|| self.connect(address));
+        Away {
             all: self,
             address: address.into(),
-            link: self.link(address)?,
-        }))
+            dialect: line.dialect,
+        }
     }
 
     /// Notes a change that was just made.
     pub fn note(&self, tx: &Connection, address: &str, change: &Redo) -> Res<()> {
-        let link = self.link(address)?;
-        let mut link = lock(&link);
-        link.last = pending::add(tx, address, link.last, change)?;
-        Ok(())
-    }
-
-    /// Ends what one step did, the same way as the step itself.
-    pub fn end_step(&self, good: bool) {
-        for link in self.links.borrow().values() {
-            self.timed(|| lock(link).end_step(good));
-        }
-    }
-
-    /// Karta's file is saved, so now the changes are saved here too. What does not work now is
-    /// done later from `karta_outside`.
-    pub fn save(&self) {
-        let mut lost = Vec::new();
-        for (address, link) in self.links.borrow().iter() {
-            let mut link = lock(link);
-            if !link.is_open() {
-                continue;
-            }
-            self.open.set(true);
-            if self.timed(|| link.save()).is_err() {
-                lost.push(address.clone());
-            }
-        }
-        for address in lost {
-            self.links.borrow_mut().remove(&address);
-        }
+        self.away(address).line(|line| {
+            line.last = pending::add(tx, address, line.last, change)?;
+            line.noted = true;
+            Ok(())
+        })
     }
 
     /// Is there something for `settle` to do?
     pub fn is_due(&self) -> bool {
         self.open.get()
-            && self
-                .down
-                .borrow()
-                .values()
-                .all(|(t, _)| t.elapsed() >= REST)
+    }
+
+    /// Is it too early to try this database again?
+    pub fn is_resting(&self, address: &str) -> bool {
+        let lines = self.lines.borrow();
+        let down = lines.get(address).and_then(|l| l.down);
+        down.is_some_and(|t| t.elapsed() < REST)
     }
 
     /// When to try again, if a database did not answer.
     pub fn retry(&self) -> Option<Duration> {
-        let down = self.down.borrow();
-        let left = down.values().map(|(t, _)| REST.saturating_sub(t.elapsed()));
-        left.max().filter(|_| self.open.get())
+        let lines = self.lines.borrow();
+        let down = lines
+            .values()
+            .filter(|l| l.is_quiet())
+            .filter_map(|l| l.down);
+        let left = down.map(|t| REST.saturating_sub(t.elapsed()));
+        left.min().filter(|_| self.open.get())
     }
 
-    /// Makes the changes again that did not get through, and clears away the finished ones.
-    /// Runs as a step of its own, before any other step uses these databases.
-    pub fn settle(&self, tx: &Connection, now: i64) -> Res<()> {
-        let mut all = true;
-        for address in pending::addresses(tx)? {
-            let link = match self.link(&address) {
-                Ok(link) => link,
-                Err(Fault::Error(_)) => {
-                    all = false;
-                    continue;
+    /// Makes the changes again that did not get through to one database, and clears away the
+    /// finished ones. Says if that worked. Runs as a step of its own, before any other step
+    /// uses that database.
+    pub fn settle(&self, tx: &Connection, now: i64, address: &str) -> Res<bool> {
+        let db = self.away(address);
+        match pending::settle(tx, &db) {
+            Ok(refused) => {
+                for (redo, why) in refused {
+                    let text = format!(
+                        "A change of the `{}` with the id {} could not be saved in {address}: {why}",
+                        redo.def.short(),
+                        redo.id
+                    );
+                    write_report(tx, now, "", false, &text)?;
                 }
-                Err(e) => return Err(e),
-            };
-            let db = Away {
-                all: self,
-                address: address.clone(),
-                link,
-            };
-            match pending::settle(tx, &db) {
-                Ok(refused) => {
-                    for (redo, why) in refused {
-                        let text = format!(
-                            "A change of the `{}` with the id {} could not be saved in {address}: {why}",
-                            redo.def.short(),
-                            redo.id
-                        );
-                        write_report(tx, now, "", false, &text)?;
+                db.line(|l| l.whole = true);
+                Ok(true)
+            }
+            Err(pending::Stuck::Own(e)) => Err(e),
+            Err(pending::Stuck::There(why)) => {
+                db.line(|l| {
+                    l.whole = false;
+                    if l.down.is_none() {
+                        let says = format!("The database in {address} says: ");
+                        let why = why.strip_prefix(&says).unwrap_or(&why);
+                        l.rest(why);
                     }
-                }
-                Err(pending::Stuck::Own(e)) => return Err(e),
-                Err(pending::Stuck::There(why)) => {
-                    self.links.borrow_mut().remove(&address);
-                    let why = format!("The database in {address} cannot be used: {why}");
-                    self.down
-                        .borrow_mut()
-                        .insert(address, (Instant::now(), why));
-                    all = false;
-                }
+                });
+                Ok(false)
             }
         }
-        self.open.set(!all);
-        Ok(())
     }
 
     /// Are all tables and columns there that the program names?
     pub fn check(&self, program: &Program) -> Res<()> {
+        let used = program.data.iter().any(|d| d.more.outside.is_some());
+        self.used.set(used);
         for def in &program.data {
             let Some(o) = &def.more.outside else { continue };
-            let link = self.link(&o.address)?;
-            let mut link = lock(&link);
-            let columns = self.timed(|| link.columns(&o.table));
-            let columns = columns.map_err(|w| said(&o.address, w))?;
+            let Reply::Columns(columns) = self.call(&o.address, Ask::Columns(o.table.clone()))?
+            else {
+                continue;
+            };
             let fields = (0..def.fields.len()).map(|i| def.column(i));
             for name in fields.chain([o.id.clone()]) {
                 if !columns.contains_key(&name) {
@@ -262,84 +311,5 @@ impl Outsides {
             }
         }
         Ok(())
-    }
-}
-
-fn said(address: &str, why: Why) -> Fault {
-    Fault::Error(format!("The database in {address} says: {}", why.text()))
-}
-
-/// One of these databases, for `Table`.
-struct Away<'a> {
-    all: &'a Outsides,
-    address: String,
-    link: Arc<Mutex<Link>>,
-}
-
-impl<'a> Away<'a> {
-    fn again(&self) -> Away<'a> {
-        Away {
-            all: self.all,
-            address: self.address.clone(),
-            link: self.link.clone(),
-        }
-    }
-
-    fn call<T>(&self, f: impl Fn(&mut Link) -> Result<T, Why>) -> Res<T> {
-        let mut link = lock(&self.link);
-        let mut done = self.all.timed(|| f(&mut link));
-        // A connection that was idle may have been closed by the server.
-        if done.as_ref().is_err_and(Why::is_lost)
-            && !link.is_open()
-            && let Ok(new) = self
-                .all
-                .timed(|| Link::open(&self.address, &self.all.own, self.all.file, &self.all.trust))
-        {
-            *link = new;
-            done = self.all.timed(|| f(&mut link));
-        }
-        let keep = link.is_open();
-        drop(link);
-        done.map_err(|why| {
-            // One that holds changes stays until Karta's file is saved. Then they are made again.
-            if why.is_lost() && !keep {
-                self.all.links.borrow_mut().remove(&self.address);
-            }
-            said(&self.address, why)
-        })
-    }
-}
-
-impl Db for Away<'_> {
-    fn query(&self, sql: &str, args: &[Cell]) -> Res<Vec<Vec<Cell>>> {
-        self.call(|l| l.query(sql, args))
-    }
-
-    fn run(&self, sql: &str, args: &[Cell]) -> Res<usize> {
-        self.call(|l| l.run(sql, args))
-    }
-
-    fn arg(&self, n: usize) -> String {
-        lock(&self.link).dialect.arg(n)
-    }
-
-    fn same(&self) -> &'static str {
-        lock(&self.link).dialect.same()
-    }
-
-    fn given_id(&self) -> &'static str {
-        lock(&self.link).dialect.given_id()
-    }
-
-    fn read(&self, table: &str, column: &str, ty: &Type) -> Res<String> {
-        self.call(|l| l.read(table, column, ty))
-    }
-
-    fn write(&self, table: &str, column: &str, ty: &Type, n: usize) -> Res<String> {
-        self.call(|l| l.write(table, column, ty, n))
-    }
-
-    fn compare(&self, table: &str, column: &str, ty: &Type, n: usize) -> Res<String> {
-        self.call(|l| l.compare(table, column, ty, n))
     }
 }
