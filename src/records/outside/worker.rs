@@ -174,7 +174,8 @@ impl Worker {
         // One that is lost holds its changes until the step is over. Nobody knows if a save
         // that failed was one, so that connection is not used again.
         let lost = done.as_ref().is_err_and(Why::is_lost) && !link.is_open();
-        if !lost && !(done.is_err() && matches!(ask, Ask::Save(_))) {
+        let unsaved = done.is_err() && matches!(ask, Ask::Save(_));
+        if !lost && !unsaved {
             self.link = Some(link);
         }
         done.map_err(|why| format!("The database in {} says: {}", self.address, why.text()))

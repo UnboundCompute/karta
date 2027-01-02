@@ -180,7 +180,12 @@ impl Line {
 
     /// Ends one part of a step. Says no if it did something else the last time.
     pub fn end_part(&mut self, good: bool) -> bool {
-        let Some(log) = self.log.as_mut().filter(|l| l.wrote) else {
+        // What a later part wrote the last time does not count yet.
+        let wrote = |l: &&mut Log| match l.key {
+            Some(_) => l.all[..l.at].iter().any(|(ask, _)| ask.writes()),
+            None => l.wrote,
+        };
+        let Some(log) = self.log.as_mut().filter(wrote) else {
             return true;
         };
         let ask = Ask::EndStep(good);

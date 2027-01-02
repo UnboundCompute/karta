@@ -49,6 +49,7 @@ data Log {{ order: Order }}"
                 "see",
                 "send(customer, \"{Order.where(o => o.count > 1).size} {Log.first?.order.due != None}\")",
             ),
+            ("hi", "send(customer, \"hi\")"),
             (
                 "bad",
                 "Order.add(customer: customer, count: 5)  Order.add(customer: customer, count: 0 - 1)",
@@ -136,4 +137,28 @@ fn a_stop_between_the_two_commits_loses_nothing_and_doubles_nothing() {
         assert_eq!(rows(&path).len(), before + 1, "{point}");
         assert_eq!(b.rows("SELECT count(*) FROM karta_outside"), ["0"]);
     }
+}
+
+#[test]
+fn others_go_on_while_a_database_is_locked() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        let path = file("locked");
+        return in_child("outside::others_go_on_while_a_database_is_locked", &path);
+    };
+    let path = PathBuf::from(path);
+    let b = Bench::new("locked-run", &program(CHILD));
+    b.tell("add");
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    b.say("add");
+    b.say("see");
+    b.say_as("bo", "hi");
+    until("an answer for the other one", || b.texts() == ["hi"]);
+    assert_eq!(rows(&path).len(), 1);
+    other.execute_batch("COMMIT").unwrap();
+    b.idle();
+    // The second message of the same person has waited for the first.
+    assert_eq!(last(&b), "2 true");
+    assert_eq!(rows(&path), ["ann2kept", "ann2kept"]);
+    assert_eq!(b.rows("SELECT count(*) FROM karta_outside"), ["0"]);
 }
