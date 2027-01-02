@@ -6,6 +6,7 @@ use super::parts::{append, cost, index, put, sort_by};
 use super::time::came;
 use super::values::is_about_missing;
 use super::{Res, Turn, error, weigh};
+use crate::outside::json;
 use crate::program::Op;
 use crate::value::Value;
 
@@ -44,6 +45,16 @@ impl<'a> Turn<'a> {
                 self.spend(cost(&of))?;
                 let v = index(&of, &at)?;
                 f.push(v);
+            }
+            Op::Find => {
+                let at = f.pop()?;
+                let of = f.pop()?;
+                self.spend(cost(&of))?;
+                f.push(json::find(of, &at).or_else(error)?);
+            }
+            Op::Maybe(name) => {
+                let of = f.pop()?;
+                f.push(json::maybe(of, name.as_deref()).or_else(error)?);
             }
             Op::Item(slot) => {
                 let at = f.pop()?;

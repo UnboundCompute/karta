@@ -185,6 +185,10 @@ pub enum Op {
     Variant(String),
     /// Takes the place, then the list, map or text.
     Index,
+    /// Like `Index` for a JSON value, where something that is not there is `null`.
+    Find,
+    /// Takes a JSON value and gives this field of it, or `None` if it is `null`.
+    Maybe(Option<String>),
     /// Takes the place, and reads from a local value without copying all of it.
     Item(usize),
     /// Reads a field of a local value without copying all of it.

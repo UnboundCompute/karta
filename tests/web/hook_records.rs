@@ -60,3 +60,47 @@ fn an_id_from_a_service_finds_the_record() {
     });
     assert_eq!(status("/packed", r#"{"order":"x7"}"#), 400);
 }
+
+const PARTS: &str = "use chat { Message }
+event Paid(id: Text, note: Text?, n: Int?, who: Person?, all: Json?) from webhook \"/paid\" {
+  if body.has(\"test\") { return }
+  return Paid(id: body[\"id\"].text, note: body[\"note\"].text, n: body[\"list\"][1].int,
+    who: body[\"who\"][\"id\"].text, all: body[\"all\"])
+}
+agent Books(k: Text) {
+  starts and receives Paid(x) if x.id == k
+  on Paid(x) { report(\"{x.id} {x.note} {x.n} {x.who} {x.all}\") }
+}
+";
+
+#[test]
+fn an_optional_field_may_be_missing_in_what_a_service_sends() {
+    let dir = folder("hook-parts");
+    std::fs::write(dir.join("chat.kr"), PARTS).unwrap();
+    let web = Web::start(&dir, &[]);
+    let status = |body: &str| {
+        let host = [("Host", "x.example")];
+        let got = request(web.port, "POST /paid", &host, body);
+        got.unwrap().status
+    };
+    assert_eq!(status(r#"{"id":"a"}"#), 200);
+    assert_eq!(status(r#"{"id":"b","note":null,"list":[1]}"#), 200);
+    assert_eq!(
+        status(r#"{"id":"c","note":"x","list":[1,2],"who":{"id":"kim"},"all":3}"#),
+        200
+    );
+    assert_eq!(status(r#"{"test":1}"#), 200);
+    // What is there must still be of the right kind, and what is needed must be there.
+    assert_eq!(status(r#"{"id":"d","list":[1,"two"]}"#), 400);
+    assert_eq!(status(r#"{"note":"x"}"#), 400);
+    let lines = || web.reports(false).join("\n");
+    until("the events", || lines().contains("c Some(x)"));
+    let got = lines();
+    for line in [
+        "a None None None None",
+        "b None None None None",
+        "c Some(x) Some(2) Some(kim) Some(3)",
+    ] {
+        assert!(got.contains(line), "{got}");
+    }
+}

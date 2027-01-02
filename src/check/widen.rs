@@ -11,6 +11,9 @@ impl Checker<'_> {
     /// Like `expr`, for a place that wants `ty`. Gives the type that is there in the end, which
     /// the caller still compares with what it wants.
     pub(super) fn expr_as(&mut self, e: &Expr, ty: &Type) -> Type {
+        if let Some(t) = self.maybe(e, ty) {
+            return t;
+        }
         match (&e.kind, ty) {
             (ExprKind::List(items), Type::List(of)) if has_decimal(of) => self.list_of(items, of),
             (ExprKind::If(s), _) => self.if_value(s, ty),

@@ -223,21 +223,29 @@ impl Checker<'_> {
             }
             return Type::Duration;
         }
-        let mut t = match self.plain_var(of) {
+        match self.plain_var(of) {
             Some((slot, t)) if !draws(&t, &name.text) => {
                 self.op(Op::Part(slot, name.text.clone()));
-                t
+                self.type_of_part(t, name)
             }
             _ => {
                 let t = self.value(of);
-                if draws(&t, &name.text) {
-                    self.random(name.span, false);
-                    return super::methods::part(&t, "random").unwrap_or(Type::Any);
-                }
-                self.op(Op::Field(name.text.clone()));
-                t
+                self.part_of(t, name)
             }
-        };
+        }
+    }
+
+    /// A field of the value on top of the stack.
+    pub(super) fn part_of(&mut self, t: Type, name: &Name) -> Type {
+        if draws(&t, &name.text) {
+            self.random(name.span, false);
+            return super::methods::part(&t, "random").unwrap_or(Type::Any);
+        }
+        self.op(Op::Field(name.text.clone()));
+        self.type_of_part(t, name)
+    }
+
+    fn type_of_part(&mut self, mut t: Type, name: &Name) -> Type {
         // In a rule a missing record is an error, and the gate decides what an error means.
         if let (Type::Option(inner), Place::Rule) = (&t, self.place)
             && matches!(**inner, Type::Record(..) | Type::Data(_))

@@ -223,7 +223,7 @@ impl<'a> Checker<'a> {
             Type::Option(t) => t,
             t => t,
         };
-        let t = match self.expr_as(e, wanted) {
+        let t = match self.maybe(e, ty).unwrap_or_else(|| self.expr_as(e, wanted)) {
             Type::Unit => self.wrong(e.span, "This gives no value"),
             t => t,
         };
