@@ -48,8 +48,9 @@ impl Desk<'_> {
         Ok(())
     }
 
-    /// Takes back everything of this owner from number `from` on. What was sent stays sent.
-    /// Gives the names of stopped work, which must be settled.
+    /// Takes back what this owner has done from number `from` on: its records, and its actions
+    /// through their `undo`. Messages stay sent, and work that has begun goes on. Gives the
+    /// names of stopped work, which must be settled.
     pub fn take_back(&self, agent: i64, owner: i64, from: i64) -> Res<Vec<String>> {
         let taken = self.back(agent, owner, from, false)?;
         for why in &taken.left {
@@ -70,7 +71,8 @@ impl Desk<'_> {
         self.back(agent, owner, from, true)
     }
 
-    fn back(&self, agent: i64, owner: i64, from: i64, sent: bool) -> Res<Taken> {
+    /// `begun`: also stops work that has begun, and names agents that were told something.
+    fn back(&self, agent: i64, owner: i64, from: i64, begun: bool) -> Res<Taken> {
         let mut rows = Vec::new();
         let mut others = Vec::new();
         for what in self.notes(owner, from)? {
@@ -84,9 +86,9 @@ impl Desk<'_> {
         let mut taken = Taken::default();
         for what in others.into_iter().rev() {
             match what {
-                Undo::Act(id) => self.back_act(id, sent, &mut taken)?,
-                Undo::Work(id) => self.back_work(id, sent, &mut taken)?,
-                Undo::Event(seq) => self.back_told(seq, sent, &mut taken)?,
+                Undo::Act(id) => self.back_act(id, &mut taken)?,
+                Undo::Work(id) => self.back_work(id, begun, &mut taken)?,
+                Undo::Event(seq) => self.back_told(seq, begun, &mut taken)?,
                 Undo::Row(_) => {}
             }
         }
@@ -112,7 +114,7 @@ impl Desk<'_> {
         rows.map(|r| unjson(&r?)).collect()
     }
 
-    fn back_act(&self, id: i64, sent: bool, taken: &mut Taken) -> Res<()> {
+    fn back_act(&self, id: i64, taken: &mut Taken) -> Res<()> {
         let (state, action): (String, String) = self
             .tx
             .prepare_cached("SELECT state, action FROM karta_actions WHERE id = ?1")?
@@ -120,11 +122,17 @@ impl Desk<'_> {
         match state.as_str() {
             "asked" | "held" | "kept" => self.end_action(id, "cancelled", None, "")?,
             // A message cannot be taken back, and everybody knows that.
-            "done" | "sending" | "recovering" if sent && action != "send" => {
-                if let Err(why) = self.undo_action(id)? {
+            // Reading changes nothing.
+            _ if ["send", "File.read", "File.list"].contains(&action.as_str()) => {}
+            "done" | "sending" | "recovering" => {
+                if let Err(why) = self.undo_action(id)?
+                    && !taken.left.contains(&why)
+                {
                     taken.left.push(why);
                 }
             }
+            // It may still turn out that it was done.
+            "unknown" => self.undo_later(id)?,
             _ => {}
         }
         Ok(())
@@ -153,14 +161,19 @@ impl Desk<'_> {
         if self.tx.prepare_cached(sql)?.execute([seq])? > 0 || !seen {
             return Ok(());
         }
-        let row: Option<(String, String)> = self
+        let row: Option<(String, Option<String>)> = self
             .tx
             .prepare_cached("SELECT kind, target FROM karta_events WHERE seq = ?1")?
             .query_row([seq], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         if let Some((event, target)) = row {
-            let (kind, key): (String, Value) = unjson(&target)?;
-            let name = format!("`{kind}({})`", key.show());
+            let name = match target {
+                Some(target) => {
+                    let (kind, key): (String, Value) = unjson(&target)?;
+                    format!("`{kind}({})`", key.show())
+                }
+                None => "The agent of a forgotten person".into(),
+            };
             taken.left.push(match event.is_empty() {
                 true => format!("{name} was already started"),
                 false => format!("{name} was already told `{event}`"),

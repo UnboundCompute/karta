@@ -6,6 +6,7 @@
 //! 4. `sort`: one AI call about all that is left: open questions, and the offers of `offer.rs`.
 //!    It is built in `choose.rs`. There is never a
 //!    second one for the same message. Its number is saved with the event.
+//!    An agent without a model has `pick.rs` instead.
 //! 5. `deliver` of the events: `on Message` and the work that it starts.
 //!
 //! An event comes back to `sort` with `think` set once the AI has answered, also after a crash.
@@ -13,6 +14,7 @@
 mod answer;
 mod choose;
 mod offer;
+mod pick;
 mod which;
 
 use rusqlite::params;
@@ -137,13 +139,10 @@ impl Engine {
             }
             return self.choose(e, agent, text, about, offers);
         }
-        // Without an AI, only one open question leaves no doubt.
         match about {
-            [q] => match q.read_plain(text) {
-                Some(v) => self.take_answer(e, text, q, v),
-                None => self.take_unclear(e, text, q),
-            },
-            _ => self.belongs_nowhere(e),
+            [] => self.belongs_nowhere(e),
+            [q] if named.is_some() => self.take_unclear(e, text, q),
+            open => self.pick(e, text, open),
         }
     }
 

@@ -17,7 +17,7 @@ const HOW: &str = "Use the tools that you have for it, if it needs any. Your ans
     you were given or got from a tool, and say that something is done only if a tool has done it.";
 
 /// The purpose of a reminder that has no text.
-const REMINDER: &str = "Remind them kindly that an answer to this is still missing";
+const REMINDER: &str = "Remind them that an answer to this is still missing";
 
 impl Checker<'_> {
     /// `for WHO` and `if COND` of a case, as one value that is true or false.
@@ -93,6 +93,7 @@ impl Checker<'_> {
         all: &mut Vec<program::Case>,
         name: &str,
         values: &[Outer],
+        last: Option<&str>,
     ) {
         for s in &c.body.stmts {
             if let StmtKind::Inner(inner) = &s.kind {
@@ -100,7 +101,18 @@ impl Checker<'_> {
                 let above = values.iter();
                 let above = above.filter(|v| v.name.span.start < inner.span.start);
                 let above: Vec<Outer> = above.cloned().collect();
+                let first = all.len();
                 self.case_in(inner, all, Some((name, &above)));
+                let plan = all.get(first).and_then(|c| c.plan.as_ref());
+                if let Some(last) = last
+                    && plan.is_some_and(|p| p.needs.iter().any(|n| n == last))
+                {
+                    self.wrong_hint(
+                        inner.span,
+                        format!("This case uses `{last}`, and the case around it ends as soon as `{last}` has a value, so it can never be used"),
+                        format!("Write a step after `{last}` that waits for something, or do this in a step after `{last}`"),
+                    );
+                }
             }
         }
         if has_remind(&c.body) {
@@ -230,7 +242,7 @@ impl Checker<'_> {
         self.op(Op::Load(FIRST_SLOT));
         self.op(Op::Field("from".into()));
         self.op(Op::Load(text));
-        self.act_send(send);
+        self.act_send(send, false);
         self.op(Op::Pop);
     }
 

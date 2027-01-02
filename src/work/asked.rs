@@ -52,7 +52,7 @@ impl Asked {
     pub fn read_plain(&self, text: &str) -> Option<Value> {
         match self.items {
             None => self.shape.read_plain(text),
-            Some(_) => None,
+            Some(items) => self.read_items(text, items),
         }
     }
 
@@ -60,7 +60,7 @@ impl Asked {
     /// between its parts, or JSON for what has fields.
     pub(super) fn read_by_hand(&self, text: &str) -> Option<Value> {
         let fits = |n: usize| self.items.is_none_or(|all| all == n);
-        if let Some(v) = self.read_plain(text) {
+        if let Some(v) = self.shape.read_plain(text) {
             return Some(v);
         }
         if let Ok(v) = serde_json::from_str(text)

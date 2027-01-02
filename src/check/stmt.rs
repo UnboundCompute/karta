@@ -204,6 +204,7 @@ impl Checker<'_> {
                 let name = self.as_action(f).unwrap_or_default();
                 self.action(&name, f, args, false)
             }
+            ExprKind::Call(f, args) if self.is_say(f) => self.say(e.span, args, false),
             ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, None),
             ExprKind::If(s) => {
                 let left = self.stmts(std::slice::from_ref(s));

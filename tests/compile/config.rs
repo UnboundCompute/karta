@@ -10,6 +10,8 @@ fn every_mistake_is_found_with_its_line() {
         ("prot: 80\n", "prot"),
         ("port: many\n", "port"),
         ("limits: { ai_tries: -1 }\n", ""),
+        ("failure_message: \"\"\n", "has no words"),
+        ("failure_message: [a]\n", "One value"),
         ("limits: { ai_times: 1 }\n", "ai_times"),
         (
             "prices: { m: { input: 1 } }\n",

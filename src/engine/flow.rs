@@ -213,11 +213,12 @@ impl Engine {
         let newest = self.newest();
         let hash = self.newest.borrow().0.clone();
         self.write("the open flows", |desk| -> Res<Vec<String>> {
+            // One whose case was gone may come back to the very program it began with.
             let sql = format!(
                 "SELECT f.id, f.name, f.state, f.step, a.kind, w.id, w.program, w.frame
                  FROM karta_flows f JOIN karta_agents a ON a.id = f.agent
                  JOIN karta_work w ON w.id = f.work
-                 WHERE f.state IN {LIVE} AND w.program <> ?1 ORDER BY f.id"
+                 WHERE f.state IN {LIVE} AND (w.program <> ?1 OR f.state = 'gone') ORDER BY f.id"
             );
             type Row = (
                 i64,
@@ -273,7 +274,11 @@ impl Engine {
                         .prepare_cached("UPDATE karta_work SET program = ?2 WHERE id = ?1")?
                         .execute(params![work, hash])?;
                 }
-                if let Some(how) = changed(was.map(|w| w.1), now.map(|n| n.1)) {
+                let how = match state == "gone" && now.is_some() {
+                    true => Some("is in this program again, so they go on".into()),
+                    false => changed(was.map(|w| w.1), now.map(|n| n.1)),
+                };
+                if let Some(how) = how {
                     let line = format!("`{name}` of {kind} {how}");
                     lines.entry(line).or_default().push(id);
                 }
