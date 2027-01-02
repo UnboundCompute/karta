@@ -1,0 +1,32 @@
+// A person can end an open case with a message, or end it and start it again with something else.
+// Try: karta run cancel.kr --web --people ana,bo
+// and write "a table for four on Friday", then "make it Saturday instead".
+model Main = claude("claude-opus-5-6")
+
+agent Hotel(guest: Person) uses model Main {
+  role "You answer the guests of a small hotel. Be short and friendly."
+  data Table(day: Text, by: Person) writer Hotel
+
+  // Nothing has to be written for it: the question to the owner is closed, and the table is free
+  // again. `karta show cancel.kr` says which cases a person can cancel.
+  case "they want a table in the restaurant" (day: Text, people: Int) {
+    unique day
+    step hold { Table.add(day, guest) }
+    step free = ask<Bool>(Config.owner, "Is there a table for {people} on {day}?")
+    step tell { say(guest, "if they get the table", day, free) }
+  }
+
+  // This one stays open until the owner has answered, and a case inside it says what happens
+  // instead.
+  case "something in their room is broken" (what: Text) {
+    cancel off
+    step done = ask<Bool>(Config.owner, "Is the {what} of {guest} repaired?")
+    step tell { say(guest, "how the repair went", what, done) }
+
+    case "they do not need the repair any more" {
+      send(Config.owner, "{guest} does not need the repair of the {what} any more")
+      send(guest, "I have told them. Somebody may still come by.")
+    }
+  }
+  reply
+}

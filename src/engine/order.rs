@@ -35,18 +35,21 @@ pub(super) fn must_wait() -> String {
 }
 
 /// Code after a `try` goes on at once, but an action with code waits until what was done before
-/// it is taken back. Otherwise a late `undo` could hit what was just done again. Messages do
-/// not wait.
+/// it is taken back. Otherwise a late `undo` could hit what was just done again. The same holds
+/// for a case that its person has begun again after a cancel. Messages do not wait.
 pub(super) fn undo_first() -> String {
     let above = above("a");
+    let again = "u.flow IN (SELECT g.id FROM karta_flows f JOIN karta_flows g
+                   ON g.agent = f.agent AND g.person = f.person AND g.name = f.name AND g.id < f.id
+                 WHERE f.id = a.flow)";
     format!(
         "EXISTS (SELECT 1 FROM karta_action_code c WHERE c.action = a.id) AND (
            EXISTS (SELECT 1 FROM karta_action_code p JOIN karta_actions u ON u.id = p.action
              WHERE p.undo IN ('asked','sending','recovering') AND u.agent = a.agent
-               AND COALESCE(p.undo_for, u.work, -u.event) IN {above})
+               AND (COALESCE(p.undo_for, u.work, -u.event) IN {above} OR {again}))
            -- Its result is not known, and if it was done, it is undone.
            OR EXISTS (SELECT 1 FROM karta_actions u JOIN karta_action_code p ON p.action = u.id
              WHERE u.state IN ('sending','recovering') AND p.undo = 'after' AND u.agent = a.agent
-               AND COALESCE(p.undo_for, u.work, -u.event) IN {above}))"
+               AND (COALESCE(p.undo_for, u.work, -u.event) IN {above} OR {again})))"
     )
 }
