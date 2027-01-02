@@ -4,7 +4,6 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{ACTIVE, ActionRow, Desk, Res, Spare, action_row};
 use crate::turn::Frame;
-use crate::value::Value;
 
 impl Desk<'_> {
     /// Stops one piece of work: its AI call, and the actions it left waiting. Does not settle
@@ -121,17 +120,11 @@ impl Desk<'_> {
                 "asked" | "held" | "kept" => self.end_action(a.id, "cancelled", None, "")?,
                 // It may already have happened. It is not sent again, so the truth can only
                 // come from an attempt that is still out.
-                "sending" => {
+                _ => {
                     self.tx
                         .prepare_cached("UPDATE karta_actions SET stop = 1 WHERE id = ?1")?
                         .execute([a.id])?;
                 }
-                _ => self.end_action(
-                    a.id,
-                    "unknown",
-                    Some(Value::variant("Unknown", None)),
-                    "its work was cancelled before the result was known",
-                )?,
             }
         }
         Ok(())

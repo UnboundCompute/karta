@@ -81,6 +81,23 @@ fn a_cancelled_action_with_a_lost_result_is_not_sent_again() {
 }
 
 #[test]
+fn a_cancelled_action_that_still_finishes_is_not_reported() {
+    let b = Bench::new("cancel-late", &agent(&format!("{STOP}{REPLY}")));
+    b.chat.plan(&[Fate::LoseBefore, Fate::Hang]);
+    b.tell("hi");
+    b.advance(SECOND);
+    until("sent again", || b.chat.attempts().len() == 2);
+    b.say("stop");
+    until("cancelled", || {
+        b.rows("SELECT stop FROM karta_actions") == ["1"]
+    });
+    b.chat.release();
+    b.idle();
+    assert_eq!(b.texts().len(), 1);
+    assert_eq!(b.reports(), [""; 0]);
+}
+
+#[test]
 fn cancel_name_stops_only_that_name_and_keeps_its_events() {
     let b = Bench::new(
         "cancel-name",

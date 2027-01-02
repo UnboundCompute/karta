@@ -69,13 +69,16 @@ impl Engine {
         let next: Option<i64> = self
             .conn
             .prepare_cached(
-                "SELECT id FROM karta_actions WHERE state = 'recovering' AND next <= ?1
+                "SELECT id FROM karta_actions WHERE state = 'recovering' AND (next <= ?1
+                     -- Of a cancelled one, only an attempt that is still out can say more.
+                     OR (stop AND id NOT IN (SELECT value FROM json_each(?3))))
                    AND (?2 IS NULL OR agent NOT IN (SELECT value FROM json_each(?2)))
                  ORDER BY next, id LIMIT 1",
             )?
-            .query_row(params![self.now(), self.outside.resting_agents()], |r| {
-                r.get(0)
-            })
+            .query_row(
+                params![self.now(), self.outside.resting_agents(), self.ids_out()],
+                |r| r.get(0),
+            )
             .optional()?;
         match next {
             Some(id) => self.send_apart(id, true),
