@@ -27,6 +27,7 @@ type Row = (
 
 impl Engine {
     pub(super) fn step_work(&self) -> Res<bool> {
+        let (aside, ready) = self.outside.aside("work");
         let find = |after: i64| -> Res<Option<Row>> {
             Ok(self
                 .conn
@@ -39,13 +40,15 @@ impl Engine {
                          OR flow IN (SELECT id FROM karta_flows WHERE state IN ('open','reverted','cancelled')))
                        -- Nothing else of an agent runs in the middle of a turn, except cases
                        AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
-                       AND (?2 IS NULL OR agent NOT IN (SELECT value FROM json_each(?2)))
+                       -- Nor anything later while a turn waits for another database
+                       AND (?2 IS NULL OR agent NOT IN (SELECT value FROM json_each(?2))
+                         OR id IN (SELECT value FROM json_each(?3)))
                        AND (state = 'moved'
                          OR NOT EXISTS (SELECT 1 FROM karta_work m INDEXED BY karta_work_moved
                                         WHERE m.agent = w.agent AND m.state = 'moved'))
                      ORDER BY id LIMIT 1",
                 )?
-                .query_row(params![after, self.outside.resting_agents()], |r| {
+                .query_row(params![after, aside, ready], |r| {
                     Ok((
                         r.get(0)?,
                         r.get(1)?,

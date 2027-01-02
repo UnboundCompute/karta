@@ -87,6 +87,17 @@ impl Outsides {
         (!all.is_empty()).then(|| json(&all))
     }
 
+    /// The agents with a step that was put aside, and the steps of one kind among those that
+    /// can run again. Both are lists for SQL.
+    pub fn aside(&self, kind: &str) -> (Option<String>, String) {
+        let steps = self.steps.borrow();
+        let agents = steps.waits.iter().flat_map(|w| w.whose.agents.iter());
+        let agents: Vec<i64> = agents.copied().collect();
+        let ready = steps.waits.iter().filter(|w| w.ready);
+        let ready: Vec<i64> = ready.filter_map(|w| w.key.is(kind)).collect();
+        ((!agents.is_empty()).then(|| json(&agents)), json(&ready))
+    }
+
     /// Those whose event waits.
     pub fn resting_senders(&self) -> Option<String> {
         let steps = self.steps.borrow();
