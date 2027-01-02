@@ -3,9 +3,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use rusqlite::functions::{Context, FunctionFlags};
 use rusqlite::{Connection, ErrorCode, OpenFlags, params_from_iter};
 
-use super::super::cells::{Cell, NUMBERS, in_order};
+use super::super::cells::{Cell, NUMBERS, in_order, kept};
 use super::link::{Columns, Dialect, Opened, Out, Session, Why};
 use crate::value::Type;
 
@@ -32,6 +33,7 @@ pub(super) fn open(url: &str, own: &Path) -> Out<Opened> {
     let ready = conn
         .busy_timeout(Duration::from_secs(5))
         .and_then(|()| conn.create_collation(NUMBERS, in_order))
+        .and_then(|()| conn.create_scalar_function(KEPT, 2, FunctionFlags::SQLITE_UTF8, is_kept))
         .and_then(|()| conn.pragma_update(None, "foreign_keys", true))
         .and_then(|()| conn.pragma_update(None, "synchronous", "FULL"));
     ready.map_err(why)?;
@@ -45,6 +47,20 @@ fn why(e: rusqlite::Error) -> Why {
         }
         _ => Why::Refused(e.to_string()),
     }
+}
+
+/// The name under which SQLite knows `is_kept`.
+const KEPT: &str = "karta_kept";
+
+/// Gives the number back if the column can keep it.
+fn is_kept(given: &Context) -> rusqlite::Result<Option<String>> {
+    let Some(number) = given.get(0)? else {
+        return Ok(None);
+    };
+    let number = kept(number, given.get(1)?);
+    number
+        .map(Some)
+        .map_err(|why| rusqlite::Error::UserFunctionError(why.into()))
 }
 
 struct Lite(Connection);
@@ -71,7 +87,9 @@ impl Session for Lite {
     }
 
     fn columns(&mut self, table: &str) -> Out<Option<Columns>> {
-        let sql = "SELECT name, upper(type) FROM pragma_table_xinfo(?1)";
+        let sql = "SELECT name, CASE WHEN upper(type) = 'ANY' AND
+                     (SELECT max(strict) FROM pragma_table_list(?1)) THEN '' ELSE upper(type) END
+                   FROM pragma_table_xinfo(?1)";
         let mut stmt = self.0.prepare_cached(sql).map_err(why)?;
         let rows = stmt
             .query_map([table], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -88,6 +106,18 @@ fn is_text(kind: &str) -> bool {
     ["DATE", "TIME", "CHAR", "TEXT"]
         .iter()
         .any(|k| kind.contains(k))
+}
+
+/// What SQLite turns a number into that goes into a column of this kind. `None` if it stays
+/// the text that it is.
+fn number(kind: &str) -> Option<&'static str> {
+    let has = |all: &[&str]| all.iter().any(|k| kind.contains(k));
+    match kind {
+        _ if has(&["INT"]) => Some("NUMERIC"),
+        _ if kind.is_empty() || has(&["CHAR", "CLOB", "TEXT", "BLOB"]) => None,
+        _ if has(&["REAL", "FLOA", "DOUB"]) => Some("REAL"),
+        _ => Some("NUMERIC"),
+    }
 }
 
 impl Dialect for Sql {
@@ -128,6 +158,11 @@ impl Dialect for Sql {
             Type::Time if is_text(kind) => {
                 format!("strftime('%Y-%m-%d %H:%M:%f', ?{n} / 1000.0, 'unixepoch')")
             }
+            // SQLite would round a long one and say nothing.
+            Type::Decimal => match number(kind) {
+                Some(to) => format!("{KEPT}(?{n}, CAST(?{n} AS {to}))"),
+                None => self.arg(n),
+            },
             _ => self.arg(n),
         }
     }
