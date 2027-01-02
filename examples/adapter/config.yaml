@@ -6,5 +6,8 @@ people:
 groups:
   Staff: [Ann, Bo]
 
+# For a service with a certificate of your company's own authority:
+# certificates: company.pem
+
 values:
   desk: "http://127.0.0.1:8801"

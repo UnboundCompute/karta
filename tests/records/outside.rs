@@ -13,7 +13,7 @@ fn file(name: &str) -> PathBuf {
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
         "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT NOT NULL,
-           count INT NOT NULL CHECK (count >= 0), due DATETIME, extra TEXT DEFAULT 'kept')",
+           count INT NOT NULL CHECK (count >= 0), due DATETIME, price DECIMAL(10,2), extra TEXT DEFAULT 'kept')",
     )
     .unwrap();
     path
@@ -35,19 +35,20 @@ fn program(variable: &str) -> String {
   customer: Person
   count: Int
   due: Time?
+  price: Decimal?
 }}
 data Log {{ order: Order }}"
         ),
         &[
             (
                 "add",
-                "let o = Order.add(customer: customer, count: 1, due: now)
+                "let o = Order.add(customer: customer, count: 1, due: now, price: 2.25)
                  o.change(count: 2)
                  Log.add(order: o)",
             ),
             (
                 "see",
-                "send(customer, \"{Order.where(o => o.count > 1).size} {Log.first?.order.due != None}\")",
+                "send(customer, \"{Order.where(o => o.count > 1).size} {Log.first?.order.due != None} {Log.first?.order.price? * 2}\")",
             ),
             ("hi", "send(customer, \"hi\")"),
             (
@@ -88,6 +89,25 @@ fn in_child(test: &str, path: &PathBuf) {
 }
 
 #[test]
+fn an_id_that_is_a_text_must_be_written() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        let path = folder("text-id").join("shop.sqlite");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE goods (id VARCHAR(9) PRIMARY KEY, name TEXT)")
+            .unwrap();
+        return in_child("outside::an_id_that_is_a_text_must_be_written", &path);
+    };
+    drop(path);
+    let goods = format!("data Goods in db(\"{CHILD}\", table: \"goods\") {{ name: Text }}");
+    let b = Bench::new("text-id-run", &shop("", &[]));
+    let why = match b.handle().replace(compile(&shop(&goods, &[]))) {
+        Ok(Err(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    assert!(why.contains("Add the field `id: Text` to `Goods`"), "{why}");
+}
+
+#[test]
 fn records_live_in_the_table_of_another_program() {
     let Some(path) = std::env::var_os(CHILD) else {
         let path = file("outside");
@@ -100,7 +120,7 @@ fn records_live_in_the_table_of_another_program() {
     let b = Bench::new("outside-run", &program(CHILD));
     b.tell("add");
     b.tell("see");
-    assert_eq!(last(&b), "1 true");
+    assert_eq!(last(&b), "1 true 4.50");
     b.tell("bad");
     assert_eq!(b.reports().len(), 1);
     assert_eq!(rows(&path), ["ann2kept"]);

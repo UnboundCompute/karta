@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use karta::adapters::Model;
 use karta::model::{Claude, OpenAiCompatible, Providers};
 use karta::secret::Secret;
+use karta::trust::Trust;
 use serde_json::json;
 
 use super::{KEY, answer, ask_claude, ask_openai, def, key, message, request, why};
@@ -45,6 +46,17 @@ fn a_certificate_nobody_trusts_is_refused() {
     assert!(why(&thought).contains("certificate"), "{thought:?}");
     common::until("the server noticed", || !seen.lock().unwrap().is_empty());
     assert_eq!(*seen.lock().unwrap(), [false]);
+
+    // The same one, named in `config.yaml`. It is still for that host only.
+    let trust = Trust::read(made.cert.pem().as_bytes()).unwrap();
+    for (host, good) in [("localhost", true), ("127.0.0.1", false)] {
+        seen.lock().unwrap().clear();
+        let url = format!("https://{host}:{port}");
+        let model = Claude::at(&def(), key(), &url).unwrap();
+        model.tries(1).trusting(&trust).think(&request("", &["Hi"]));
+        common::until("the server noticed", || !seen.lock().unwrap().is_empty());
+        assert_eq!(*seen.lock().unwrap(), [good], "{host}");
+    }
 }
 
 #[test]

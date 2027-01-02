@@ -296,13 +296,15 @@ fn open(program: &Arc<Program>, settings: &Arc<Settings>, def: &ServerDef) -> Re
             code,
             Given::default(),
             Duration::from_secs(1),
-        ),
+        )
+        .map(|(v, _)| v),
         None => Ok(Value::Record(Vec::new())),
     };
     let end = Instant::now() + OPEN_WITHIN;
     if def.is_url() {
         let headers = super::http::headers(given(&def.headers)?)?;
-        return web::Site::open(&def.place, headers, end).map(|s| Link::Site(Arc::new(s)));
+        return web::Site::open(&def.place, headers, &settings.trust, end)
+            .map(|s| Link::Site(Arc::new(s)));
     }
     let Value::Record(env) = given(&def.env)? else {
         return Err("`env` needs names and values".into());

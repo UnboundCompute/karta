@@ -11,6 +11,7 @@
 //! undoes the whole group, which is as if none of its steps had run yet.
 
 mod aside;
+mod by_hand;
 mod deliver;
 mod due;
 mod events;
@@ -28,6 +29,7 @@ mod timers;
 mod told;
 mod work;
 
+pub use by_hand::{Ask, Did, by_hand, to_cancel};
 pub use handle::{Door, Handle};
 
 use std::cell::{Cell, RefCell};
@@ -39,7 +41,7 @@ use std::sync::{Arc, mpsc};
 
 use rusqlite::{Connection, params};
 
-use crate::adapters::{Chat, Clock, Happened, Model, Thought};
+use crate::adapters::{Attached, Chat, Clock, Happened, Model, Thought};
 use crate::outside::Ran;
 use crate::outside::mcp::Servers;
 use crate::program::{FORMAT, OLDEST_FORMAT, Program};
@@ -91,7 +93,7 @@ type Look = Box<dyn FnOnce(&Connection) + Send>;
 enum Msg {
     Event(Happened, Sender<bool>),
     /// The action, or the action that is undone with a minus, and which attempt it was.
-    Sent(i64, i64, Ran),
+    Sent(i64, i64, Ran, Vec<Attached>),
     Undo(i64, Sender<Result<(), String>>),
     Flow(i64, Change, Sender<Result<(), String>>),
     /// A question, and the words that answer it.
@@ -178,11 +180,22 @@ struct Engine {
 
 /// Opens the file, takes it over and starts the engine.
 pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
-    let (conn, owner) = store::open(path, options.full_sync)?;
+    start_at(path, program, options, None)
+}
+
+/// The same, and saves where this program takes commands. See `command.rs`.
+pub fn start_at(
+    path: &Path,
+    program: Program,
+    options: Options,
+    commands: Option<&str>,
+) -> Res<Handle> {
+    let (conn, owner) = store::open(path, options.full_sync, commands)?;
     let file = store::file_number(&conn)?;
     let (to, from) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let servers = Arc::new(Servers::new(options.settings.clone()));
+    let outside = Outsides::new(path, file).trusting(&options.settings.trust);
     let engine = Engine {
         servers: servers.clone(),
         conn,
@@ -201,7 +214,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         stop: stop.clone(),
         last_case: Cell::new(0),
         sweep: Cell::default(),
-        outside: Outsides::new(path, file).waking(Arc::new({
+        outside: outside.waking(Arc::new({
             let back = to.clone();
             move || {
                 let _ = back.send(Msg::Wake);
@@ -212,6 +225,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
+    engine.cancel_waiting()?;
     engine.step_outside()?;
     engine.save()?;
     let changed = engine.changed.take();

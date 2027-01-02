@@ -37,6 +37,7 @@ pub(crate) use control::{forget as forget_flows, forget_asked};
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
 pub(crate) use listed::{Listed, PICKED};
 pub(crate) use open::{Due, Reminders};
+pub(crate) use questions::QUOTES;
 pub use questions::SCHEMA as QUESTIONS;
 
 type Res<T> = Result<T, EngineError>;

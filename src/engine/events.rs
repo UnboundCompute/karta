@@ -54,7 +54,9 @@ impl Engine {
                     desk.now,
                     forgotten(&e.id)
                 ])?;
-            if n == 0 {
+            if n > 0 {
+                crate::ai::keep_all(desk.tx, &e.files)?;
+            } else {
                 let old: Option<String> = desk
                     .tx
                     .prepare_cached("SELECT payload FROM karta_events WHERE id = ?1")?
@@ -226,6 +228,9 @@ impl Engine {
 
     /// Runs the next case for the event, as a turn of its own.
     fn run_case(&self, e: &Event) -> Res<()> {
+        if e.step == 0 && e.frame.is_none() && self.names_its_question(e)? {
+            return self.sort(e);
+        }
         let (program, agent) = self.bound(e)?;
         let kind = self.kind(agent)?;
         let cases = program.agent(&kind).map_or(&[][..], |a| &a.cases);

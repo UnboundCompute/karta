@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::super::cells::Cell;
 use super::{lite, postgres};
+use crate::trust::Trust;
 use crate::value::Type;
 
 /// Why something did not work.
@@ -94,14 +95,14 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub fn open(address: &str, own: &Path, file: i64) -> Result<Link, String> {
+    pub fn open(address: &str, own: &Path, file: i64, trust: &Trust) -> Result<Link, String> {
         let Some(url) = url(address) else {
             return Err(format!(
                 "the environment variable {address} is not set. Give it an address such as postgres://user:password@host/name, or the path of a SQLite file"
             ));
         };
         let session = if postgres::is_address(&url) {
-            postgres::open(&url)?
+            postgres::open(&url, trust)?
         } else {
             lite::open(&url, own)?
         };

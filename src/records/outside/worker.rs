@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::super::cells::Cell;
 use super::link::{Columns, Link, Out, Why};
+use crate::trust::Trust;
 
 /// How long a database that did not answer is left alone.
 pub(super) const REST: Duration = Duration::from_secs(5);
@@ -70,7 +71,8 @@ pub(super) struct Worker {
     pub address: String,
     /// Karta's own file, which nobody may use through the back door.
     pub own: PathBuf,
-    /// Its number.
+    pub trust: Trust,
+    /// The number of that file.
     pub file: i64,
     /// The engine does not wait for the answer, and wants to be woken.
     pub late: Arc<AtomicBool>,
@@ -123,7 +125,7 @@ impl Worker {
     }
 
     fn open(&self) -> Result<Link, String> {
-        Link::open(&self.address, &self.own, self.file)
+        Link::open(&self.address, &self.own, self.file, &self.trust)
     }
 
     fn answer(&mut self, ask: &Ask) -> Answer {

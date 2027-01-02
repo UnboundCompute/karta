@@ -206,9 +206,9 @@ impl Engine {
                 self.save()?;
                 let _ = tx.send(result);
             }
-            Msg::Sent(id, attempt, result) => {
+            Msg::Sent(id, attempt, result, files) => {
                 self.sends.borrow_mut().remove(&(id, attempt));
-                self.ran(id, attempt, result)?;
+                self.ran(id, attempt, result, files)?;
             }
             Msg::Thought(id, thought) => {
                 self.thinks.borrow_mut().remove(&id);

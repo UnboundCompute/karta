@@ -107,15 +107,15 @@ impl Engine {
             self.options.hook.clone(),
         );
         let lost = Ran::Lost("there was no thread to run it on".into());
-        self.launch(Msg::Sent(id, attempt, lost), move || {
+        self.launch(Msg::Sent(id, attempt, lost, Vec::new()), move || {
             let hook = |what: &str| hook.iter().for_each(|h| h(what));
             hook("before sending");
-            let result = match order {
-                Order::Chat(request, _) => chat.send(&request).into(),
+            let (result, files) = match order {
+                Order::Chat(request, _) => (chat.send(&request).into(), Vec::new()),
                 Order::Code(job) => crate::outside::run(*job),
             };
             hook("after sending");
-            let _ = back.send(Msg::Sent(id, attempt, result));
+            let _ = back.send(Msg::Sent(id, attempt, result, files));
         });
     }
 

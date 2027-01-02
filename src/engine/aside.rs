@@ -4,7 +4,7 @@
 use rusqlite::OptionalExtension;
 
 use super::{Engine, Msg, Res};
-use crate::adapters::Thought;
+use crate::adapters::{Attached, Thought};
 use crate::outside::Ran;
 use crate::records::outside::{Key, Whose};
 
@@ -84,12 +84,17 @@ impl Engine {
     }
 
     /// The result of a send or an undo is there.
-    pub(super) fn ran(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
+    pub(super) fn ran(&self, id: i64, attempt: i64, result: Ran, files: Vec<Attached>) -> Res<()> {
         let key = Key::new(&format!("result {attempt}"), id);
         let whose = || self.whose_row("karta_actions", id.abs());
-        let done = self.apart(&key, whose, || self.finish(id, attempt, result.clone()))?;
+        let done = self.apart(&key, whose, || {
+            if !files.is_empty() {
+                self.write("files", |desk| crate::ai::keep_all(desk.tx, &files))?;
+            }
+            self.finish(id, attempt, result.clone())
+        })?;
         if done.is_none() {
-            self.hold(key, Msg::Sent(id, attempt, result));
+            self.hold(key, Msg::Sent(id, attempt, result, files));
         }
         Ok(())
     }

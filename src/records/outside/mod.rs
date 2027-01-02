@@ -29,6 +29,7 @@ use rusqlite::Connection;
 use super::table::Db;
 use crate::program::{DataDef, Program};
 use crate::store::{EngineError, Fault, write_report};
+use crate::trust::Trust;
 use crate::value::{RowId, Value};
 use away::Away;
 use line::{Known, Line};
@@ -48,6 +49,8 @@ pub struct Outsides {
     file: i64,
     /// Karta's own file, which nobody may use through the back door.
     own: PathBuf,
+    /// Who may sign the certificate of a database.
+    trust: Trust,
     wake: Option<Wake>,
     lines: RefCell<BTreeMap<String, Line>>,
     steps: RefCell<Steps>,
@@ -80,11 +83,15 @@ impl Outsides {
         }
     }
 
-    pub fn waking(self, wake: Wake) -> Outsides {
-        Outsides {
-            wake: Some(wake),
-            ..self
-        }
+    pub fn waking(mut self, wake: Wake) -> Outsides {
+        self.wake = Some(wake);
+        self
+    }
+
+    /// Trusts these authorities too.
+    pub fn trusting(mut self, trust: &Trust) -> Outsides {
+        self.trust = trust.clone();
+        self
     }
 
     /// How long was spent waiting for other databases.
@@ -148,6 +155,7 @@ impl Outsides {
         Line::new(|late| Worker {
             address: address.into(),
             own: self.own.clone(),
+            trust: self.trust.clone(),
             file: self.file,
             late,
             wake: self.wake.clone(),
@@ -289,6 +297,17 @@ impl Outsides {
                         there.join(", ")
                     )));
                 }
+            }
+            let kind = columns[&o.id].to_lowercase();
+            if !o.text_id && ["char", "text", "uuid"].iter().any(|k| kind.contains(k)) {
+                return Err(Fault::Error(format!(
+                    "The records of the table `{}` in {} are told apart by `{}`, which holds {kind} and not a number. Add the field `{}: Text` to `{}`",
+                    o.table,
+                    o.address,
+                    o.id,
+                    o.id,
+                    def.short(),
+                )));
             }
         }
         Ok(())

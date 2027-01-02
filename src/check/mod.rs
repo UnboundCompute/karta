@@ -48,6 +48,7 @@ use crate::ast::*;
 use crate::diag::{Diag, Source, Span};
 use crate::import;
 use crate::program::{Code, DataDef, FORMAT, Fun, Program};
+use crate::project::Project;
 use crate::settings::Settings;
 use crate::value::Type;
 use code::{Flow, Outer};
@@ -63,6 +64,9 @@ pub fn event_fields(event: &str) -> Option<Vec<(&'static str, Type)>> {
             ("id", Type::Id),
             ("from", Type::Person),
             ("text", Type::Text),
+            ("files", Type::list(Type::File)),
+            // The first picture among them.
+            ("image", Type::option(Type::Image)),
         ]
     })
 }
@@ -82,24 +86,36 @@ pub fn compile_with(
     folder: &Path,
     settings: &Settings,
 ) -> Result<Program, Vec<Diag>> {
+    compile_from(source, &Project::at(folder), settings)
+}
+
+pub fn compile_from(
+    source: &Source,
+    project: &Project,
+    settings: &Settings,
+) -> Result<Program, Vec<Diag>> {
     // The parser limits nesting, but what the limit costs in stack depends on the build. A
     // stack of its own makes it safe from every caller, also from a small thread.
     std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(16 << 20)
-            .spawn_scoped(s, || compile_here(source, folder, settings))
+            .spawn_scoped(s, || compile_here(source, project, settings))
             .map_err(|e| vec![Diag::new(Span::new(0, 0), format!("Out of memory: {e}"))])?
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
 }
 
-fn compile_here(source: &Source, folder: &Path, settings: &Settings) -> Result<Program, Vec<Diag>> {
-    let loaded = crate::import::load(source, folder);
+fn compile_here(
+    source: &Source,
+    project: &Project,
+    settings: &Settings,
+) -> Result<Program, Vec<Diag>> {
+    let loaded = crate::import::load(source, project);
     let mut c = Checker {
         source: &loaded.source,
         places: &loaded.places,
-        folder,
+        project,
         settings,
         errors: loaded.errors.clone(),
         used: BTreeSet::new(),
@@ -179,7 +195,7 @@ struct Param<'a> {
 struct Checker<'a> {
     source: &'a Source,
     places: &'a [import::At],
-    folder: &'a Path,
+    project: &'a Project,
     settings: &'a Settings,
     errors: Vec<Diag>,
     used: BTreeSet<String>,

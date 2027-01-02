@@ -3,6 +3,7 @@
 //! What goes wrong is told in our own words. Nothing a server wrote is repeated, because it
 //! may hold the key that was sent to it.
 
+use crate::trust::{self, Trust};
 use serde_json::Value as Json;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader};
@@ -47,25 +48,19 @@ impl Failure {
 
 impl Http {
     pub fn new(url: Uri, headers: Vec<(&'static str, HeaderValue)>, within: Duration) -> Http {
-        let config = Agent::config_builder()
-            .http_status_as_error(false)
-            // A redirect could carry the key and the messages to another host.
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            // A proxy named in the environment would see what is meant to stay on this
-            // machine.
-            .proxy(None)
-            .https_only(url.scheme_str() == Some("https"))
-            .timeout_connect(Some(CONNECT_WITHIN))
-            .user_agent("karta")
-            .build();
+        let agent = agent(&url, &Trust::default());
         Http {
-            agent: config.into(),
+            agent,
             url,
             headers,
             within,
             tries: TRIES,
         }
+    }
+
+    /// Trusts these authorities too.
+    pub(crate) fn trust(&mut self, trust: &Trust) {
+        self.agent = agent(&self.url, trust);
     }
 
     /// Gives the body of a good reply.
@@ -174,6 +169,22 @@ impl Http {
     }
 }
 
+fn agent(url: &Uri, trust: &Trust) -> Agent {
+    let config = Agent::config_builder()
+        .http_status_as_error(false)
+        // A redirect could carry the key and the messages to another host.
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        // A proxy named in the environment would see what is meant to stay on this machine.
+        .proxy(None)
+        .tls_config(trust.tls())
+        .https_only(url.scheme_str() == Some("https"))
+        .timeout_connect(Some(CONNECT_WITHIN))
+        .user_agent("karta")
+        .build();
+    config.into()
+}
+
 /// Why reading stopped in the middle.
 pub(crate) fn lost(e: std::io::Error) -> Failure {
     explain(&e.into())
@@ -185,6 +196,9 @@ fn explain(e: &Error) -> Failure {
         again: true,
         after: None,
     };
+    if let Some(why) = trust::refused(e) {
+        return Failure::last(format!("The certificate of the AI service {why}"));
+    }
     match e {
         Error::Timeout(Timeout::Connect | Timeout::Resolve) => {
             again("The AI service could not be reached in time")
