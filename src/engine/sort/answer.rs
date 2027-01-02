@@ -2,13 +2,14 @@
 
 use super::super::events::{Event, end_event};
 use super::super::{Engine, Res};
+use super::choose::OTHER;
 use crate::ai::heard;
 use crate::store::{Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
 use crate::work::{Asked, Desk};
 
-/// A question, if it is still open, and what the message says to it: `no`, `unclear` with the
+/// A question, if it is still open, and what the message says to it: `OTHER`, `unclear` with the
 /// words to ask again, or `answer`.
 pub(super) type Said<'a> = (Option<&'a Asked>, &'a str, Option<&'a Value>);
 
@@ -22,7 +23,7 @@ impl Engine {
     }
 
     pub(super) fn take_all(&self, e: &Event, text: &str, all: &[Said]) -> Res<()> {
-        if all.iter().all(|(_, what, _)| *what == "no") {
+        if all.iter().all(|(_, what, _)| *what == OTHER) {
             return self.belongs_nowhere(e);
         }
         self.write("an answer", |desk| {

@@ -28,9 +28,9 @@ fn two_questions() -> String {
 }
 
 const YES_TO_BOTH: &str = r#"{"answer":{"q1":{"kind":"answer","value":true},
-    "q2":{"kind":"no"},"belongs":{"kind":"none"}}}"#;
-const THE_OVEN: &str = r#"{"answer":{"q1":{"kind":"no"},
-    "q2":{"kind":"answer","value":true},"belongs":{"kind":"none"}}}"#;
+    "q2":{"kind":"other_topic"},"belongs":{"kind":"nowhere"}}}"#;
+const THE_OVEN: &str = r#"{"answer":{"q1":{"kind":"other_topic"},
+    "q2":{"kind":"answer","value":true},"belongs":{"kind":"nowhere"}}}"#;
 
 #[test]
 fn a_bare_yes_is_never_put_to_one_of_two_questions() {
@@ -80,10 +80,10 @@ fn a_case_by_its_meaning_and_one_inside_it() {
     let asked = said(&b.model.asked()[0]).join("\n");
     assert!(!asked.contains("only for the staff"), "{asked}");
     b.restart_after_a_crash(&booking());
-    let price = r#"{"answer":{"q1":{"kind":"no"},"belongs":"c2"}}"#;
+    let price = r#"{"answer":{"q1":{"kind":"other_topic"},"belongs":"c2"}}"#;
     answer(&b, "what does it cost", &[price]);
     assert_eq!(b.texts()[1], "Ten");
-    let friday = r#"{"answer":{"q1":{"kind":"answer","value":"Friday"},"belongs":"none"}}"#;
+    let friday = r#"{"answer":{"q1":{"kind":"answer","value":"Friday"},"belongs":"nowhere"}}"#;
     answer(&b, "Friday", &[friday]);
     assert_eq!(b.texts()[2], "Booked for Friday");
 }
@@ -122,8 +122,8 @@ fn a_case_ends_with_the_one_around_it() {
     let b = Bench::new("around", &program);
     b.tell("out");
     b.tell("in");
-    let three = r#"{"answer":{"q1":{"kind":"no"},"q2":{"kind":"answer","value":3},
-        "belongs":{"kind":"none"}}}"#;
+    let three = r#"{"answer":{"q1":{"kind":"other_topic"},"q2":{"kind":"answer","value":3},
+        "belongs":{"kind":"nowhere"}}}"#;
     answer(&b, "3", &[three]);
     let all = [
         "exact \"out\": reverted",
