@@ -37,7 +37,7 @@ pub struct Instruct {
 #[derive(Debug)]
 pub enum StepDoes {
     /// `step NAME: T = "find out why" tools [...]`. Without a type it is a text.
-    Find(Option<TypeName>, Instruct),
+    Find(Option<TypeName>, Box<Instruct>),
     Value(Expr),
     Block(Block),
 }

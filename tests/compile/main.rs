@@ -6,6 +6,7 @@ mod code;
 #[path = "../common/mod.rs"]
 mod common;
 mod config;
+mod details;
 mod mistakes;
 mod models;
 mod outside;

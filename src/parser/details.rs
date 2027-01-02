@@ -87,7 +87,7 @@ impl Parser {
                 tools: Some(tools),
                 until: None,
             };
-            return Ok(StepDoes::Find(ty, task));
+            return Ok(StepDoes::Find(ty, Box::new(task)));
         }
         match ty {
             None => Ok(StepDoes::Value(text)),
