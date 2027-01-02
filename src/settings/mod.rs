@@ -89,7 +89,18 @@ pub struct Common {
     pub history: Option<Keep>,
     /// How many of the last messages of a chat the AI gets.
     pub chat_context: usize,
+    pub failure_message: AfterFailure,
     pub limits: Limits,
+}
+
+/// What people hear who had a message from a case that was taken back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum AfterFailure {
+    /// The AI finds the words, or Karta has some for an agent without one.
+    #[default]
+    Told,
+    Words(String),
+    Nothing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +115,7 @@ impl Default for Common {
             model: None,
             history: None,
             chat_context: 50,
+            failure_message: AfterFailure::Told,
             limits: Limits::default(),
         }
     }

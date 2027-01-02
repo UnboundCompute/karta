@@ -13,6 +13,22 @@ use crate::outside::Ran;
 use crate::store::unjson;
 use crate::value::Value;
 
+/// Code after a `try` goes on at once, but an action `a` with code waits until the same work has
+/// taken back what it did before. Otherwise a late `undo` could hit what was just done again.
+/// Messages do not wait.
+const UNDO_FIRST: &str = "
+  EXISTS (SELECT 1 FROM karta_action_code c WHERE c.action = a.id) AND (
+    EXISTS (SELECT 1 FROM karta_action_code p JOIN karta_actions u ON u.id = p.action
+            WHERE p.undo IN ('asked','sending','recovering') AND u.agent = a.agent
+              AND (COALESCE(u.work, -u.event) = COALESCE(a.work, -a.event)
+                   -- A branch belongs to the work that waits for it.
+                   OR a.work = (SELECT w.parent FROM karta_work w WHERE w.id = u.work)))
+    -- Its result was lost, and if it was done, it is undone.
+    OR EXISTS (SELECT 1 FROM karta_actions u JOIN karta_action_code p ON p.action = u.id
+               WHERE u.state = 'recovering' AND p.undo = 'after' AND u.agent = a.agent
+                 AND (COALESCE(u.work, -u.event) = COALESCE(a.work, -a.event)
+                      OR a.work = (SELECT w.parent FROM karta_work w WHERE w.id = u.work))))";
+
 impl Engine {
     /// Sends that are out, and those that go out when the group is saved.
     pub(super) fn sends_out(&self) -> usize {
@@ -28,13 +44,14 @@ impl Engine {
         // One at a time for each agent, so that a person reads messages in the right order.
         let next: Option<i64> = self
             .conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT id FROM karta_actions a WHERE state = 'asked' AND NOT EXISTS (
                    SELECT 1 FROM karta_actions b WHERE b.state = 'sending' AND b.agent = a.agent)
                  -- That case may still cancel it.
                  AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
-                 ORDER BY id LIMIT 1",
-            )?
+                 AND NOT ({UNDO_FIRST})
+                 ORDER BY id LIMIT 1"
+            ))?
             .query_row([], |r| r.get(0))
             .optional()?;
         match next {

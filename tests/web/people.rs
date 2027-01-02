@@ -238,3 +238,25 @@ fn one_key_gives_one_message() {
         assert_eq!((alex.name.as_str(), alex.unread), ("Alex", 1));
     }
 }
+
+#[test]
+fn a_goodbye_stays_until_it_is_read() {
+    let dir = folder("web-goodbye");
+    let server = Server::start([chat("yes")]);
+    program(
+        &dir,
+        &server,
+        "
+  on Message(m) if m.text == \"bye\" { send(person, \"Goodbye\") forget(person) }
+  on Message(m) { send(person, \"hi\") }",
+    );
+    let web = Web::start(&dir, &["--people", "Ann"]);
+    web.say("Ann", "hello");
+    until("the first answer", || web.chat("Ann").len() == 2);
+    web.say("Ann", "bye");
+    until("the rest is gone", || web.chat("Ann") == ["Goodbye"]);
+    let person = web.person("Ann");
+    let seen = json!({ "person": person["id"], "upto": person["last"]["seq"] });
+    web.post("/api/seen", &seen);
+    assert!(web.chat("Ann").is_empty());
+}

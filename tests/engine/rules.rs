@@ -76,3 +76,25 @@ fn a_rule_changed_after_a_lost_result_stops_the_resend() {
     assert_eq!(b.chat.attempts().len(), 1);
     assert!(b.reports()[0].starts_with("`send` may or may not have happened"));
 }
+
+#[test]
+fn say_gives_what_became_of_it() {
+    let b = Bench::new(
+        "say-value",
+        "agent Helper(person: Person) {
+  allow send(to, t) if not t.contains(\"bad\")
+  on Message(m) {
+    match say(person, m.text, exact: true) {
+      Done(s) => report(\"done\")
+      _ => report(\"not sent\")
+    }
+    say(person, \"more\", exact: true)
+  }
+}
+",
+    );
+    b.tell("good");
+    b.tell("bad");
+    assert_eq!(b.texts(), ["good", "more", "more"]);
+    assert_eq!(b.reports(), ["done", "not sent"]);
+}

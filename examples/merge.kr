@@ -1,0 +1,10 @@
+// What happens to messages that come while an answer is being made: `merge` gives them together,
+// `interrupt` begins again with the newest, and without a word they wait in line.
+model Main = claude("claude-opus-5-6")
+
+agent Helper(person: Person) uses model Main {
+  on Message(ms) merge {
+    let texts = ms.map(m => m.text)
+    say(person, "a short answer to all that they wrote", texts)
+  }
+}

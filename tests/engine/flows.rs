@@ -72,11 +72,47 @@ fn a_case_that_fails_takes_back_all_and_says_so() {
     b.idle();
     let texts = b.texts();
     assert!(!texts.contains(&"3 noted".to_string()), "{texts:?}");
-    // Both had a message from it.
-    assert_eq!(texts.len(), 4, "{texts:?}");
+    // They were only asked, so there is nothing to take back from them.
+    assert_eq!(texts.len(), 2, "{texts:?}");
     assert_eq!(flow(&b).1, "reverted");
     b.tell("how many");
-    assert_eq!(b.texts()[4], "0 paid");
+    assert_eq!(b.texts()[2], "0 paid");
+}
+
+#[test]
+fn who_was_told_something_hears_that_it_is_not_so() {
+    let text = "agent Helper(person: Person) {
+  case exact \"go\" {
+    step told { say(person, \"It is accepted\", exact: true) }
+    step sure = ask<Bool>(person, \"Sure?\", exact: true)
+    step last { fail \"no\" }
+  }
+}
+";
+    for (i, (yaml, last)) in [
+        ("", Some("This could not be completed")),
+        (
+            "failure_message: That did not work.\n",
+            Some("That did not work."),
+        ),
+        ("failure_message: off\n", None),
+        (
+            "failure_message: off\nagents: { Helper: { failure_message: on } }\n",
+            Some("This could not be completed"),
+        ),
+        ("agents: { Helper: { failure_message: off } }\n", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = Bench::config(&format!("after-failure-{i}"), text, yaml);
+        b.tell("go");
+        b.tell("yes");
+        let texts = b.texts();
+        assert_eq!(texts[..2], ["It is accepted", "Sure?"]);
+        assert_eq!(texts.len(), 2 + usize::from(last.is_some()), "{texts:?}");
+        assert!(last.is_none_or(|l| texts[2].starts_with(l)), "{texts:?}");
+    }
 }
 
 #[test]
@@ -117,10 +153,10 @@ fn a_cancelled_flow_is_taken_back_and_nobody_waits() {
     change(&b, Change::Cancel).unwrap();
     assert_eq!(flow(&b).1, "cancelled");
     assert!(questions(&b).is_empty());
-    assert_eq!(b.texts().len(), 4, "{:?}", b.texts());
+    assert_eq!(b.texts().len(), 2, "{:?}", b.texts());
     assert!(change(&b, Change::Retry).is_err());
     b.tell("how many");
-    assert_eq!(b.texts()[4], "0 paid");
+    assert_eq!(b.texts()[2], "0 paid");
 }
 
 #[test]
@@ -228,4 +264,31 @@ fn a_case_cleans_up_after_it_was_taken_back_or_cancelled() {
     b.tell("c1");
     change(&b, Change::Cancel).unwrap();
     assert!(b.texts().contains(&"Over with 0".to_string()));
+}
+
+#[test]
+fn a_flow_goes_on_once_its_case_is_back() {
+    let with = agent(
+        "  case exact \"go\" {
+    step q = ask<Int>(person, \"How many?\", exact: true)
+    step b { send(person, \"got {q}\") }
+  }
+  on Message(m) { send(person, \"other\") }",
+    );
+    let without = agent("  on Message(m) { send(person, \"other\") }");
+    for early in [true, false] {
+        let mut b = Bench::new(&format!("case-back-{early}"), &with);
+        b.tell("go");
+        b.restart(&without);
+        if early {
+            b.tell("5");
+        }
+        b.restart(&with);
+        b.idle();
+        if !early {
+            b.tell("5");
+        }
+        assert_eq!(b.texts(), ["How many?", "got 5"]);
+        assert_eq!(b.rows("SELECT state FROM karta_flows"), ["done"]);
+    }
 }

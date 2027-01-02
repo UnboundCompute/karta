@@ -186,10 +186,21 @@ pub fn rest(tx: &Connection, person: &str) -> Result<(), EngineError> {
         history::drop_event(tx, *seq)?;
         delete_mentions(tx, "karta_reports", "text", "1 = 1", id)?;
         tx.prepare_cached(
-            "UPDATE karta_events SET id = ?2, sender = '', payload = ?3 WHERE seq = ?1",
+            "UPDATE karta_events SET id = ?2, sender = '', payload = ?3, target = NULL
+             WHERE seq = ?1",
         )?
         .execute(params![seq, forgotten(id), empty])?;
     }
+    // What somebody else told their agent, or told about them. A case that still runs needs it.
+    tx.execute(
+        &format!(
+            "UPDATE karta_events SET payload = ?3, target = NULL
+             WHERE seq <= ?2 AND stage = 'done' AND target IS NOT NULL
+               AND (instr(target, ?1) > 0 OR instr(payload, ?1) > 0) AND {}",
+            history::ended("karta_events.seq")
+        ),
+        params![json(&Value::Person(person.into())), event, empty],
+    )?;
     // Messages written later belong to a new acquaintance.
     tx.execute(
         "DELETE FROM karta_chat WHERE person = ?1 AND COALESCE(event, 0) <= ?2",

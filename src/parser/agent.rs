@@ -121,15 +121,15 @@ impl Parser {
                         None
                     };
                     name = Some((n, key));
-                    for (word, p) in [
-                        ("queue", Policy::Queue),
-                        ("merge", Policy::Merge),
-                        ("interrupt", Policy::Interrupt),
-                    ] {
-                        if self.eat_word(word) {
-                            policy = p;
-                            break;
-                        }
+                }
+                for (word, p) in [
+                    ("queue", Policy::Queue),
+                    ("merge", Policy::Merge),
+                    ("interrupt", Policy::Interrupt),
+                ] {
+                    if self.eat_word(word) {
+                        policy = p;
+                        break;
                     }
                 }
                 if cond.is_none() {

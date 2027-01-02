@@ -4,15 +4,22 @@ use std::time::Duration;
 
 use super::words::{scaled, time, whole};
 use super::yaml::{Kind, Name, Node, tree};
-use super::{Common, Keep, Limits, Mention, Settings};
+use super::{AfterFailure, Common, Keep, Limits, Mention, Settings};
 use crate::diag::{Diag, Span};
 use crate::secret;
 
-const COMMON: [&str; 4] = ["model", "history", "chat_context", "limits"];
-const TOP: [&str; 12] = [
+const COMMON: [&str; 5] = [
     "model",
     "history",
     "chat_context",
+    "failure_message",
+    "limits",
+];
+const TOP: [&str; 13] = [
+    "model",
+    "history",
+    "chat_context",
+    "failure_message",
     "limits",
     "time_zone",
     "port",
@@ -175,6 +182,23 @@ impl Reader {
             "chat_context" => {
                 if let Some(n) = self.number(node, 1, 10_000, "`chat_context: 50`") {
                     c.chat_context = usize::try_from(n).unwrap_or(50);
+                }
+            }
+            "failure_message" => {
+                let example =
+                    "`failure_message: off` or `failure_message: Sorry, that did not work.`";
+                c.failure_message = match &node.kind {
+                    Kind::Scalar(text, true) if text == "off" => AfterFailure::Nothing,
+                    Kind::Scalar(text, true) if text == "on" => AfterFailure::Told,
+                    _ => match self.text(node, example).map(str::trim) {
+                        Some("") => {
+                            let hint = format!("Write for example {example}");
+                            self.wrong::<()>(node.span, "This message has no words", &hint);
+                            AfterFailure::Told
+                        }
+                        Some(words) => AfterFailure::Words(words.into()),
+                        None => AfterFailure::Told,
+                    },
                 }
             }
             _ => {

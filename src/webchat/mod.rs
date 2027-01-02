@@ -53,7 +53,9 @@ CREATE TABLE IF NOT EXISTS karta_people (
   -- 0 for a name that an agent wrote to, but that nobody here uses
   member INTEGER NOT NULL,
   -- the last message that was looked at
-  seen INTEGER NOT NULL DEFAULT 0);
+  seen INTEGER NOT NULL DEFAULT 0,
+  -- the last message from before the person was forgotten, if some are still there
+  gone INTEGER);
 CREATE TABLE IF NOT EXISTS karta_messages (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL,
   -- was it typed by the person
@@ -131,6 +133,14 @@ impl WebChat {
                       WHERE name = 'about')";
         if !tx.query_row(quotes, [], |r| r.get::<_, bool>(0))? {
             tx.execute_batch("ALTER TABLE karta_messages ADD COLUMN about INTEGER")?;
+        }
+        let gone: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('karta_people') WHERE name = 'gone')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !gone {
+            tx.execute_batch("ALTER TABLE karta_people ADD COLUMN gone INTEGER")?;
         }
         match crate::store::meta(&tx, "layout")? {
             None => set_meta(&tx, "layout", LAYOUT)?,
@@ -267,6 +277,7 @@ impl WebChat {
             files::save(tx, seq, &attached)?;
             tx.prepare_cached("UPDATE karta_people SET seen = ?2 WHERE id = ?1")?
                 .execute([person, seq])?;
+            clear(tx)?;
             Ok(seq)
         })?;
         lock(&self.open).0 = true;
@@ -282,9 +293,37 @@ impl WebChat {
                    FROM karta_messages WHERE person = ?1))) WHERE id = ?1",
             )?
             .execute([person, upto])?;
-            Ok(())
+            clear(tx)
         })
     }
+}
+
+/// Deletes what is left of forgotten people, as far as they have read it.
+fn clear(tx: &Connection) -> Result<(), No> {
+    let deleted = tx
+        .prepare_cached(
+            "DELETE FROM karta_messages WHERE taken <> 0
+           AND person IN (SELECT id FROM karta_people WHERE gone IS NOT NULL) AND EXISTS (
+           SELECT 1 FROM karta_people p WHERE p.id = person AND seq <= p.gone
+             AND (mine OR seq <= p.seen))",
+        )?
+        .execute([])?;
+    if deleted > 0 {
+        tx.prepare_cached(
+            "DELETE FROM karta_attached WHERE message NOT IN (SELECT seq FROM karta_messages)",
+        )?
+        .execute([])?;
+    }
+    const OVER: &str = "gone IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM karta_messages m WHERE m.person = karta_people.id AND m.seq <= gone)";
+    tx.prepare_cached(&format!(
+        "DELETE FROM karta_people WHERE {OVER} AND NOT member
+           AND id NOT IN (SELECT person FROM karta_messages)"
+    ))?
+    .execute([])?;
+    tx.prepare_cached(&format!("UPDATE karta_people SET gone = NULL WHERE {OVER}"))?
+        .execute([])?;
+    Ok(())
 }
 
 fn add(tx: &Connection, name: &str) -> Result<i64, No> {
