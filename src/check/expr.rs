@@ -75,7 +75,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn expr(&mut self, e: &Expr) -> Type {
+        let before = self.go_to(e.span.start);
         let t = self.expr_inner(e);
+        self.go_to(before);
         self.sized(t, e.span)
     }
 

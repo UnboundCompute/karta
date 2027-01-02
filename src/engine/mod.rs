@@ -164,6 +164,7 @@ struct Engine {
     behind: Cell<bool>,
     /// Set from outside when long code must end.
     stop: Arc<AtomicBool>,
+    spot: crate::work::Spot,
     /// The case that ran last of those that were moved aside.
     last_case: Cell<i64>,
     /// Where the deleting of old records has got to.
@@ -194,6 +195,7 @@ pub fn start(path: &Path, program: Program, options: Options) -> Res<Handle> {
         later: RefCell::default(),
         behind: Cell::new(false),
         stop: stop.clone(),
+        spot: crate::work::Spot::default(),
         last_case: Cell::new(0),
         sweep: Cell::default(),
         outside: Outsides::new(path, file),

@@ -163,6 +163,7 @@ impl<'a> Turn<'a> {
         newest: &'a Program,
         who: Option<Who<'a>>,
     ) -> Turn<'a> {
+        desk.spot.take();
         Turn {
             desk,
             program,

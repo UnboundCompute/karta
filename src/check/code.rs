@@ -58,6 +58,7 @@ impl Checker<'_> {
         self.code = Code {
             ops: Vec::new(),
             slots: FIRST_SLOT,
+            ..Code::default()
         };
         let mut base = Vec::new();
         if let Some(a) = &self.agent {
@@ -85,8 +86,31 @@ impl Checker<'_> {
     }
 
     pub(super) fn op(&mut self, op: Op) -> usize {
+        let (step, line) = (self.code.ops.len(), self.at_line);
+        let lines = &mut self.code.lines;
+        // Steps may have been taken back.
+        while lines.last().is_some_and(|(first, _)| *first >= step) {
+            lines.pop();
+        }
+        if line > 0 && lines.last().is_none_or(|(_, l)| *l != line) {
+            lines.push((step, line));
+            if self.code.file.is_empty() {
+                self.code.file.clone_from(&self.at_file);
+            }
+        }
         self.code.ops.push(op);
-        self.code.ops.len() - 1
+        step
+    }
+
+    /// Steps that are made from now on belong to this place. Gives the one before.
+    pub(super) fn go_to(&mut self, at: usize) -> usize {
+        let before = std::mem::replace(&mut self.at, at);
+        if before != at {
+            let file = crate::import::find(self.places, at);
+            self.at_line = file.line(at);
+            self.at_file = file.name();
+        }
+        before
     }
 
     pub(super) fn here(&self) -> usize {

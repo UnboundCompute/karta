@@ -24,6 +24,7 @@ impl Checker<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt) -> bool {
+        self.go_to(s.span.start);
         if self.place == Place::Outside
             && matches!(
                 s.kind,

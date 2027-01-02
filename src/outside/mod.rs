@@ -75,6 +75,8 @@ pub struct Hands {
     unreached: bool,
     /// The code itself said that it failed.
     pub(crate) said: bool,
+    /// Where in the program its code failed, in words.
+    place: String,
 }
 
 const LATE: &str = "The action took longer than its `within`";
@@ -97,6 +99,7 @@ impl Hands {
             changed: false,
             unreached: false,
             said: false,
+            place: String::new(),
         }
     }
 

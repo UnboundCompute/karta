@@ -147,3 +147,30 @@ fn a_saved_ai_call_is_read_in_its_old_and_new_form() {
     let new = Question::read(r#"{"role":"Be kind.","parts":["Hi"]}"#).unwrap();
     assert_eq!((new.role.as_str(), new.parts.len()), ("Be kind.", 1));
 }
+
+#[test]
+fn a_report_says_where_it_failed_and_the_writer_sees_only_why() {
+    let b = Bench::new(
+        "errors_place",
+        "use chat { Message, send }
+fn half(n: Int) -> Int {
+  let all = 10
+  return all / n
+}
+agent Shop(person: Person) {
+  starts and receives Message(m) if m.from == person
+  allow send(_, _)
+  on Message(m) if m.text == \"caught\" { try { let _ = half(0) } except e { send(person, e.why) } }
+  on Message(m) { let _ = half(0) }
+}
+",
+    );
+    b.tell("caught");
+    assert_eq!(b.texts(), ["A number was divided by zero"]);
+    b.tell("go");
+    let reports = b.reports();
+    assert!(
+        reports[0].contains("divided by zero (") && reports[0].contains(", line 4)"),
+        "{reports:?}"
+    );
+}

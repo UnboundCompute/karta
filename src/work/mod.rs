@@ -72,6 +72,18 @@ pub struct Desk<'a> {
     /// Set from outside when long code must end.
     pub stop: &'a AtomicBool,
     pub settings: &'a Settings,
+    /// Where in the program the last failure was that nothing has handled.
+    pub spot: &'a Spot,
+}
+
+/// The file and line of a failure, in words.
+pub type Spot = std::cell::RefCell<String>;
+
+impl Desk<'_> {
+    /// The place of the last failure, to be put after the reason in a report. Only once.
+    pub fn place(&self) -> String {
+        self.spot.take()
+    }
 }
 
 struct ActionRow {

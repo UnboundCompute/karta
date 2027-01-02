@@ -100,6 +100,9 @@ fn compile_here(source: &Source, folder: &Path, settings: &Settings) -> Result<P
     let mut c = Checker {
         source: &loaded.source,
         places: &loaded.places,
+        at: 0,
+        at_line: 0,
+        at_file: String::new(),
         folder,
         settings,
         errors: loaded.errors.clone(),
@@ -180,6 +183,10 @@ struct Param<'a> {
 struct Checker<'a> {
     source: &'a Source,
     places: &'a [import::At],
+    /// The place in the text that is looked at, for the lines in reports.
+    at: usize,
+    at_line: usize,
+    at_file: String,
     folder: &'a Path,
     settings: &'a Settings,
     errors: Vec<Diag>,

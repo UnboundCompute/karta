@@ -161,6 +161,7 @@ impl Engine {
         (mut frame, step): (Frame, &str),
         why: &str,
     ) -> Res<()> {
+        let place = desk.place();
         desk.drop_thinks(w.id)?;
         desk.close_questions(w.id, None)?;
         let taken = desk.take_back_all(w.agent, w.id)?;
@@ -191,7 +192,7 @@ impl Engine {
         desk.report(
             w.agent,
             &format!(
-                "The case `{}` (flow {}) stopped{at}: {why}.{end}",
+                "The case `{}` (flow {}) stopped{at}: {why}{place}.{end}",
                 flow.name,
                 flow.id,
                 why = why.trim_end_matches('.')

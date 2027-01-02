@@ -137,6 +137,7 @@ impl Engine {
             Ok(()) => {}
             Err(Fault::Engine(e)) => return Err(e),
             Err(Fault::Error(why)) => self.write("a failed turn", |desk| {
+                let at = desk.place();
                 desk.close_questions(id, None)?;
                 if let Some(changes) = undo {
                     let stopped = desk.take_back(agent, id, changes)?;
@@ -155,7 +156,7 @@ impl Engine {
                 desk.clean_up(id)?;
                 desk.settle(agent, &name)?;
                 let what = if cleanup { "cleanup of" } else { "work" };
-                desk.report(agent, &format!("The {what} `{name}` stopped: {why}"))
+                desk.report(agent, &format!("The {what} `{name}` stopped: {why}{at}"))
             })?,
         }
         Ok(true)

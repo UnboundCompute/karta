@@ -72,6 +72,7 @@ impl Engine {
             now: self.now(),
             stop: &self.stop,
             settings: &self.options.settings,
+            spot: &self.spot,
         });
         self.outside.end_step(result.is_ok());
         if result.is_err() {

@@ -79,6 +79,7 @@ impl<'a> Checker<'a> {
         let code = Code {
             ops: Vec::new(),
             slots: FIRST_SLOT,
+            ..Code::default()
         };
         let flow = Flow {
             func: Some(func),

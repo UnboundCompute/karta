@@ -192,7 +192,10 @@ impl Desk<'_> {
             Ok(holds) => holds,
             Err(Fault::Engine(e)) => return Err(e),
             Err(Fault::Error(why)) => {
-                return self.report(of.id, &format!("The condition of `{name}` failed: {why}"));
+                return self.report(
+                    of.id,
+                    &format!("The condition of `{name}` failed: {why}{}", self.place()),
+                );
             }
         };
         let was: Option<bool> = self
@@ -248,7 +251,10 @@ impl Desk<'_> {
                 Ok(false) => continue,
                 Err(Fault::Engine(e)) => return Err(e),
                 Err(Fault::Error(why)) => {
-                    self.report(of.id, &format!("The condition of `{name}` failed: {why}"))?;
+                    self.report(
+                        of.id,
+                        &format!("The condition of `{name}` failed: {why}{}", self.place()),
+                    )?;
                     continue;
                 }
             }

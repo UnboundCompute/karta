@@ -244,6 +244,7 @@ impl<'a> Checker<'a> {
             code: program::Code {
                 ops,
                 slots: FIRST_SLOT + 2,
+                ..program::Code::default()
             },
         });
     }

@@ -6,6 +6,20 @@ use super::*;
 pub struct Code {
     pub ops: Vec<Op>,
     pub slots: usize,
+    /// The file that it was written in, for reports.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub file: String,
+    /// The first step of each line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<(usize, usize)>,
+}
+
+impl Code {
+    /// The line that a step was written on.
+    pub fn line(&self, step: usize) -> Option<usize> {
+        let after = self.lines.partition_point(|(first, _)| *first <= step);
+        Some(self.lines[after.checked_sub(1)?].1)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
