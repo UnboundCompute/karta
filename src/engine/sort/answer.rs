@@ -30,6 +30,9 @@ impl Engine {
             for (q, what, v) in all {
                 let Some(q) = q else { continue };
                 match (*what, v) {
+                    ("answer", Some(v)) if !self.may_choose(desk, e, q, v, text)? => {
+                        self.unclear(desk, e, q, None)?;
+                    }
                     ("answer", Some(v)) => self.answered(desk, e, q, v)?,
                     ("unclear", v) => self.unclear(desk, e, q, *v)?,
                     _ => continue,
@@ -45,6 +48,55 @@ impl Engine {
                 .execute([e.seq])?;
             end_event(desk, e.seq, "answer")
         })
+    }
+
+    /// The records that the sender can choose from in an answer, for the AI.
+    pub(super) fn records_for(&self, desk: &Desk, e: &Event, q: &Asked) -> Res<String> {
+        let mut all = String::new();
+        for data in q.shape.rows() {
+            let offer = self.as_asker(desk, e, q, |turn| turn.offer_of(data, &e.sender))?;
+            all.push_str(&offer.unwrap_or_default());
+        }
+        Ok(all)
+    }
+
+    /// Only a record that the sender may see can be an answer, whoever gave its id.
+    fn may_choose(&self, desk: &Desk, e: &Event, q: &Asked, v: &Value, text: &str) -> Res<bool> {
+        if q.shape.rows().is_empty() {
+            return Ok(true);
+        }
+        let may = |turn: &mut Turn| turn.may_choose(v, &e.sender, Some(text));
+        Ok(self.as_asker(desk, e, q, may)?.unwrap_or(false))
+    }
+
+    /// Looks up something for the agent that has asked. What fails is reported.
+    fn as_asker<T>(
+        &self,
+        desk: &Desk,
+        e: &Event,
+        q: &Asked,
+        look: impl FnOnce(&mut Turn) -> Result<T, Fault>,
+    ) -> Res<Option<T>> {
+        let newest = self.newest();
+        let kind = self.kind(q.agent)?;
+        let who = Who {
+            agent: q.agent,
+            kind: &kind,
+            work: None,
+            event: Some(e.seq),
+            turn: next_turn(desk.tx)?,
+        };
+        match look(&mut Turn::new(desk, &newest, &newest, Some(who))) {
+            Ok(v) => Ok(Some(v)),
+            Err(Fault::Engine(e)) => Err(e),
+            Err(Fault::Error(why)) => {
+                desk.report(
+                    q.agent,
+                    &format!("Could not look up what {} can choose: {why}", e.sender),
+                )?;
+                Ok(None)
+            }
+        }
     }
 
     fn answered(&self, desk: &Desk, e: &Event, q: &Asked, v: &Value) -> Res<()> {

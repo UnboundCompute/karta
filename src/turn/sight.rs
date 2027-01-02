@@ -240,7 +240,7 @@ impl<'a> Turn<'a> {
 }
 
 /// Is this person in the field, alone or among others?
-fn names(v: &Value, person: &str) -> bool {
+pub(super) fn names(v: &Value, person: &str) -> bool {
     match v {
         Value::Person(p) => p == person,
         Value::List(items) => items.iter().any(|v| names(v, person)),

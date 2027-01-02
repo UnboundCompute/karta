@@ -1,5 +1,6 @@
 //! Saved records: what a program can do with them, and what happens to them over time.
 
+mod asked;
 #[path = "../common/mod.rs"]
 mod common;
 mod decimals;

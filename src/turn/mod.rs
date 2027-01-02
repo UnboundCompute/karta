@@ -10,6 +10,7 @@ mod branch;
 mod calls;
 mod catch;
 mod change;
+mod choices;
 mod data;
 mod each;
 mod fits;

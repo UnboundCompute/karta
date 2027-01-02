@@ -3,8 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Asked, Desk, Entry, Flow, Res, Spare};
-use crate::store::{json, unjson};
-use crate::turn::Frame;
+use crate::store::{Fault, json, unjson};
+use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
 
 /// A change that somebody makes by hand.
@@ -134,8 +134,35 @@ impl Desk<'_> {
                 q.form()
             )));
         };
+        if !self.can_be_chosen(&q, &v)? {
+            return Ok(Err(format!(
+                "The one who was asked in question {id} can see no such record"
+            )));
+        }
         self.end_question(&q, None, Value::variant("Done", Some(v)))?;
         Ok(Ok(()))
+    }
+
+    fn can_be_chosen(&self, q: &Asked, v: &Value) -> Res<bool> {
+        if q.shape.rows().is_empty() {
+            return Ok(true);
+        }
+        let who = Who {
+            agent: q.agent,
+            kind: "",
+            work: None,
+            event: None,
+            turn: 0,
+        };
+        let mut turn = Turn::new(self, self.newest, self.newest, Some(who));
+        for person in super::asked::people(self.tx, q.id)? {
+            match turn.may_choose(v, &person, None) {
+                Ok(false) | Err(Fault::Error(_)) => {}
+                Ok(true) => return Ok(true),
+                Err(Fault::Engine(e)) => return Err(e),
+            }
+        }
+        Ok(false)
     }
 }
 
