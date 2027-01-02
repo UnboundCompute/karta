@@ -230,7 +230,7 @@ impl Checker<'_> {
         self.op(Op::Load(FIRST_SLOT));
         self.op(Op::Field("from".into()));
         self.op(Op::Load(text));
-        self.act_send(send);
+        self.act_send(send, false);
         self.op(Op::Pop);
     }
 

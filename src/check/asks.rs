@@ -7,7 +7,7 @@ use super::words::a;
 use crate::ai::Shape;
 use crate::ast::*;
 use crate::diag::Span;
-use crate::program::{Asking, Op};
+use crate::program::{Asking, Op, Pat};
 use crate::value::{Type, Value};
 
 impl Checker<'_> {
@@ -29,11 +29,40 @@ impl Checker<'_> {
         gives
     }
 
-    /// `say(PERSON, "purpose", facts...)`.
-    pub(super) fn say(&mut self, span: Span, args: &[Arg]) -> Type {
+    /// `say(PERSON, "purpose", facts...)`. With `read`, its result is used.
+    pub(super) fn say(&mut self, span: Span, args: &[Arg], read: bool) -> Type {
         let asking = self.addressed(span, "say", args, None);
-        self.send_words(asking);
-        Type::Unit
+        if !read {
+            self.send_words(asking);
+            return Type::Unit;
+        }
+        let (who, send) = (asking.who, asking.send.clone());
+        let text = self.slot();
+        self.op(Op::Words(Box::new(asking)));
+        self.op(Op::Store(text));
+        let written = self.op(Op::Match {
+            slot: text,
+            pattern: Pat::Variant("Answer".into(), Some(Box::new(Pat::Bind(text)))),
+            fail: 0,
+        });
+        self.op(Op::Load(who));
+        self.op(Op::Load(text));
+        self.act_send(send, true);
+        let end = self.op(Op::Jump(0));
+        self.patch(written);
+        // Without a text it gives why.
+        self.op(Op::Load(who));
+        self.op(Op::Load(text));
+        self.act_send(None, true);
+        self.patch(end);
+        let gives = self.deed("send").map_or(Type::Any, |d| d.gives);
+        Type::Action(Box::new(gives))
+    }
+
+    /// Is this the `say` of Karta, and not something of the program?
+    pub(super) fn is_say(&self, f: &Expr) -> bool {
+        matches!(&f.kind, ExprKind::Name(n) if n == "say"
+            && self.find_var(n).is_none() && self.find_fn(n).is_none())
     }
 
     /// Finds the words and sends them.
@@ -42,18 +71,18 @@ impl Checker<'_> {
         let send = asking.send.clone();
         self.op(Op::Words(Box::new(asking)));
         self.op(Op::Try);
-        self.act_send(send);
+        self.act_send(send, false);
     }
 
     /// Sends the text on the stack to the person under it.
-    pub(super) fn act_send(&mut self, send: Option<(Vec<String>, Vec<Value>)>) {
+    pub(super) fn act_send(&mut self, send: Option<(Vec<String>, Vec<Value>)>, read: bool) {
         let (inputs, more) = send.map_or((None, vec![]), |(names, more)| (Some(names), more));
         for v in more {
             self.op(Op::Const(v));
         }
         self.op(Op::Act {
             action: "send".into(),
-            read: false,
+            read,
             inputs,
         });
     }
