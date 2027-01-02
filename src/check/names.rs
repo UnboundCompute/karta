@@ -6,7 +6,7 @@ use super::fns::does;
 use super::{Checker, Place, action_inputs, event_fields};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::parser::{CHAT, ROLE, reserved, unsupported};
+use crate::parser::{CHAT, ROLE, called, reserved, unsupported};
 use crate::program::Op;
 use crate::value::{Type, Value};
 
@@ -21,7 +21,16 @@ impl Checker<'_> {
     }
 
     pub(super) fn free_name(&mut self, n: &Name) {
-        if reserved(&n.text) {
+        self.no_word(n, reserved(&n.text));
+    }
+
+    /// For what the program calls.
+    pub(super) fn free_to_call(&mut self, n: &Name) {
+        self.no_word(n, called(&n.text));
+    }
+
+    fn no_word(&mut self, n: &Name, taken: bool) {
+        if taken {
             self.wrong(
                 n.span,
                 format!(

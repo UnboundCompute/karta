@@ -32,20 +32,26 @@ pub fn unsupported(word: &str) -> Option<String> {
         .map(|(_, what)| format!("{what} not supported yet"))
 }
 
-/// Words that begin a declaration or a statement, so nothing may be named after them.
+/// Words that always mean something where a value or a line begins, so no variable can have
+/// them as its name.
 pub fn reserved(word: &str) -> bool {
     const WORDS: &[&str] = &[
-        "use", "keep", "model", "agent", "data", "allow", "forbid", "case", "on", "work", "do",
-        "let", "var", "if", "else", "match", "for", "return", "wait", "cancel", "handled",
-        "report", "think", "role", "starts", "receives", "count", "now", "file", "true", "false",
-        "and", "or", "not", "in", "is", "Context", "Some", "None", "all", "part", "parts",
-        "import", "type", "fn", "parallel", "while", "break", "continue", "fail", "try", "except",
-        "action", "event", "mcp", "cleanup", "every", "whenever", "start", "tell",
+        "let", "var", "if", "else", "match", "for", "return", "wait", "cancel", "handled", "think",
+        "true", "false", "and", "or", "not", "in", "is", "Context", "Some", "None", "parallel",
+        "while", "break", "continue", "fail", "try", "except",
     ];
     WORDS.contains(&word)
-        || UNSUPPORTED
-            .iter()
-            .any(|(w, _)| *w == word && word != "from")
+}
+
+/// Words that the language also calls, so what the program calls needs another name.
+pub fn called(word: &str) -> bool {
+    reserved(word) || ["report", "count", "now", "role", "file", "ask", "all"].contains(&word)
+}
+
+/// Words that begin something only if more follows, so a value can have them as its name.
+pub(super) fn soft(word: &str) -> bool {
+    const WORDS: &[&str] = &["work", "do", "start", "tell", "cleanup", "file", "all"];
+    WORDS.contains(&word) || TOP_WORDS.contains(&word) || AGENT_WORDS.contains(&word)
 }
 
 pub const TOP_WORDS: &[&str] = &[

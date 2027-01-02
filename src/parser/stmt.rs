@@ -5,6 +5,7 @@ use super::words::reserved;
 use super::{Failed, MAX_DEPTH, MAX_ERRORS, Parser, Res};
 use crate::ast::*;
 use crate::diag::Diag;
+use crate::lexer::Tok;
 
 impl Parser {
     pub(super) fn block(&mut self) -> Res<Block> {
@@ -29,6 +30,14 @@ impl Parser {
         })
     }
 
+    /// If this word, which can begin a line of its own kind, is a name here, as in `start = 1`.
+    fn is_name(&self, word: &str) -> bool {
+        let next = self.ahead(1);
+        let more = matches!(next.tok, Tok::Word(_) | Tok::Int(_) | Tok::Text(_));
+        matches!(word, "do" | "start" | "tell" | "cleanup")
+            && (next.fresh || !more && !self.ahead_is(1, "{"))
+    }
+
     /// Gives the statement and its depth.
     pub(super) fn stmt(&mut self) -> Res<(Stmt, usize)> {
         let span = self.span();
@@ -41,10 +50,14 @@ impl Parser {
                 depth,
             ))
         };
-        let Some(word) = self.word().map(str::to_string) else {
+        let word = self.word().filter(|w| !self.is_name(w));
+        let Some(word) = word.map(str::to_string) else {
             let e = self.expr()?;
             if matches!(e.kind, ExprKind::Text(_)) {
                 return self.instruct(e, span);
+            }
+            if let Some(op) = self.assigns() {
+                return self.assign(e, op, span);
             }
             let d = e.depth;
             return done(self, StmtKind::Expr(e), d);
@@ -169,7 +182,7 @@ impl Parser {
             }
             _ => {
                 let e = self.expr()?;
-                if self.is_word("later") {
+                if self.is_word("later") && !self.token().fresh {
                     return self.unexpected("the end of this line");
                 }
                 if let Some(op) = self.assigns() {

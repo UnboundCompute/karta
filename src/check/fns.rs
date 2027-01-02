@@ -58,7 +58,7 @@ pub(super) struct Todo<'a> {
 impl<'a> Checker<'a> {
     /// Makes a function known. `owner` is its agent, or the full name of its type.
     pub(super) fn add_fn(&mut self, owner: &str, this: bool, key: &'a str, f: &'a Fun) -> Todo<'a> {
-        self.free_name(&f.name);
+        self.free_to_call(&f.name);
         self.unique(f.params.iter().map(|p| &p.name));
         let mut params = Vec::new();
         if this {

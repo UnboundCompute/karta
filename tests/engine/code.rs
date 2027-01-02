@@ -106,3 +106,23 @@ agent Helper(person: Person) { parts Talk  data Log(line: Text) }
     b.tell("b");
     assert_eq!(b.texts(), ["1", "2"]);
 }
+
+#[test]
+fn words_of_the_language_are_names_where_nothing_else_is_meant() {
+    let top = "type Box { count: Int, if: Text, fn: Int }
+fn twice(count: Int) -> Int { return count * 2 }
+fn tell(start: Text) -> Text { return \"told {start}\" }
+fn max(a: Int, b: Int) -> Int { return 42 }";
+    let lines = "let count = 3
+var start = 1
+start += 1
+var tell = [1]
+tell[0] = 4
+let b = Box(count: count, if: \"x\", fn: 2)
+let end = b.count + b.fn
+send(person, \"{b.if} {start} {twice(count)} {tell.sum} {end} {max(1, 2)}\")
+send(person, \"{[1, 2].map(end => end + 1).sum}\")";
+    assert_eq!(sent("soft_words", top, lines), ["x 2 6 4 5 42", "5"]);
+    let lines = "send(person, tell(\"me\"))";
+    assert_eq!(sent("soft_words_2", top, lines), ["told me"]);
+}

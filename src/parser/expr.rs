@@ -1,6 +1,6 @@
 //! Expressions, with texts and the values inside them.
 
-use super::words::{reserved, unsupported};
+use super::words::{reserved, soft, unsupported};
 use super::{MAX_DEPTH, Parser, Res};
 use crate::ast::{self, *};
 use crate::diag::{Diag, Span};
@@ -101,7 +101,8 @@ impl Parser {
             let fresh = self.token().fresh;
             if self.eat(".") {
                 let n = self.name("the name of a field")?;
-                if n.text == "usd" {
+                let number = matches!(e.kind, ExprKind::Int(_) | ExprKind::Decimal(_));
+                if n.text == "usd" && number {
                     return self.error(Diag::new(n.span, "Money is not supported yet"));
                 }
                 let (s, d) = (e.span.to(n.span), e.depth);
@@ -254,15 +255,10 @@ impl Parser {
                     let span = stmt.span;
                     self.make(ExprKind::If(Box::new(stmt)), span, d)
                 }
-                w if unsupported(w).is_some() && w != "from" => self.unexpected("a value"),
-                w if reserved(w)
-                    && !matches!(
-                        w,
-                        "role" | "now" | "count" | "report" | "Context" | "Some" | "None"
-                    ) =>
-                {
+                w if reserved(w) && !matches!(w, "Context" | "Some" | "None") => {
                     self.unexpected("a value")
                 }
+                w if self.begins(w) => self.unexpected("a value"),
                 _ => {
                     self.next();
                     self.make(ExprKind::Name(w), span, 0)
@@ -270,6 +266,17 @@ impl Parser {
             },
             _ => self.unexpected("a value"),
         }
+    }
+
+    /// If this word is no name of the program, and begins something that gives no value.
+    fn begins(&self, word: &str) -> bool {
+        let next = self.ahead(1);
+        let more = match next.tok {
+            Tok::Word(_) | Tok::Int(_) | Tok::Decimal(_) | Tok::Text(_) => true,
+            _ => self.ahead_is(1, "{"),
+        };
+        let known = soft(word) || unsupported(word).is_some();
+        known && more && !next.fresh && !self.named.contains(word)
     }
 
     fn map(&mut self) -> Res<Expr> {

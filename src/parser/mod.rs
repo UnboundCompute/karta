@@ -21,7 +21,10 @@ mod types;
 mod words;
 
 pub use tool::{CHAT, ROLE};
-pub use words::{TOP_WORDS, reserved, unit_ms, unsupported};
+use words::soft;
+pub use words::{TOP_WORDS, called, reserved, unit_ms, unsupported};
+
+use std::collections::BTreeSet;
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -43,6 +46,7 @@ pub fn parse(text: &str, from: usize) -> (File, Vec<Diag>) {
         discreet: false,
         waits: Vec::new(),
         told: Vec::new(),
+        named: BTreeSet::new(),
         text_len: text.len(),
     };
     let mut file = p.file();
@@ -70,6 +74,8 @@ struct Parser {
     waits: Vec<EventPattern>,
     /// Names of agents, each with an event that some code tells it.
     told: Vec<(String, String)>,
+    /// Words of the language that the program uses as names.
+    named: BTreeSet<String>,
     text_len: usize,
 }
 
@@ -194,6 +200,9 @@ impl Parser {
             Some(w) => {
                 let text = w.to_string();
                 self.next();
+                if soft(&text) || unsupported(&text).is_some() {
+                    self.named.insert(text.clone());
+                }
                 Ok(Name { text, span })
             }
             None => self.unexpected(wanted),

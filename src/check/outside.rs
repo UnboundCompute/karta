@@ -38,10 +38,7 @@ impl Checker<'_> {
         self.unique(names.iter().map(|(n, _)| n));
         names
             .iter()
-            .map(|(n, t)| {
-                self.free_name(n);
-                (n.text.clone(), self.type_of(t))
-            })
+            .map(|(n, t)| (n.text.clone(), self.type_of(t)))
             .collect()
     }
 

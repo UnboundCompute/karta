@@ -267,7 +267,7 @@ impl<'a> Checker<'a> {
             .chain(file.types.iter().map(|t| t.name.text.as_str()))
             .collect();
         for n in &names {
-            self.free_name(n);
+            self.free_to_call(n);
             if self.used.contains(&n.text) {
                 self.wrong(n.span, format!("`{}` is already in use", n.text));
             }

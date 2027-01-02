@@ -32,7 +32,7 @@ impl Parser {
                 })
             } else {
                 let e = self.expr()?;
-                if self.is_word("later") {
+                if self.is_word("later") && !self.token().fresh {
                     return self.unexpected("the end of this line");
                 }
                 ArmBody::Expr(e)

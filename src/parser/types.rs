@@ -45,7 +45,7 @@ impl Parser {
     /// `a: Int, b: Text = "x"`, up to `end`. A new line can stand for the comma.
     fn fields(&mut self, end: &str) -> Res<Vec<Field>> {
         let mut fields = Vec::new();
-        while !self.is(end) && !self.is_word("fn") {
+        while !self.is(end) && !(self.is_word("fn") && !self.ahead_is(1, ":")) {
             let name = self.name("a name")?;
             if !self.is(":") {
                 return self.error(

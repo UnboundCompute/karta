@@ -25,7 +25,7 @@ impl<'a> Checker<'a> {
         {
             self.unique(all.iter().map(|(n, _)| n));
             for (n, _) in all {
-                self.free_name(n);
+                self.free_to_call(n);
                 if matches!(n.text.as_str(), "Some" | "None" | "Context") {
                     self.wrong(n.span, format!("`{}` already has a meaning", n.text));
                 }
@@ -119,9 +119,6 @@ impl<'a> Checker<'a> {
             };
             for fields in all {
                 self.unique(fields.iter().map(|f| &f.name));
-                for f in fields {
-                    self.free_name(&f.name);
-                }
                 let params = self.params(fields);
                 self.defaults(&params);
             }
