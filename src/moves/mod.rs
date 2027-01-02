@@ -45,7 +45,10 @@ pub struct Move {
 pub enum Place {
     Anywhere,
     /// While a case of this name is the one in use, and if there is a step, while it is there.
-    In { case: String, step: Option<String> },
+    In {
+        case: String,
+        step: Option<String>,
+    },
 }
 
 /// What a move does.
@@ -179,7 +182,8 @@ impl Move {
         let (inputs, loose) = match self.run {
             Run::Answer => {
                 // The form depends on the question, so code checks it and not the service.
-                let value = json!({ "description": "the answer, in the form that the question has" });
+                let value =
+                    json!({ "description": "the answer, in the form that the question has" });
                 let unclear = json!({ "type": "string", "description": "only without `value`" });
                 let fields = [("question", number), ("value", value), ("unclear", unclear)];
                 let mut all = object(fields);

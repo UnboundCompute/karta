@@ -1,8 +1,8 @@
 //! A chat service, an AI model and a clock that do what a test tells them to.
 
 use karta::adapters::{
-    Chat, Clock, Incoming, Letter, Model, ModelRequest, ModelResult, Part, SendRequest, SendResult,
-    Thought, Usage,
+    Call, Calls, Chat, Clock, Incoming, Letter, Model, ModelRequest, ModelResult, Part,
+    SendRequest, SendResult, Thought, Usage,
 };
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -132,6 +132,21 @@ pub enum Script {
     Say(ModelResult),
     /// Hangs until `FakeModel::release`, then answers.
     Hang(ModelResult),
+}
+
+/// A text and the tools that the model calls with it, in this order.
+pub fn moves(text: &str, all: &[(&str, serde_json::Value)]) -> Script {
+    let calls = all.iter().enumerate().map(|(i, (name, input))| Call {
+        id: format!("t{i}"),
+        name: (*name).into(),
+        input: input.clone(),
+    });
+    Script::Say(ModelResult::Calls(Calls {
+        service: "test".into(),
+        raw: serde_json::Value::Null,
+        text: text.into(),
+        calls: calls.collect(),
+    }))
 }
 
 #[derive(Default)]

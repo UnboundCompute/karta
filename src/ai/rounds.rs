@@ -73,9 +73,7 @@ impl Desk<'_> {
                 "SELECT t.request, t.event, c.tool, c.input FROM karta_calls c
                  JOIN karta_thinks t ON t.id = c.think WHERE c.id = ?1",
             )?
-            .query_row([c.id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?;
+            .query_row([c.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         let question = Question::read(&request)?;
         let act = question.act(&tool).cloned();
         let message = event.map(|e| self.message(e, c.agent)).transpose()?;
@@ -130,8 +128,11 @@ impl Desk<'_> {
         let mut question = Question::read(&request)?;
         let mut done = self.results(think)?;
         let was_refused = done.iter().any(|d| d.is_move && d.failed);
-        // To look at one case after the other leads nowhere either.
-        let is_stuck = was_refused || done.iter().all(|d| d.is_move && !d.is_quiet);
+        // To look at one case after the other leads nowhere either, nor does a tool that is not
+        // there.
+        let leads_nowhere = |d: &Done| d.failed || (d.is_move && !d.is_quiet);
+        let is_stuck =
+            was_refused || (!question.moves.is_empty() && done.iter().all(leads_nowhere));
         let refused = if is_stuck { refused + 1 } else { 0 };
         let message = match (question.moves.is_empty(), event) {
             (false, Some(event)) => self.message(event, agent)?,
@@ -177,7 +178,9 @@ impl Desk<'_> {
         }
         let most = self.settings.limits(&self.kind_of(agent)?).ai_tries;
         if refused >= i64::from(most) {
-            let why = format!("The AI got nowhere {refused} times in a row, with moves that were refused or changed nothing");
+            let why = format!(
+                "The AI got nowhere {refused} times in a row, with moves that were refused or changed nothing"
+            );
             // Nobody else can tell if no work waits.
             if work.is_none() {
                 self.report(agent, &why)?;
@@ -236,7 +239,10 @@ impl Desk<'_> {
                 "UPDATE karta_events SET stage = 'cases', step = ?2, outcome = NULL WHERE seq = ?1",
             )?
             .execute(params![event, u16::MAX])?;
-        self.log(who.agent, "An AI call failed, so the message is read without one")?;
+        self.log(
+            who.agent,
+            "An AI call failed, so the message is read without one",
+        )?;
         Ok(true)
     }
 

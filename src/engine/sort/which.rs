@@ -10,12 +10,7 @@ use crate::turn::{Frame, Turn, Who};
 use crate::work::{Asked, Desk};
 
 impl Engine {
-    pub(super) fn ask_which(
-        &self,
-        e: &Event,
-        text: &str,
-        asked: &[&Asked],
-    ) -> Res<()> {
+    pub(super) fn ask_which(&self, e: &Event, text: &str, asked: &[&Asked]) -> Res<()> {
         // The next message is read with the chat of this agent.
         let own = asked.iter().find(|q| Some(q.agent) == e.agent);
         let Some(q) = own.or(asked.first()) else {

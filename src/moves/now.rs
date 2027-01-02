@@ -30,7 +30,12 @@ impl Desk<'_> {
             text.push_str(&self.about_flow(m, flow, i == 0, &first)?);
         }
         for q in &open {
-            private::hand_on(self.tx, q.work, keeper, &format!("{}\n{}", q.purpose, q.text))?;
+            private::hand_on(
+                self.tx,
+                q.work,
+                keeper,
+                &format!("{}\n{}", q.purpose, q.text),
+            )?;
             text.push_str(&self.about_question(m, q)?);
         }
         if self.quotes_ended(&m.payload, &m.person)? {

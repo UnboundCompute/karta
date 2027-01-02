@@ -165,7 +165,12 @@ impl Desk<'_> {
         })
     }
 
-    fn started(&self, m: &Message, outer: Option<i64>, case: &str) -> Result<Option<i64>, EngineError> {
+    fn started(
+        &self,
+        m: &Message,
+        outer: Option<i64>,
+        case: &str,
+    ) -> Result<Option<i64>, EngineError> {
         Ok(self
             .tx
             .prepare_cached(

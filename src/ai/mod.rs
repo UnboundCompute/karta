@@ -16,11 +16,11 @@ mod when;
 
 pub use arrived::{MOST_BYTES, arrived, decoded, drop_unused, keep_all, used, without_files};
 pub(crate) use calls::rounds;
-pub(crate) use rounds::{Chosen, next_move};
 pub use chat::{History, heard, history, said};
 pub use files::{FileRef, attached, keep, read_bytes, read_file};
 pub use give::{give, number};
 pub use question::{Piece, Question};
+pub(crate) use rounds::{Chosen, next_move};
 pub use served::{Served, inputs};
 pub use shape::{Shape, object};
 pub use store::{Asker, NOTHING, SCHEMA, spent};

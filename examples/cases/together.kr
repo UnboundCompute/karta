@@ -1,0 +1,29 @@
+// One AI call reads a message and answers open questions, starts cases, uses tools or just
+// talks, several of them at once. Try: karta run together.kr --web --people ana,bo
+// and write "I want to send a cup back and book a tasting. When are you open?"
+model Main = claude("claude-opus-5-6")
+
+agent Shop(customer: Person) uses model Main {
+  role "You answer for a small tea shop. Be short and friendly."
+  data Return(order: Int, by: Person) writer Shop
+  data Tasting(day: Text, by: Person) writer Shop
+
+  tool hours() -> Text "When the shop is open." { return "Every day from 9 to 5" }
+
+  // Each start is a case of its own. Both can be open, and each question is answered by itself,
+  // today or days later.
+  case "they want to send something back" {
+    remember 30.days
+    step order = ask<Int>(customer, "Which order number is it?", exact: true)
+    step save { Return.add(order, customer) send(customer, "Order {order} can come back.") }
+
+    // Only while this case is the one in use.
+    case "they ask how long it takes" { send(customer, "Two days after it has arrived.") }
+  }
+  case "they want to book a tasting" {
+    remember 7.days
+    step day = ask<Text>(customer, "On which day?", exact: true)
+    step save { Tasting.add(day, customer) send(customer, "See you on {day}.") }
+  }
+  reply tools [hours]
+}

@@ -134,9 +134,7 @@ impl Engine {
         };
         let named = self.write("a quoted question", |desk| {
             let open = desk.open_questions(&e.sender)?;
-            Ok::<_, crate::store::EngineError>(
-                desk.quoted(&e.payload, &e.sender, &open)?.cloned(),
-            )
+            Ok::<_, crate::store::EngineError>(desk.quoted(&e.payload, &e.sender, &open)?.cloned())
         })?;
         Ok(e.target.is_none() && named.is_some_and(|q| q.read_plain(text).is_some()))
     }

@@ -1,6 +1,8 @@
 //! A question whose answer is a saved record.
 
-use crate::common::fakes::said;
+use serde_json::json;
+
+use crate::common::fakes::{moves, said};
 use crate::common::*;
 use crate::last;
 
@@ -56,8 +58,10 @@ fn a_typed_id_is_an_answer_without_an_ai() {
 fn the_ai_chooses_from_the_records_that_the_person_may_see() {
     let b = Bench::new("asked_list", &program(""));
     orders(&b);
-    b.model
-        .say(&[r#"{"answer":{"q1":{"kind":"answer","value":1}}}"#]);
+    b.model.plan([moves(
+        "",
+        &[("answer", json!({ "question": 1, "value": 1 }))],
+    )]);
     b.tell("the tea");
     assert_eq!(last(&b), "refund buy tea");
     let asked = b.model.asked().pop().expect("one question");

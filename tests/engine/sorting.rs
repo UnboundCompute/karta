@@ -1,13 +1,21 @@
 //! Which question, case or `on` a message goes to, and the times of open cases.
 
-use crate::common::fakes::said;
+use serde_json::{Value as Json, json};
+
+use crate::common::fakes::{moves, said};
 use crate::common::*;
 
-/// The newest answers of the AI are for this message only.
-fn answer(b: &Bench, message: &str, answers: &[&str]) {
-    b.model.say(answers);
+/// The AI makes these moves for this message.
+fn tell(b: &Bench, message: &str, all: &[(&str, Json)]) {
+    b.model.plan([moves("", all)]);
     b.tell(message);
 }
+
+fn value(question: i64, value: Json) -> (&'static str, Json) {
+    ("answer", json!({ "question": question, "value": value }))
+}
+
+const BOOK: &str = "start_they_want_to_book";
 
 fn states(b: &Bench) -> Vec<String> {
     b.rows("SELECT name || ': ' || state FROM karta_flows ORDER BY id")
@@ -27,23 +35,18 @@ fn two_questions() -> String {
     )
 }
 
-const YES_TO_BOTH: &str = r#"{"answer":{"q1":{"kind":"answer","value":true},
-    "q2":{"kind":"other_topic"},"belongs":{"kind":"nowhere"}}}"#;
-const THE_OVEN: &str = r#"{"answer":{"q1":{"kind":"other_topic"},
-    "q2":{"kind":"answer","value":true},"belongs":{"kind":"nowhere"}}}"#;
-
 #[test]
 fn a_bare_yes_is_never_put_to_one_of_two_questions() {
     let b = Bench::new("bare_yes", &two_questions());
     b.tell("oven");
     b.tell("door");
-    // Even if the AI guesses.
-    answer(&b, "yes", &[YES_TO_BOTH]);
+    b.tell("yes");
+    assert!(b.model.asked().is_empty());
     let texts = b.texts();
     assert_eq!(texts.len(), 3);
     assert!(texts[2].contains("Is the oven off?") && texts[2].contains("Is the door shut?"));
     assert_eq!(states(&b), ["exact \"oven\": open", "exact \"door\": open"]);
-    answer(&b, "the oven, I mean", &[THE_OVEN]);
+    tell(&b, "the oven, I mean", &[value(1, json!(true))]);
     assert_eq!(b.texts()[3], "oven true");
     assert_eq!(states(&b), ["exact \"oven\": done", "exact \"door\": open"]);
 }
@@ -74,24 +77,29 @@ fn with_nothing_to_sort_no_ai_is_asked() {
 #[test]
 fn a_case_by_its_meaning_and_one_inside_it() {
     let mut b = Bench::new("meanings", &booking());
-    answer(&b, "a table please", &[r#"{"answer":{"belongs":"c1"}}"#]);
+    tell(&b, "a table please", &[(BOOK, json!({}))]);
     assert_eq!(b.texts(), ["Which day?"]);
     // Nobody who is not meant by the `for` sees that case, not even the AI.
-    let asked = said(&b.model.asked()[0]).join("\n");
-    assert!(!asked.contains("only for the staff"), "{asked}");
+    let asked = b.model.asked().remove(0);
+    let names: Vec<_> = asked.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["answer", "open", BOOK]);
+    let words = said(&asked).join("\n");
+    assert!(!words.contains("only for the staff"), "{words}");
     b.restart_after_a_crash(&booking());
-    let price = r#"{"answer":{"q1":{"kind":"other_topic"},"belongs":"c2"}}"#;
-    answer(&b, "what does it cost", &[price]);
+    let price = ("start_they_ask_for_the_price", json!({}));
+    tell(&b, "what does it cost", &[price]);
     assert_eq!(b.texts()[1], "Ten");
-    let friday = r#"{"answer":{"q1":{"kind":"answer","value":"Friday"},"belongs":"nowhere"}}"#;
-    answer(&b, "Friday", &[friday]);
+    tell(&b, "Friday", &[value(1, json!("Friday"))]);
     assert_eq!(b.texts()[2], "Booked for Friday");
 }
 
 #[test]
 fn what_was_not_offered_cannot_be_chosen() {
     let b = Bench::new("not_offered", &booking());
-    answer(&b, "hm", &[r#"{"answer":{"belongs":"c9"}}"#; 4]);
+    let staff = || moves("", &[("start_only_for_the_staff", json!({}))]);
+    b.model.plan([staff(), staff(), staff(), staff()]);
+    b.tell("hm");
+    assert_eq!(b.model.asked().len(), 4);
     assert_eq!(b.texts(), ["nowhere"]);
     assert!(states(&b).is_empty());
 }
@@ -100,7 +108,7 @@ fn what_was_not_offered_cannot_be_chosen() {
 fn an_open_case_reminds_and_closes_in_time() {
     const DAY: i64 = 86_400_000;
     let b = Bench::new("closing", &booking());
-    answer(&b, "a table please", &[r#"{"answer":{"belongs":"c1"}}"#]);
+    tell(&b, "a table please", &[(BOOK, json!({}))]);
     b.model.say(&["Still there?"]);
     b.advance(DAY);
     b.idle();
@@ -122,9 +130,7 @@ fn a_case_ends_with_the_one_around_it() {
     let b = Bench::new("around", &program);
     b.tell("out");
     b.tell("in");
-    let three = r#"{"answer":{"q1":{"kind":"other_topic"},"q2":{"kind":"answer","value":3},
-        "belongs":{"kind":"nowhere"}}}"#;
-    answer(&b, "3", &[three]);
+    tell(&b, "3", &[value(1, json!(3))]);
     let all = [
         "exact \"out\": reverted",
         "exact \"out\" > exact \"in\": cancelled",

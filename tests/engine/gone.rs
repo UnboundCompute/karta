@@ -1,8 +1,9 @@
 //! Results that come back for work that is gone by then. The engine and everybody else go on.
 
 use karta::adapters::ModelResult;
+use serde_json::json;
 
-use crate::common::fakes::{Fate, Script};
+use crate::common::fakes::{Fate, Script, moves};
 use crate::common::*;
 
 /// Says `go` while the AI or the chat is slow, then `end`, and lets the result in at last.
@@ -91,9 +92,10 @@ fn a_call_that_names_a_forgotten_person_goes_on_for_the_others() {
         );
     let b = Bench::new("gone-named", &text);
     b.tell("in");
-    let tea = r#"{"answer":{"belongs":"c1"}}"#;
-    b.model
-        .plan([Script::Hang(ModelResult::Answer(tea.into()))]);
+    let Script::Say(tea) = moves("", &[("start_they_want_tea", json!({}))]) else {
+        unreachable!("it is said at once")
+    };
+    b.model.plan([Script::Hang(tea)]);
     b.say_as("bob", "ann wants tea and so do I");
     until("asked", || !b.model.asked().is_empty());
     b.say_as("cy", "wipe");

@@ -5,7 +5,10 @@ use karta::adapters::ModelResult;
 use crate::common::fakes::Script;
 use crate::common::*;
 
-const JUNK: [&str; 4] = ["junk"; 4];
+/// The AI gives no answer at all.
+fn nothing(b: &Bench) {
+    b.model.plan([Script::Say(ModelResult::Refused)]);
+}
 
 fn asks() -> String {
     agent(
@@ -31,10 +34,10 @@ const WHICH: &str = "Which of these do you mean?\n1. B?\n2. A?";
 fn a_plain_answer_is_not_lost_with_the_call() {
     let b = Bench::new("unsorted-plain", &asks());
     b.tell("c");
-    b.model.say(&JUNK);
+    nothing(&b);
     b.tell("no");
     assert_eq!(b.texts(), ["C?", "C was false"]);
-    assert_eq!(b.model.asked().len(), 4);
+    assert_eq!(b.model.asked().len(), 1);
     assert!(b.logs().iter().any(|l| l.contains("An AI call")));
 }
 
@@ -43,12 +46,12 @@ fn two_questions_get_the_numbered_list() {
     let mut b = Bench::new("unsorted-two", &asks());
     b.tell("a");
     b.tell("b");
-    b.model.say(&JUNK);
     b.tell("4");
     b.restart_after_a_crash(&asks());
-    b.model.say(&JUNK);
     b.tell("2");
     assert_eq!(b.texts(), ["A?", "B?", WHICH, "A was 4"]);
+    // A bare number fits both, so there is nothing that the AI could tell.
+    assert!(b.model.asked().is_empty());
 }
 
 #[test]
@@ -63,18 +66,4 @@ fn what_was_asked_during_the_call_does_not_take_the_message() {
     b.model.release();
     b.idle();
     assert_eq!(b.texts(), ["A?", "B?", "A was 4"]);
-}
-
-#[test]
-fn a_number_picks_from_the_list_also_with_a_model() {
-    let b = Bench::new("unsorted-pick", &asks());
-    b.tell("a");
-    b.tell("b");
-    let one = r#"{"answer":{"q1":{"kind":"answer","value":4},"q2":{"kind":"other_topic"},
-        "belongs":{"kind":"nowhere"}}}"#;
-    b.model.say(&[one]);
-    b.tell("4");
-    b.tell("2");
-    assert_eq!(b.texts(), ["A?", "B?", WHICH, "A was 4"]);
-    assert_eq!(b.model.asked().len(), 1);
 }

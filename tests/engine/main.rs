@@ -14,6 +14,7 @@ mod hiding;
 mod joined;
 mod limits;
 mod long;
+mod looped;
 mod lost;
 mod names;
 mod outside;

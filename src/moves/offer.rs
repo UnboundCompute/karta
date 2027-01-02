@@ -60,7 +60,14 @@ enum May {
 impl Desk<'_> {
     /// The message of an event as this agent sees it.
     pub(crate) fn message(&self, event: i64, agent: i64) -> Res<Option<Message>> {
-        type Row = (String, String, Option<String>, Option<String>, Option<i64>, bool);
+        type Row = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            bool,
+        );
         let row: Option<Row> = self
             .tx
             .prepare_cached(
@@ -135,7 +142,9 @@ impl Desk<'_> {
                     Some(Act::Answer)
                 }
                 Run::Open if may != May::Answer && !m.is_told && has_cases => Some(Act::Open),
-                Run::Start(case) if may != May::Answer && m.is_own => self.way_to(m, case, &flows)?,
+                Run::Start(case) if may != May::Answer && m.is_own => {
+                    self.way_to(m, case, &flows)?
+                }
                 Run::Tool(_) if may != May::Answer => is_here(&one, &flows).map(Act::Tool),
                 _ => None,
             };
@@ -155,7 +164,11 @@ impl Desk<'_> {
         }
         let open = self.questions_for(m)?;
         let quoted = self.quoted(&m.payload, &m.person, &open)?;
-        Ok(if quoted.is_some() { May::Answer } else { May::All })
+        Ok(if quoted.is_some() {
+            May::Answer
+        } else {
+            May::All
+        })
     }
 
     /// How the case of this name can start now, if it can. A case inside another one
