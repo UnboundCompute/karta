@@ -95,6 +95,9 @@ pub fn compile_with(
     compile_from(source, &Project::at(folder), settings)
 }
 
+/// What walking a program takes in bytes, for the deepest that the parser lets through.
+pub const STACK: usize = 64 << 20;
+
 pub fn compile_from(
     source: &Source,
     project: &Project,
@@ -104,7 +107,7 @@ pub fn compile_from(
     // stack of its own makes it safe from every caller, also from a small thread.
     std::thread::scope(|s| {
         std::thread::Builder::new()
-            .stack_size(64 << 20)
+            .stack_size(STACK)
             .spawn_scoped(s, || compile_here(source, project, settings))
             .map_err(|e| vec![Diag::new(Span::new(0, 0), format!("Out of memory: {e}"))])?
             .join()

@@ -151,3 +151,52 @@ fn a_case_in_a_case_stands_under_it() {
         "{drawn}"
     );
 }
+
+#[test]
+fn a_value_that_is_chosen_is_drawn_as_its_branches() {
+    let source = Source {
+        name: "s.kr".into(),
+        text: r#"use chat { Message, send }
+type Part = One | Set(parts: List<Part>)
+data Sale { what: Text, parts: Part = One }
+agent Shop(customer: Person) {
+  starts and receives Message(m) if m.from == customer
+  case exact "back" {
+    step sale = if message.text == "a" { ask<Sale>(customer, "Which?", exact: true) } else { fail "no" }
+  }
+  on Message(m) {
+    let n = if m.text == "a" { send(customer, "first") 1 } else if m.text == "b" { 5 } else { 2 }
+    let quiet = if n > 1 { "x" } else { "y" }
+    match n {
+      1 => return
+      _ => if n > 2 { send(customer, quiet) }
+    }
+  }
+}"#
+        .into(),
+    };
+    let drawn = draw(&source, &Project::at(Path::new(".")));
+    let wanted = r#"
+  ├─ case exact "back"  [6]
+  │  └─ step sale =
+  │     ├─ if message.text == "a"
+  │     │  └─ ask<Sale>(customer, "Which?", exact: true)
+  │     └─ else
+  │        └─ fail "no"
+  └─ on Message(m)  [9]
+     ├─ let n =
+     │  ├─ if m.text == "a"
+     │  │  └─ send(customer, "first")
+     │  ├─ else if m.text == "b"
+     │  │  └─ 5
+     │  └─ else
+     │     └─ 2
+     └─ match n
+        ├─ 1
+        │  └─ return
+        └─ _
+           └─ if n > 2
+              └─ send(customer, quiet)
+"#;
+    assert!(drawn.contains(wanted), "{drawn}");
+}

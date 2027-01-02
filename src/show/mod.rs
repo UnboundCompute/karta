@@ -2,6 +2,7 @@
 //!
 //! It is drawn from the parsed files, because they still have the words of the writer.
 
+mod chosen;
 mod flow;
 
 use std::fmt::Write;
@@ -19,7 +20,7 @@ pub fn draw(source: &Source, project: &Project) -> String {
     // The same stack as for checking, as it walks the same tree.
     std::thread::scope(|s| {
         let work = || clean(&all(&import::load(source, project)));
-        let thread = std::thread::Builder::new().stack_size(16 << 20);
+        let thread = std::thread::Builder::new().stack_size(crate::check::STACK);
         match thread.spawn_scoped(s, work).map(|t| t.join()) {
             Ok(Ok(text)) => text,
             Ok(Err(panic)) => std::panic::resume_unwind(panic),
