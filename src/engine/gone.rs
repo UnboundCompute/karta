@@ -61,6 +61,28 @@ impl Engine {
         }
     }
 
+    /// A result came for a call or an action whose row is gone. Mostly nobody waits for it any
+    /// more. If work still does, it would wait for ever.
+    pub(super) fn nobody_waits(&self, piece: Piece) -> Res<()> {
+        let (id, work, event) = match piece {
+            Piece::Think(id) => (id, "think", "think"),
+            Piece::Action(id) => (id, "action", "NULL"),
+            _ => return Ok(()),
+        };
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM karta_work WHERE {work} = ?1 AND state IN {ACTIVE})
+                 OR EXISTS (SELECT 1 FROM karta_events WHERE {event} = ?1 AND stage <> 'done')"
+        );
+        match self
+            .conn
+            .prepare_cached(&sql)?
+            .query_row([id], |r| r.get(0))?
+        {
+            true => self.end_piece(piece),
+            false => Ok(()),
+        }
+    }
+
     /// When to try again what failed in such a round.
     pub(super) fn after_a_while(&self) -> i64 {
         self.now().saturating_add(HOUR)
@@ -147,7 +169,16 @@ impl Engine {
                         let unknown = Value::variant("Unknown", None);
                         desk.end_action(id, "unknown", Some(unknown), WHY)
                     }
-                    _ => Ok(()),
+                    Some(_) => Ok(()),
+                    None => {
+                        let waits = format!(
+                            "SELECT id FROM karta_work WHERE action = ?1 AND state IN {ACTIVE}"
+                        );
+                        for work in ids(desk, &waits, id)? {
+                            self.end_work(desk, work)?;
+                        }
+                        Ok(())
+                    }
                 }
             }
             Piece::Undo(_) => end_bare(desk, piece).map(|_| ()),
@@ -205,7 +236,7 @@ fn report(desk: &Desk, piece: Piece) -> Res<()> {
         ),
         Piece::Undo(id) => (
             named("SELECT agent, action FROM karta_actions WHERE id = ?1", id)?,
-            "The undo of",
+            "The undo of the action",
         ),
         Piece::Flow(id) => (
             named("SELECT agent, name FROM karta_flows WHERE id = ?1", id)?,

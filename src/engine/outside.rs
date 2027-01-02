@@ -124,7 +124,10 @@ impl Engine {
         if id < 0 {
             return self.or_end(self.finish_undo(-id, attempt, result), Piece::Undo(-id));
         }
-        self.or_end(self.finish_send(id, attempt, result), Piece::Action(id))
+        match self.finish_send(id, attempt, result) {
+            Ok(false) => self.nobody_waits(Piece::Action(id)),
+            done => self.or_end(done.map(|_| ()), Piece::Action(id)),
+        }
     }
 
     /// The result of an action was lost. Only the writer knows if it may run again.

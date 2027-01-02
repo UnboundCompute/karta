@@ -197,7 +197,8 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn finish_send(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
+    /// Says if the action is still there.
+    pub(super) fn finish_send(&self, id: i64, attempt: i64, result: Ran) -> Res<bool> {
         self.write("the result of a send", |desk| {
             let found: Option<(i64, String, i64, Option<i64>)> = desk
                 .tx
@@ -209,7 +210,7 @@ impl Engine {
                 .optional()?;
             // Deleted while it was out, with the person whom it was for.
             let Some((agent, state, attempts, by)) = found else {
-                return Ok(());
+                return Ok(false);
             };
             let open = matches!(&*state, "sending" | "recovering");
             match result {
@@ -239,7 +240,8 @@ impl Engine {
                     self.lose(desk, id, desk.now + backoff(attempt), &why)
                 }
                 _ => Ok(()),
-            }
+            }?;
+            Ok(true)
         })
     }
 }
