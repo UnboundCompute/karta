@@ -102,6 +102,24 @@ fn built_command(args: &[&str], built: files::Built) -> Result<(), String> {
     run(options, built.load()?)
 }
 
+/// The details of a case may stand on lines of their own, where no comma is needed.
+fn in_one_line(text: &str) -> String {
+    let mut all = String::new();
+    let mut in_brackets = false;
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        in_brackets &= !line.starts_with(')');
+        if in_brackets && !all.ends_with(['(', ',']) {
+            all.push(',');
+        }
+        if !all.is_empty() && !all.ends_with('(') && !line.starts_with(')') {
+            all.push(' ');
+        }
+        all.push_str(line);
+        in_brackets |= line.ends_with('(');
+    }
+    all
+}
+
 fn check_file(path: &Path) -> Result<(), String> {
     let (program, _) = files::load(path)?;
     println!("{} is correct.", path.display());
@@ -109,8 +127,8 @@ fn check_file(path: &Path) -> Result<(), String> {
         println!("It has no agent, so it cannot run by itself.");
     }
     let first = |text: &str| {
-        let line = text.lines().next().unwrap_or("").trim_end();
-        clean(line.strip_suffix('{').unwrap_or(line).trim_end())
+        let line = in_one_line(text);
+        clean(line.strip_suffix('{').unwrap_or(&line).trim_end())
     };
     if !program.forbids.is_empty() {
         println!("\nFor the whole program");

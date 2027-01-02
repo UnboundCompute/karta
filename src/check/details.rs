@@ -192,6 +192,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The same for what `reply` gives to the AI.
+    pub(super) fn free_reply<'n>(
+        &mut self,
+        tools: impl Iterator<Item = &'n Name>,
+        ons: &[program::On],
+    ) {
+        let reply = ons.iter().filter(|on| on.reply);
+        let asks = reply.flat_map(|on| &on.code.ops).filter_map(|op| match op {
+            Op::Ask(ask) => Some(&ask.tools),
+            _ => None,
+        });
+        let named: Vec<&String> = asks.flatten().collect();
+        for n in tools.filter(|n| named.contains(&&n.text)) {
+            self.free_move(n);
+        }
+    }
+
     /// The same for the tools named in `tools [...]` at a place where the AI has such moves.
     pub(super) fn free_moves(&mut self, tools: &Expr) {
         let ExprKind::List(items) = &tools.kind else {

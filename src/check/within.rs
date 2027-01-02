@@ -97,7 +97,8 @@ impl<'a> Checker<'a> {
             let reads = |op: &Op| match op {
                 Op::Load(s) | Op::Part(s, _) | Op::Item(s) => s == slot,
                 Op::Match { slot: s, .. } | Op::Next { list: s, .. } => s == slot,
-                Op::Parallel { captured, .. } => captured.iter().any(|(s, _)| s == slot),
+                Op::WaitEvent { cond: Some((_, captured)), .. }
+                | Op::Parallel { captured, .. } => captured.iter().any(|(s, _)| s == slot),
                 _ => false,
             };
             if self.code.ops.iter().any(reads) && !needs.contains(name) {

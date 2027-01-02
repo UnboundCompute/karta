@@ -1,0 +1,43 @@
+// What the AI fills in to begin a case, and tools that are open only while they are of use.
+// `karta show details.kr` prints all that the AI can do, and when.
+model Main = claude("claude-opus-5-6")
+
+data Order { customer: Person, item: Text, price: Decimal }
+
+type Finding {
+  cause: Text "what went wrong, in one sentence"
+  by_us: Bool "true if it broke before it reached them"
+}
+
+agent Shop(customer: Person) uses model Main {
+  role "You help the customers of a shop for kitchen things. Be short."
+
+  // The case cannot begin without `order`. Without `reason` it can.
+  case "they want their money back" for customer (
+    order: Order
+    reason: Text? "only if they said why"
+  ) {
+    unique order
+
+    // Is there only in this case, and knows its order.
+    tool past_price() -> Text "what they paid for this order" { return "{order.price}" }
+
+    step finding: Finding = "find out what is wrong with {order.item}" tools [deliveries]
+    step agreed = finding.by_us or ask<Bool>(Config.owner, "Pay back {order.item}? Their reason: {reason.or("none given")}")
+
+    // Is open once `finding` has a value, because it reads that.
+    tool why() -> Text "what was found out about this order" { return finding.cause }
+
+    step tell {
+      if agreed { say(customer, "they get their money back", order) } else { say(customer, "the shop says no", order) }
+    }
+
+    case "they only want to swap it" (size: Int "the new size") {
+      step swap = ask<Bool>(Config.owner, "Swap {order.item} for size {size}?")
+    }
+  }
+
+  tool orders() -> List<Order> "the orders of this customer" { return Order.where(o => o.customer == customer) }
+  tool deliveries() -> Text "how their parcels have travelled" { return "All parcels have arrived" }
+  reply tools [orders]
+}

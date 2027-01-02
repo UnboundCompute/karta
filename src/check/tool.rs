@@ -44,7 +44,7 @@ impl<'a> Checker<'a> {
     /// What the AI must write to give this type.
     pub(super) fn shape(&mut self, ty: &Type, span: Span) -> Shape {
         match Shape::of(ty, &self.data) {
-            Ok(shape) => shape,
+            Ok(shape) => shape.with_notes(ty, &self.texts),
             Err(Type::Any) => Shape::Text,
             Err(Type::Own(name)) => {
                 let text = format!(

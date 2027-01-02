@@ -67,8 +67,14 @@ impl Desk<'_> {
         }
         let is_there = |name: &str| fields.get(name).is_some_and(|v| !v.is_null());
         missing(plan, is_there)?;
+        // An AI may leave out what is optional.
+        let all = plan.details.iter().map(|d| {
+            let v = fields.get(&d.name).cloned().unwrap_or(Json::Null);
+            (d.name.clone(), v)
+        });
+        let input = Json::Object(all.collect());
         let shape = Shape::of_details(&plan.details, program);
-        match shape.read(input, "input", &self.zone()) {
+        match shape.read(&input, "input", &self.zone()) {
             Ok(Value::Record(all)) => Ok(all),
             Ok(_) => Ok(Vec::new()),
             Err(why) => Err(format!("The details are wrong. {why}")),

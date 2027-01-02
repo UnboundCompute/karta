@@ -13,7 +13,7 @@ pub(super) fn all(program: &Program, agent: &AgentDef) -> Vec<Move> {
         agent,
         all: Vec::new(),
     };
-    for on in agent.ons.iter().filter(|on| on.name == "reply") {
+    for on in agent.ons.iter().filter(|on| on.reply) {
         for name in asked(program, &on.code).into_iter().map(|(_, n)| n) {
             found.add(name, Open::Always);
         }

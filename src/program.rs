@@ -219,6 +219,9 @@ pub struct On {
     /// older versions, whose work goes on by the rule that it began with.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// It is the `reply` of the agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
