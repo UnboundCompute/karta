@@ -243,12 +243,14 @@ impl Desk<'_> {
             .query_row([action], |r| r.get(0))?)
     }
 
+    /// Nothing if the message was deleted.
     pub(crate) fn sent_inputs(&self, action: i64) -> Res<Vec<(String, Value)>> {
-        let saved: String = self
+        let saved: Option<String> = self
             .tx
             .prepare_cached("SELECT inputs FROM karta_actions WHERE id = ?1")?
-            .query_row([action], |r| r.get(0))?;
-        unjson(&saved)
+            .query_row([action], |r| r.get(0))
+            .optional()?;
+        saved.map_or(Ok(Vec::new()), |s| unjson(&s))
     }
 
     pub fn mark_flow(&self, id: i64, state: &str, step: &str, error: Option<&str>) -> Res<()> {

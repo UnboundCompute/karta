@@ -168,7 +168,12 @@ impl Engine {
             event: None,
             turn: next_turn(desk.tx)?,
         };
-        let (names, mut args): (Vec<_>, Vec<_>) = desk.sent_inputs(message)?.into_iter().unzip();
+        let sent = desk.sent_inputs(message)?;
+        if sent.is_empty() {
+            // The person was forgotten meanwhile.
+            return Ok(());
+        }
+        let (names, mut args): (Vec<_>, Vec<_>) = sent.into_iter().unzip();
         if let Some(text) = args.get_mut(1) {
             *text = Value::text(words);
         }

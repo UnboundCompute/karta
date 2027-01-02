@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
 
+use super::gone::Piece;
 use super::group::After;
 use super::send::backoff;
 use super::{Engine, MAX_OUT, Msg, Res, SECOND};
@@ -120,9 +121,9 @@ impl Engine {
 
     pub(super) fn finish(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
         if id < 0 {
-            return self.finish_undo(-id, attempt, result);
+            return self.or_end(self.finish_undo(-id, attempt, result), Piece::Undo(-id));
         }
-        self.finish_send(id, attempt, result)
+        self.or_end(self.finish_send(id, attempt, result), Piece::Action(id))
     }
 
     /// The result of an action was lost. Only the writer knows if it may run again.
@@ -195,11 +196,13 @@ impl Engine {
             .query_row([self.now()], |r| r.get(0))
             .optional()?;
         let Some(id) = next else { return Ok(false) };
-        let out = self.write("an undo", |desk| self.undo(desk, id))?;
-        if let Some((attempt, job)) = out {
-            self.after(After::Send(-id, attempt, Order::Code(Box::new(job))));
-        }
-        Ok(true)
+        let out = self.write("an undo", |desk| self.undo(desk, id));
+        let done = out.map(|out| {
+            if let Some((attempt, job)) = out {
+                self.after(After::Send(-id, attempt, Order::Code(Box::new(job))));
+            }
+        });
+        self.or_end(done, Piece::Undo(id)).map(|()| true)
     }
 
     fn undo(&self, desk: &Desk, id: i64) -> Res<Option<(i64, Job)>> {
@@ -269,10 +272,14 @@ impl Engine {
 
     fn finish_undo(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
         self.write("the result of an undo", |desk| {
-            let (state, tries): (String, i64) = desk
+            let found: Option<(Option<String>, i64)> = desk
                 .tx
                 .prepare_cached("SELECT undo, undo_tries FROM karta_action_code WHERE action = ?1")?
-                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let Some((Some(state), tries)) = found else {
+                return Ok(());
+            };
             if !matches!(&*state, "sending" | "recovering") {
                 return Ok(());
             }

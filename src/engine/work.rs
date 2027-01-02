@@ -3,6 +3,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::flow::FlowWork;
+use super::gone::Piece;
 use super::{Engine, Res};
 use crate::program::Code;
 use crate::store::{Fault, next_turn};
@@ -10,21 +11,23 @@ use crate::turn::{End, Frame, Turn, Who, WorkRef};
 use crate::value::Value;
 use crate::work::{Desk, Programs};
 
+/// Work with its agent, name, code, saved place, event, parent and flow, and if it is a `cleanup`.
+type Row = (
+    i64,
+    i64,
+    String,
+    bool,
+    usize,
+    String,
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    bool,
+);
+
 impl Engine {
     pub(super) fn step_work(&self) -> Res<bool> {
-        type Row = (
-            i64,
-            i64,
-            String,
-            bool,
-            usize,
-            String,
-            String,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            bool,
-        );
         let find = |after: i64| -> Res<Option<Row>> {
             Ok(self
                 .conn
@@ -63,13 +66,19 @@ impl Engine {
             None => find(0)?,
             found => found,
         };
-        let Some((id, agent, name, is_on, place, hash, frame, event, parent, flow, cleanup)) = row
-        else {
+        let Some(row) = row else {
             return Ok(false);
         };
+        let id = row.0;
         self.last_work.set(id);
+        self.or_end(self.run_work(row), Piece::Work(id))?;
+        Ok(true)
+    }
+
+    fn run_work(&self, row: Row) -> Res<()> {
+        let (id, agent, name, is_on, place, hash, frame, event, parent, flow, cleanup) = row;
         if let (Some(flow), None, false) = (flow, parent, cleanup) {
-            self.step_flow(FlowWork {
+            return self.step_flow(FlowWork {
                 id,
                 agent,
                 name,
@@ -77,8 +86,7 @@ impl Engine {
                 frame,
                 event,
                 flow,
-            })?;
-            return Ok(true);
+            });
         }
         let program = self.library.get(&self.conn, &hash)?;
         let newest = self.newest();
@@ -134,8 +142,8 @@ impl Engine {
             Ok(self.settle_all(desk, agent, touched)?)
         });
         match result {
-            Ok(()) => {}
-            Err(Fault::Engine(e)) => return Err(e),
+            Ok(()) => Ok(()),
+            Err(Fault::Engine(e)) => Err(e),
             Err(Fault::Error(why)) => self.write("a failed turn", |desk| {
                 desk.close_questions(id, None)?;
                 if let Some(changes) = undo {
@@ -156,9 +164,8 @@ impl Engine {
                 desk.settle(agent, &name)?;
                 let what = if cleanup { "cleanup of" } else { "work" };
                 desk.report(agent, &format!("The {what} `{name}` stopped: {why}"))
-            })?,
+            }),
         }
-        Ok(true)
     }
 
     /// Saves what work waits for, or how it ended.

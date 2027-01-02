@@ -101,12 +101,17 @@ impl Desk<'_> {
         self.tx
             .prepare_cached("UPDATE karta_every SET next = ?3 WHERE agent = ?1 AND item = ?2")?
             .execute(params![agent, item, next])?;
-        // One that is still waiting for its turn stands for this one too.
+        // One that is still waiting for its turn stands for this one too. While the person of
+        // this agent is being forgotten nothing new begins, as that waits for all that runs.
         let waits: bool = self
             .tx
             .prepare_cached(
                 "SELECT EXISTS (SELECT 1 FROM karta_work
-                 WHERE agent = ?1 AND name = ?2 AND state = 'queued')",
+                 WHERE agent = ?1 AND name = ?2 AND state = 'queued')
+                 OR EXISTS (SELECT 1 FROM karta_agents a JOIN karta_forget f
+                   ON a.key IN (json_object('Person', f.person), json_object('Text', f.person),
+                                json_object('Id', f.person))
+                   WHERE a.id = ?1)",
             )?
             .query_row(params![agent, item], |r| r.get(0))?;
         if !waits {

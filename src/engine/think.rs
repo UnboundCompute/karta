@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
+use super::gone;
 use super::{Engine, MAX_OUT, MINUTE, Msg, Res, THINK_GRACE};
 use crate::adapters::{ModelRequest, ModelResult, Part, Thought};
 use crate::ai::{Piece, Question, Served, attached, spent};
@@ -13,6 +14,14 @@ use crate::records::private::Pairs;
 const DAY: i64 = 86_400_000;
 /// How long the MCP servers may take to say which tools they have.
 const LIST: i64 = 30_000;
+
+/// An AI call that is out.
+pub(super) struct Out {
+    /// After this time nobody waits for it.
+    pub(super) until: i64,
+    /// What answers it, as the call itself may be deleted before the answer comes.
+    model: Option<ModelDef>,
+}
 
 impl Engine {
     /// Starts the AI calls that are saved and not out yet. Never while a group is open, so
@@ -36,7 +45,11 @@ impl Engine {
             }
         }
         for (id, question) in new {
-            self.start_think(id, Question::read(&question)?)?;
+            let done = self.start_think(id, Question::read(&question)?);
+            if done.as_ref().is_err_and(gone::is_missing) {
+                self.thinks.borrow_mut().remove(&id);
+            }
+            self.or_end(done, gone::Piece::Think(id))?;
         }
         Ok(())
     }
@@ -44,11 +57,14 @@ impl Engine {
     fn start_think(&self, id: i64, question: Question) -> Res<()> {
         // The newest program decides where a model runs, also for work that began before it.
         // One that is gone fails at once, so its time does not matter.
-        let (kind, def) = self.asks(id)?;
+        let Some((kind, def)) = self.asks(id)? else {
+            return Err(rusqlite::Error::QueryReturnedNoRows.into());
+        };
         let limit = def.as_ref().map_or(MINUTE, |m| m.timeout);
         let list = if question.served.is_empty() { 0 } else { LIST };
         let until = self.now() + limit + list + THINK_GRACE;
-        self.thinks.borrow_mut().insert(id, until);
+        let model = def.clone();
+        self.thinks.borrow_mut().insert(id, Out { until, model });
         if let Some(why) = self.spent_all(&kind)? {
             let _ = self
                 .back
@@ -129,14 +145,16 @@ impl Engine {
         Ok(())
     }
 
-    /// The kind of agent that asks, and the model that answers it.
-    fn asks(&self, id: i64) -> Res<(String, Option<ModelDef>)> {
+    /// The kind of agent that asks, and the model that answers it. `None` if the call is gone.
+    fn asks(&self, id: i64) -> Res<Option<(String, Option<ModelDef>)>> {
         let sql = "SELECT a.kind FROM karta_thinks t LEFT JOIN karta_work w ON w.id = t.work
                    JOIN karta_agents a ON a.id = COALESCE(t.agent, w.agent) WHERE t.id = ?1";
         let mut stmt = self.conn.prepare_cached(sql)?;
-        let kind: String = stmt.query_row([id], |r| r.get(0))?;
-        let def = self.options.settings.model_of(&self.newest(), &kind);
-        Ok((kind, def))
+        let kind: Option<String> = stmt.query_row([id], |r| r.get(0)).optional()?;
+        Ok(kind.map(|kind| {
+            let def = self.options.settings.model_of(&self.newest(), &kind);
+            (kind, def)
+        }))
     }
 
     /// Says why no AI call may start, if the writer set a limit of money for a day and it is
@@ -160,9 +178,20 @@ impl Engine {
     }
 
     /// Saves the answer and what follows from it in one step, so an answer that was saved is
-    /// never asked for again. What it used is counted even if nobody waits for it any more.
+    /// never asked for again. What it used is counted even if nobody waits for it any more, or
+    /// if the person whom it was for is forgotten and the call deleted.
     pub(super) fn finish_think(&self, id: i64, thought: &Thought) -> Res<()> {
-        let (_, def) = self.asks(id)?;
+        let out = self.thinks.borrow_mut().remove(&id);
+        self.or_end(self.save_thought(id, out, thought), gone::Piece::Think(id))
+    }
+
+    fn save_thought(&self, id: i64, out: Option<Out>, thought: &Thought) -> Res<()> {
+        let asks = self.asks(id)?;
+        let is_there = asks.is_some();
+        let def = match out {
+            Some(out) => out.model,
+            None => asks.and_then(|(_, def)| def),
+        };
         let newest = self.newest();
         self.write("an AI answer", |desk| {
             if let Some(used) = thought.usage {
@@ -176,6 +205,9 @@ impl Engine {
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     )?
                     .execute(params![id, model, desk.now, used.input, used.output, cost])?;
+            }
+            if !is_there {
+                return Ok(());
             }
             let agent = "SELECT agent FROM karta_thinks WHERE id = ?1";
             let agent: Option<i64> = desk

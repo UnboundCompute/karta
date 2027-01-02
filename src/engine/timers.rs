@@ -3,6 +3,7 @@
 use rusqlite::OptionalExtension;
 
 use super::events::end_event;
+use super::gone::Piece;
 use super::group::After;
 use super::{Engine, HOLD_FOR, Res};
 use crate::adapters::ModelResult;
@@ -32,10 +33,11 @@ impl Engine {
             .optional()?;
         if let Some((id, agent, name)) = due {
             busy = true;
-            self.write("the end of a wait", |desk| {
+            let done = self.write("the end of a wait", |desk| {
                 desk.end_wait(id)?;
                 desk.settle(agent, &name)
-            })?;
+            });
+            self.or_end(done, Piece::Work(id))?;
         }
         if self.next_every()?.is_some_and(|next| next <= now) {
             let (hash, program) = self.newest.borrow().clone();
@@ -75,12 +77,11 @@ impl Engine {
         }
         let late: Vec<i64> = {
             let thinks = self.thinks.borrow();
-            let late = thinks.iter().filter(|(_, until)| **until <= now);
+            let late = thinks.iter().filter(|(_, out)| out.until <= now);
             late.map(|(k, _)| *k).collect()
         };
         for id in late {
             busy = true;
-            self.thinks.borrow_mut().remove(&id);
             self.finish_think(
                 id,
                 &ModelResult::Failed("The AI took too long".into()).into(),
@@ -112,15 +113,18 @@ impl Engine {
                 let more = history::step(desk.tx, desk.settings, &program, desk.now)?;
                 // The records wait for their hour, but more of the history can go now.
                 Ok(if more { next.soon(desk.now) } else { next })
-            })?;
+            });
+            let next = self.or_later(next, "Deleting old records")?;
+            let next = next.unwrap_or_else(|| sweep.soon(self.after_a_while()));
             if !next.is_due(self.now()) {
-                self.write("old private values", |desk| -> Res<()> {
+                let done = self.write("old private values", |desk| -> Res<()> {
                     private::clear(desk.tx)?;
                     crate::ai::drop_unused(desk.tx)?;
                     // Nothing tells of deleted records, so this looks at everything.
                     let (hash, program) = self.newest.borrow().clone();
                     desk.watch_all(&program, &hash)
-                })?;
+                });
+                self.or_later(done, "Looking at each `whenever`")?;
                 self.after(After::Clean);
             }
             self.sweep.set(next);
@@ -129,7 +133,7 @@ impl Engine {
             return Ok(keeps);
         };
         let kept = self.options.chat.forget(&person);
-        self.write("a forgotten person", |desk| -> Res<()> {
+        let done = self.write("a forgotten person", |desk| -> Res<()> {
             forget::rest(desk.tx, &person)?;
             crate::ai::drop_unused(desk.tx)?;
             if let Err(why) = &kept {
@@ -137,7 +141,16 @@ impl Engine {
                 write_report(desk.tx, desk.now, "", false, &text)?;
             }
             Ok(())
-        })?;
+        });
+        if self.or_later(done, "Forgetting a person")?.is_none() {
+            // Otherwise it would begin again at once, without an end.
+            self.write_only("a person not forgotten", |desk| -> Res<()> {
+                let sql = "DELETE FROM karta_forget WHERE person = ?1";
+                desk.tx.execute(sql, [&person])?;
+                let text = "Karta still holds something about that person. Call `forget` again";
+                Ok(write_report(desk.tx, desk.now, "", false, text)?)
+            })?;
+        }
         self.after(After::Clean);
         Ok(true)
     }

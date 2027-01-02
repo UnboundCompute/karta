@@ -3,6 +3,7 @@
 use rusqlite::params;
 
 use super::events::{Event, end_event};
+use super::gone::{Piece, is_missing};
 use super::{Engine, Res};
 use crate::ast::RouteKind;
 use crate::store::{unjson, write_report};
@@ -119,7 +120,20 @@ impl Engine {
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM karta_asks WHERE look = 1)")?
             .query_row([], |r| r.get(0))?;
         if any {
-            self.write("an open question", |desk| desk.check_ask())?;
+            let done = self.write("an open question", |desk| desk.check_ask());
+            if done.as_ref().is_err_and(is_missing) {
+                let sql = "SELECT MIN(work) FROM karta_asks WHERE look = 1";
+                let work = self.conn.query_row(sql, [], |r| r.get(0))?;
+                // Nothing may be left that is looked at again.
+                self.end_piece(Piece::Work(work))?;
+                self.write_only("an open question", |desk| -> Res<()> {
+                    let sql = "DELETE FROM karta_asks WHERE work = ?1";
+                    desk.tx.execute(sql, [work])?;
+                    Ok(())
+                })?;
+            } else {
+                done?;
+            }
         }
         Ok(any)
     }

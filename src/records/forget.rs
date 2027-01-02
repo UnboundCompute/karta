@@ -152,12 +152,27 @@ pub fn ready(conn: &Connection) -> Result<Option<String>, EngineError> {
                SELECT 1 FROM karta_work w JOIN karta_agents g ON g.id = w.agent
                WHERE g.key = json_object('Person', f.person) AND w.event IS NULL
                  AND (w.state IN {ACTIVE} OR w.state IN ('queued','held')))
+             -- What their own agents have out may still tell them something.
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_actions a JOIN karta_agents g ON g.id = a.agent
+               LEFT JOIN karta_action_code o ON o.action = a.id
+               WHERE {THEIRS} AND COALESCE(a.event, 0) <= f.event
+                 AND (a.state IN ('asked','sending','recovering')
+                   OR o.undo IN ('asked','sending','recovering')))
+             AND NOT EXISTS (
+               SELECT 1 FROM karta_thinks t JOIN karta_agents g ON g.id = t.agent
+               WHERE {THEIRS} AND COALESCE(t.event, 0) <= f.event
+                 AND t.state IN ('asked','tools'))
              LIMIT 1",
         history::ended("e.seq")
     ))?;
     let mut rows = stmt.query([])?;
     Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
 }
+
+/// The agents `g` that belong to the person of `f`.
+const THEIRS: &str = "g.key IN (json_object('Person', f.person), json_object('Text', f.person),
+                                json_object('Id', f.person))";
 
 const ENDED: &str = "('done','failed','unknown','blocked','cancelled')";
 
@@ -214,14 +229,26 @@ pub fn rest(tx: &Connection, person: &str) -> Result<(), EngineError> {
         "CREATE TEMP TABLE IF NOT EXISTS karta_old (id INTEGER PRIMARY KEY);
          DELETE FROM karta_old; INSERT INTO karta_old SELECT id FROM karta_actions WHERE {old}"
     ))?;
-    delete_mentions(tx, "karta_actions", "inputs", &old, person)?;
+    // What can still be undone is needed for that, and an open question for its answer.
+    let done = format!(
+        "{old} AND id NOT IN (SELECT action FROM karta_action_code
+           WHERE undo IN ('after','asked','sending','recovering') OR (undo = 'ready'
+             AND action IN (SELECT json_extract(what, '$.Act') FROM karta_undo
+               WHERE json_extract(what, '$.Act') IS NOT NULL)))
+         AND id NOT IN (SELECT a.action FROM karta_asked a
+           JOIN karta_questions q ON q.id = a.question WHERE q.state = 'open')"
+    );
+    delete_mentions(tx, "karta_actions", "inputs", &done, person)?;
     tx.execute_batch(
         "DELETE FROM karta_places WHERE action IN (SELECT id FROM karta_old
            EXCEPT SELECT id FROM karta_actions);
          DROP TABLE karta_old",
     )?;
     let ended = format!(
-        "work NOT IN (SELECT id FROM karta_work WHERE state IN {ACTIVE} OR state IN ('queued','held'))"
+        "state NOT IN ('asked','tools')
+         AND id NOT IN (SELECT think FROM karta_events WHERE think IS NOT NULL AND stage <> 'done')
+         AND work NOT IN
+           (SELECT id FROM karta_work WHERE state IN {ACTIVE} OR state IN ('queued','held'))"
     );
     delete_mentions(tx, "karta_thinks", "request", &ended, person)?;
     delete_mentions(tx, "karta_reports", "agent || ' ' || text", "1 = 1", person)?;
@@ -249,7 +276,13 @@ fn agents(tx: &Connection, person: &str, empty: &str) -> Result<(), EngineError>
     let mut stmt = tx.prepare(
         "SELECT id, kind FROM karta_agents a WHERE key IN (?1, ?2, ?3)
          AND NOT EXISTS (SELECT 1 FROM karta_events WHERE agent = a.id AND stage <> 'done')
-         AND NOT EXISTS (SELECT 1 FROM karta_work WHERE agent = a.id)",
+         AND NOT EXISTS (SELECT 1 FROM karta_work WHERE agent = a.id)
+         AND NOT EXISTS (SELECT 1 FROM karta_thinks
+           WHERE agent = a.id AND state IN ('asked','tools'))
+         AND NOT EXISTS (SELECT 1 FROM karta_actions c LEFT JOIN karta_action_code o
+           ON o.action = c.id WHERE c.agent = a.id
+           AND (c.state IN ('held','kept','asked','sending','recovering')
+             OR o.undo IN ('after','asked','sending','recovering')))",
     )?;
     let found: Vec<(i64, String)> = stmt
         .query_map(keys, |r| Ok((r.get(0)?, r.get(1)?)))?

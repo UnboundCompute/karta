@@ -16,6 +16,7 @@ mod due;
 mod events;
 mod flow;
 mod flow_end;
+mod gone;
 mod group;
 mod handle;
 mod outside;
@@ -51,6 +52,7 @@ use crate::settings::Settings;
 use crate::store;
 use crate::store::{EngineError, Fault, unjson};
 use crate::work::{Change, Programs};
+use gone::Piece;
 use group::Group;
 
 type Res<T> = Result<T, EngineError>;
@@ -152,7 +154,7 @@ struct Engine {
     newest: RefCell<(String, Arc<Program>)>,
     /// Threads that are out, with the time after which nobody waits for them.
     sends: RefCell<BTreeMap<(i64, i64), i64>>,
-    thinks: RefCell<BTreeMap<i64, i64>>,
+    thinks: RefCell<BTreeMap<i64, think::Out>>,
     back: Sender<Msg>,
     /// The work that ran last, so that all work gets its turn.
     last_work: Cell<i64>,
@@ -302,15 +304,18 @@ impl Engine {
 
     /// Anything that was being sent when the last owner stopped has an unknown result.
     fn recover(&self) -> Res<()> {
+        let ids: Vec<i64> = self
+            .conn
+            .prepare("SELECT id FROM karta_actions WHERE state = 'sending' ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for id in ids {
+            let done = self.write("the recovery", |desk| {
+                self.lose(desk, id, desk.now, "karta stopped while it was running")
+            });
+            self.or_end(done, Piece::Action(id))?;
+        }
         self.write("the recovery", |desk| {
-            let ids: Vec<i64> = desk
-                .tx
-                .prepare("SELECT id FROM karta_actions WHERE state = 'sending' ORDER BY id")?
-                .query_map([], |r| r.get(0))?
-                .collect::<Result<_, _>>()?;
-            for id in ids {
-                self.lose(desk, id, desk.now, "karta stopped while it was running")?;
-            }
             desk.tx.execute(
                 "UPDATE karta_asks SET look = 1 WHERE to_agent IS NOT NULL",
                 [],

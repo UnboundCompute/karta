@@ -115,10 +115,15 @@ impl Desk<'_> {
     }
 
     fn back_act(&self, id: i64, taken: &mut Taken) -> Res<()> {
-        let (state, action): (String, String) = self
+        let found: Option<(String, String)> = self
             .tx
             .prepare_cached("SELECT state, action FROM karta_actions WHERE id = ?1")?
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        // A message that named a forgotten person. What can be undone is never deleted before.
+        let Some((state, action)) = found else {
+            return Ok(());
+        };
         match state.as_str() {
             "asked" | "held" | "kept" => self.end_action(id, "cancelled", None, "")?,
             // A message cannot be taken back, and everybody knows that.

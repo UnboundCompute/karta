@@ -56,7 +56,7 @@ impl Engine {
             }
             let out = || {
                 let sends = self.sends.borrow().values().min().copied();
-                let thinks = self.thinks.borrow().values().min().copied();
+                let thinks = self.thinks.borrow().values().map(|t| t.until).min();
                 sends.into_iter().chain(thinks).min()
             };
             let next = next
@@ -153,15 +153,17 @@ impl Engine {
                 })?;
             }
             Msg::Undo(id, tx) => {
-                let result = self.write("asking for an undo", |desk| desk.undo_action(id))?;
+                let result = self.write("asking for an undo", |desk| desk.undo_action(id));
+                let result = self.or_say(result)?;
                 self.after(After::Undoing(tx, result));
             }
             Msg::Flow(id, change, tx) => {
-                let result = self.change_flow(id, &change)?;
+                let result = self.or_say(self.change_flow(id, &change))?;
                 self.after(After::Undoing(tx, result));
             }
             Msg::Answer(id, text, tx) => {
-                let result = self.write("an answer", |desk| desk.answer_question(id, &text))?;
+                let result = self.write("an answer", |desk| desk.answer_question(id, &text));
+                let result = self.or_say(result)?;
                 self.after(After::Undoing(tx, result));
             }
             Msg::Replace(program, tx) => {
@@ -175,10 +177,7 @@ impl Engine {
                 }
                 self.finish(id, attempt, result)?;
             }
-            Msg::Thought(id, thought) => {
-                self.thinks.borrow_mut().remove(&id);
-                self.finish_think(id, &thought)?;
-            }
+            Msg::Thought(id, thought) => self.finish_think(id, &thought)?,
         }
         Ok(true)
     }

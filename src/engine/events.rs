@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, params};
 
+use super::gone::Piece;
 use super::{Engine, Res};
 use crate::adapters::Happened;
 use crate::program::{FIRST_SLOT, Program};
@@ -108,7 +109,7 @@ impl Engine {
         };
         let Some(e) = found else { return Ok(false) };
         self.last_case.set(e.seq);
-        self.run_case(&e)?;
+        self.or_end(self.run_case(&e), Piece::Event(e.seq))?;
         Ok(true)
     }
 
@@ -155,16 +156,16 @@ impl Engine {
         let Some(e) = self.next_event()? else {
             return Ok(false);
         };
-        match e.stage.as_str() {
+        let done = match e.stage.as_str() {
             "new" => match &e.target {
-                Some(target) => self.route_told(&e, target)?,
-                None => self.route(&e)?,
+                Some(target) => self.route_told(&e, target),
+                None => self.route(&e),
             },
-            "cases" => self.run_case(&e)?,
-            "stray" => self.sort(&e)?,
-            _ => self.deliver(&e)?,
-        }
-        Ok(true)
+            "cases" => self.run_case(&e),
+            "stray" => self.sort(&e),
+            _ => self.deliver(&e),
+        };
+        self.or_end(done, Piece::Event(e.seq)).map(|()| true)
     }
 
     /// The program an event was found an agent with. All its cases come from that one.

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
 
+use super::gone::Piece;
 use super::group::After;
 use super::outside::Order;
 use super::{Engine, MAX_OUT, MINUTE, Res, SECOND};
@@ -55,7 +56,9 @@ impl Engine {
             .query_row([], |r| r.get(0))
             .optional()?;
         match next {
-            Some(id) => self.send(id, false).map(|()| true),
+            Some(id) => self
+                .or_end(self.send(id, false), Piece::Action(id))
+                .map(|()| true),
             None => Ok(false),
         }
     }
@@ -73,7 +76,9 @@ impl Engine {
             .query_row([self.now()], |r| r.get(0))
             .optional()?;
         match next {
-            Some(id) => self.send(id, true).map(|()| true),
+            Some(id) => self
+                .or_end(self.send(id, true), Piece::Action(id))
+                .map(|()| true),
             None => Ok(false),
         }
     }
@@ -184,13 +189,18 @@ impl Engine {
 
     pub(super) fn finish_send(&self, id: i64, attempt: i64, result: Ran) -> Res<()> {
         self.write("the result of a send", |desk| {
-            let (agent, state, attempts, by): (i64, String, i64, Option<i64>) = desk
+            let found: Option<(i64, String, i64, Option<i64>)> = desk
                 .tx
                 .prepare_cached(
                     "SELECT agent, state, attempts, COALESCE(work, -event) FROM karta_actions
                      WHERE id = ?1",
                 )?
-                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .optional()?;
+            // Deleted while it was out, with the person whom it was for.
+            let Some((agent, state, attempts, by)) = found else {
+                return Ok(());
+            };
             let open = matches!(&*state, "sending" | "recovering");
             match result {
                 Ran::Done(v) if open || state == "unknown" => {
