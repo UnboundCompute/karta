@@ -17,9 +17,12 @@ event Paid(id: Id, by: Person, order: Text, note: Text?)
 }
 
 action send(to: Person, text: Text) within 10.seconds keyed {
-  http.post("http://127.0.0.1:8801/messages",
+  let answer = http.post("http://127.0.0.1:8801/messages",
     form: { to: to.id, text: text },
     headers: { "Authorization": "Bearer {secret("CHANNEL_KEY")}", "Idempotency-Key": key })?
+  // `?` only fails if there was no answer. A service that says 400 or 500 has answered, so
+  // without this line the message would count as sent.
+  if answer.status >= 400 { fail "The channel answered {answer.status}: {answer.text}" }
 }
 
 agent Desk(customer: Person) {
