@@ -8,6 +8,7 @@ mod common;
 mod errors;
 mod failures;
 mod flows;
+mod gone;
 mod groups;
 mod hiding;
 mod joined;
