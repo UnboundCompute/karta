@@ -9,6 +9,7 @@ mod errors;
 mod failures;
 mod flows;
 mod groups;
+mod hiding;
 mod joined;
 mod limits;
 mod long;

@@ -139,15 +139,13 @@ impl Checker<'_> {
 
     pub(super) fn declare(&mut self, n: &Name, ty: Type, mutable: bool) -> usize {
         self.free_name(n);
-        let taken = self.scopes.iter().flatten().any(|v| v.name == n.text)
-            || self.used.contains(&n.text)
-            || self.find_data(&n.text).is_some()
-            || self.find_fn(&n.text).is_some();
-        if taken {
+        // A rule is about the agent, so its key must stay in reach.
+        let key = self.agent.as_ref().is_some_and(|a| a.key.0 == n.text);
+        if key && matches!(self.place, Place::Rule | Place::Plain(_)) {
             self.wrong_hint(
                 n.span,
-                format!("`{}` is already defined", n.text),
-                "Two things with one name are easy to mix up. Choose another name",
+                format!("`{}` is the key of this agent", n.text),
+                "A rule compares with the key, so choose another name here",
             );
         }
         let (slot, ty) = (self.slot(), self.open(ty));
@@ -174,10 +172,11 @@ impl Checker<'_> {
         }
     }
 
-    /// Where a name of this code or of the code around it can be read from here.
+    /// Where a name of this code or of the code around it can be read from here. The name that
+    /// was given last hides the others.
     pub(super) fn var(&mut self, name: &str) -> Option<(usize, Type)> {
-        let (scope, slot, ty) = self.scopes.iter().enumerate().find_map(|(i, s)| {
-            let v = s.iter().find(|v| v.name == name)?;
+        let (scope, slot, ty) = self.scopes.iter().enumerate().rev().find_map(|(i, s)| {
+            let v = s.iter().rev().find(|v| v.name == name)?;
             Some((i, v.slot, v.ty.clone()))
         })?;
         Some((self.captured(self.outer.len(), scope, slot), ty))

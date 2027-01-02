@@ -117,7 +117,9 @@ agent Reader(person: Person) {
 fn duplicate_names() {
     let data = "data A(x: Text) writer Helper keep forever\n";
     one(&top(&data.repeat(2)), "10:6", "`A` is already defined");
-    one(&on("let a = 1\nlet a = 2"), "9:5", "`a` is already defined");
+    let twice =
+        "type P = Two(a: Int, b: Int)\nfn f(p: P) -> Int { match p { Two(x, x) => return x } }";
+    assert!(errors(&top(twice)).contains("`x` is already defined"));
     one(
         &inside("work w() {}\nwork w() {}"),
         "9:6",
@@ -131,4 +133,10 @@ fn duplicate_names() {
     let agents = agent("  on Message(m) {}");
     let twice = format!("{agents}{}", agents.split_once("days\n").unwrap().1);
     assert!(errors(&twice).contains("`Helper` is already defined"));
+}
+
+#[test]
+fn a_rule_keeps_the_key_of_the_agent_in_reach() {
+    let rule = inside("allow send(person, _) if person == person");
+    assert!(errors(&rule).contains("`person` is the key of this agent"));
 }

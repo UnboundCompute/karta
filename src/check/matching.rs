@@ -105,6 +105,13 @@ impl Checker<'_> {
     }
 
     pub(super) fn pattern(&mut self, p: &Pattern, ty: &Type) -> Pat {
+        let mut names = Vec::new();
+        names_in(p, &mut names);
+        self.unique(names.into_iter());
+        self.shape_of(p, ty)
+    }
+
+    fn shape_of(&mut self, p: &Pattern, ty: &Type) -> Pat {
         let ty = &self.open(ty.clone());
         let fixed = |c: &mut Self, v: Value, t: Type, span: Span| {
             if !t.fits(ty) {
@@ -149,10 +156,10 @@ impl Checker<'_> {
                 };
                 let inner = match (inner.as_slice(), payload) {
                     ([], _) => None,
-                    ([p], Some(t)) => Some(Box::new(self.pattern(p, &t))),
+                    ([p], Some(t)) => Some(Box::new(self.shape_of(p, &t))),
                     (ps, Some(Type::Record(_, fields))) if fields.len() == ps.len() => {
                         let parts = ps.iter().zip(&fields);
-                        let parts = parts.map(|(p, (_, t))| self.pattern(p, t)).collect();
+                        let parts = parts.map(|(p, (_, t))| self.shape_of(p, t)).collect();
                         Some(Box::new(Pat::Parts(parts)))
                     }
                     (_, Some(t)) => {
@@ -240,5 +247,14 @@ fn binds(p: &Pattern) -> bool {
         Pattern::Bind(_) => true,
         Pattern::Variant(_, ps) => ps.iter().any(binds),
         _ => false,
+    }
+}
+
+/// The names that a pattern gives.
+fn names_in<'p>(p: &'p Pattern, out: &mut Vec<&'p Name>) {
+    match p {
+        Pattern::Bind(n) => out.push(n),
+        Pattern::Variant(_, inner) => inner.iter().for_each(|p| names_in(p, out)),
+        _ => {}
     }
 }

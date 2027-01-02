@@ -87,6 +87,7 @@ impl Checker<'_> {
         self.scopes
             .iter()
             .flatten()
+            .rev()
             .find(|v| v.name == name)
             .map(|v| (v.slot, v.ty.clone()))
     }
