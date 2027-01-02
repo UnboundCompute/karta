@@ -17,6 +17,7 @@ mod long;
 mod lost;
 mod names;
 mod outside;
+mod passed_on;
 mod picking;
 mod random;
 mod rules;

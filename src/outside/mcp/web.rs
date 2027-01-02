@@ -27,6 +27,8 @@ pub(super) struct Site {
     next: AtomicI64,
     /// False once the server no longer knows us. Then it is opened again.
     open: AtomicBool,
+    /// The server refused a request because it no longer knows the session.
+    forgot: AtomicBool,
     /// Which inputs of which tool go into headers too.
     tools: Mutex<Vec<Tool>>,
 }
@@ -60,6 +62,7 @@ impl Site {
             session: None,
             next: AtomicI64::new(1),
             open: AtomicBool::new(true),
+            forgot: AtomicBool::new(false),
             tools: Mutex::new(Vec::new()),
         };
         let left = || {
@@ -100,10 +103,16 @@ impl Site {
         self.open.load(Ordering::Relaxed)
     }
 
+    /// A request that failed for this did nothing, so it can be sent again in a new session.
+    pub(super) fn forgot_us(&self) -> bool {
+        self.forgot.load(Ordering::Relaxed)
+    }
+
     pub(super) fn ask(&self, method: &str, params: Json, left: Duration) -> Result<Said, Gone> {
         let back = self.post(method, params, left)?;
         if back.status == 404 && self.session.is_some() {
             self.open.store(false, Ordering::Relaxed);
+            self.forgot.store(true, Ordering::Relaxed);
             return Err(Gone::Never("the session has ended. Try again".into()));
         }
         match (back.said, back.status) {

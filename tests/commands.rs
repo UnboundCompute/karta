@@ -65,7 +65,8 @@ fn a_cancel_without_a_program_is_the_first_thing_of_the_next_run() {
 
 #[test]
 fn a_time_answered_without_a_program_is_in_the_zone_that_the_program_had() {
-    let text = r#"agent Shop(customer: Person) {
+    let text = r#"model Main = claude("test-model")
+agent Shop(customer: Person) uses model Main {
   case exact "buy" {
     step when = ask<Time>(customer, "When?", exact: true)
     step days = ask<List<Time>>(customer, "Which?", exact: true)

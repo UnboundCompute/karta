@@ -59,6 +59,10 @@ impl Link {
         }
     }
 
+    fn forgot_us(&self) -> bool {
+        matches!(self, Link::Site(s) if s.forgot_us())
+    }
+
     fn tools(&self, left: Duration) -> Result<Vec<Tool>, String> {
         let end = Instant::now() + left;
         let (mut out, mut cursor) = (Vec::new(), None::<Json>);
@@ -161,9 +165,13 @@ impl Servers {
         within: Duration,
     ) -> Result<Vec<Tool>, String> {
         let end = Instant::now() + within;
+        let ask = |link: &Link| link.tools(end.saturating_duration_since(Instant::now()));
         let link = self.link(program, server, end)?;
-        link.tools(end.saturating_duration_since(Instant::now()))
-            .map_err(|why| Cleaner::new(&program.outside.secrets).text(why))
+        let mut tools = ask(&link);
+        if tools.is_err() && link.forgot_us() {
+            tools = ask(&self.link(program, server, end)?);
+        }
+        tools.map_err(|why| Cleaner::new(&program.outside.secrets).text(why))
     }
 
     pub(super) fn call(
@@ -186,11 +194,19 @@ impl Servers {
             .map(|(n, v)| (n, json_value::write(&v, true)))
             .collect();
         let params = json!({ "name": tool, "arguments": args });
-        match link.ask(
-            "tools/call",
-            params,
-            end.saturating_duration_since(Instant::now()),
-        ) {
+        let ask = |link: &Link| {
+            let left = end.saturating_duration_since(Instant::now());
+            link.ask("tools/call", params.clone(), left)
+        };
+        let mut said = ask(&link);
+        // Once only: a server that forgets every session would never be done.
+        if matches!(said, Err(Gone::Never(_))) && link.forgot_us() {
+            said = match self.link(program, server, end) {
+                Ok(link) => ask(&link),
+                Err(why) => return Reply::Failed(why),
+            };
+        }
+        match said {
             Ok(Said::Result(r)) => result(server, r),
             Ok(Said::Error { message, .. }) => Reply::Failed(format!("{server}: {message}")),
             Err(Gone::Never(why)) => Reply::Failed(format!("{server}: {why}")),
