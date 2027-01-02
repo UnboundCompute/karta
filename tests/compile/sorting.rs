@@ -39,6 +39,11 @@ fn cases_in_cases_are_kept_under_the_names_of_both() {
 #[test]
 fn mistakes_say_how_to_write_it() {
     for (lines, why) in [
+        (
+            "  case exact \"a\" { step n = ask<Int>(person, \"How many?\")
+              case exact \"b\" { send(person, \"{n}\") } }",
+            "it can never be used",
+        ),
         ("  case \"a\" for 3 { }", "`for` needs a person"),
         ("  case \"a {person}\" { }", "must be a fixed text"),
         ("  case \"a\" { } case \"a\" { }", "the same as the one"),

@@ -130,7 +130,7 @@ impl Checker<'_> {
                         return self.call_fn(f.span, func);
                     }
                     if n == "say" {
-                        return self.say(span, args);
+                        return self.say(span, args, true);
                     }
                     if let Some(t) = self.make(f.span, n, args) {
                         return t;

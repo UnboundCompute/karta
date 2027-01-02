@@ -106,3 +106,22 @@ agent Helper(person: Person) { parts Talk  data Log(line: Text) }
     b.tell("b");
     assert_eq!(b.texts(), ["1", "2"]);
 }
+
+#[test]
+fn work_that_forgets_its_person_goes_on_with_its_branches() {
+    let b = Bench::new(
+        "forget-branch",
+        "agent Helper(person: Person) {
+  on Message(m) {
+    send(person, \"Goodbye\")
+    parallel for x in [1, 2] {
+      if x == 1 { forget(person) } else { send(person, \"branch\") }
+    }
+    send(person, \"end\")
+  }
+}
+",
+    );
+    b.tell("bye");
+    assert_eq!(b.texts(), ["Goodbye", "branch", "end"]);
+}

@@ -14,6 +14,7 @@ mod long;
 mod lost;
 mod names;
 mod outside;
+mod picking;
 mod rules;
 mod sorting;
 mod stopping;
@@ -21,6 +22,7 @@ mod streams;
 mod time;
 mod told;
 mod tools;
+mod undone;
 mod versions;
 
 use karta::adapters::{Incoming, ModelResult};

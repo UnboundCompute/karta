@@ -162,8 +162,8 @@ impl Desk<'_> {
     pub(crate) fn sent_question(&self, id: i64, person: &str, action: i64, lost: bool) -> Res<()> {
         self.tx
             .prepare_cached(
-                "INSERT OR REPLACE INTO karta_asked (question, person, action, lost)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO karta_asked (question, person, action, lost) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET action = excluded.action, lost = excluded.lost",
             )?
             .execute(params![id, person, action, lost])?;
         Ok(())

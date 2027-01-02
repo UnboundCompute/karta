@@ -113,6 +113,19 @@ impl Engine {
         for step in &plan.needs {
             let Some(outer) = outer else { return Ok(false) };
             if desk.kept(outer, step, "value", 0)?.is_none() {
+                let text = format!(
+                    "The case `{}` was not looked at for a message, because the step `{step}` \
+                     has no value yet in the open case {outer}",
+                    plan.name
+                );
+                // Every message asks for this, and one report of it is enough.
+                let told: bool = desk
+                    .tx
+                    .prepare_cached("SELECT EXISTS (SELECT 1 FROM karta_reports WHERE text = ?1)")?
+                    .query_row([&text], |r| r.get(0))?;
+                if !told {
+                    desk.report(on.agent, &text)?;
+                }
                 return Ok(false);
             }
         }

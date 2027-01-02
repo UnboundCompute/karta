@@ -176,3 +176,25 @@ fn a_case_inside_another_passes_the_message_on_to_all_others() {
     assert_eq!(b.texts(), ["How many?", "one", "two", "three", "four"]);
     assert_eq!(states(&b)[0], "exact \"out\": open");
 }
+
+#[test]
+fn a_case_that_waits_for_a_step_is_reported_once() {
+    let b = Bench::new(
+        "needs_step",
+        "agent Helper(person: Person) {
+  case exact \"go\" {
+    step a = ask<Int>(person, \"How many?\", exact: true)
+    step b = ask<Int>(person, \"And then?\", exact: true)
+    case exact \"price\" { send(person, \"{a} times ten\") }
+  }
+}
+",
+    );
+    for text in ["go", "price", "price", "4", "price"] {
+        b.tell(text);
+    }
+    assert_eq!(b.texts().last().unwrap(), "4 times ten");
+    let reports = b.reports();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("the step `a` has no value yet"));
+}

@@ -109,7 +109,13 @@ impl Checker<'_> {
                 only_cases: inner && c.body.stmts.iter().all(setting),
             }),
         });
-        self.within(c, all, &name, &steps.values);
+        // The value of the last step is there only when the case ends.
+        let last = c.body.stmts.iter().rev().find(|s| !setting(s));
+        let last = last.and_then(|s| match &s.kind {
+            StmtKind::Step(s) => Some(s.name.text.as_str()),
+            _ => None,
+        });
+        self.within(c, all, &name, &steps.values, last);
     }
 
     /// How the case matches, and the name of its flows.

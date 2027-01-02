@@ -198,6 +198,7 @@ impl Checker<'_> {
                 let name = self.as_action(f).unwrap_or_default();
                 self.action(&name, f, args, false)
             }
+            ExprKind::Call(f, args) if self.is_say(f) => self.say(e.span, args, false),
             ExprKind::Match(subject, arms) => self.match_expr(e.span, subject, arms, false),
             ExprKind::AskAgent(..) => {
                 self.expr(e);

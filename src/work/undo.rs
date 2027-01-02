@@ -24,9 +24,7 @@ impl Desk<'_> {
         };
         // Its result is not known yet. If it turns out to be done, it is undone then.
         if ["sending", "recovering"].contains(&state.as_str()) {
-            self.tx
-                .prepare_cached("UPDATE karta_action_code SET undo = 'after' WHERE action = ?1")?
-                .execute(params![id])?;
+            self.undo_later(id)?;
             return Ok(Ok(()));
         }
         if state != "done" {
@@ -47,5 +45,13 @@ impl Desk<'_> {
             )?
             .execute(params![id])?;
         Ok(Ok(()))
+    }
+
+    /// Undoes the action as soon as it is known that it was done.
+    pub(crate) fn undo_later(&self, id: i64) -> Result<(), EngineError> {
+        self.tx
+            .prepare_cached("UPDATE karta_action_code SET undo = 'after' WHERE action = ?1")?
+            .execute(params![id])?;
+        Ok(())
     }
 }
