@@ -12,7 +12,7 @@ use super::offer::{Found, Offer};
 use super::which::is_bare;
 use crate::ai::{Asker, History, Question, Shape, history};
 use crate::records::private;
-use crate::value::{Value, show_time};
+use crate::value::Value;
 use crate::work::{Asked, Desk};
 
 /// How many of the last messages the AI sees. Only the nearest ones say what is meant.
@@ -81,7 +81,7 @@ impl Engine {
                     -e.seq,
                     &format!("{}\n{}", q.purpose, q.text),
                 )?;
-                about.push_str(&describe(i, q));
+                about.push_str(&describe(desk, i, q));
                 about.push_str(&self.records_for(desk, e, q)?);
             }
             let chat = history(
@@ -96,7 +96,7 @@ impl Engine {
             )?;
             let now = format!(
                 "{} (the people here live in the time zone {})",
-                show_time(desk.now),
+                desk.local_time(desk.now),
                 desk.settings.time_zone
             );
             let places = offers.iter().enumerate();
@@ -210,7 +210,7 @@ fn form(open: &[Asked], offers: usize) -> Shape {
     Shape::Record(fields)
 }
 
-fn describe(i: usize, q: &Asked) -> String {
+fn describe(desk: &Desk, i: usize, q: &Asked) -> String {
     let form = match (&q.shape, q.items) {
         (Shape::List(of), Some(n)) => format!(
             "for the things 1 to {n}, those that the message answers, each with its number: {}",
@@ -226,7 +226,7 @@ fn describe(i: usize, q: &Asked) -> String {
     format!(
         "q{}, asked at {}:\n  What it is about: {}\n  As it was sent: {}\n  The answer is {form}{known}\n",
         i + 1,
-        show_time(q.at),
+        desk.local_time(q.at),
         q.purpose,
         q.text.replace('\n', "\n    ")
     )

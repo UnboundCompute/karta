@@ -10,7 +10,7 @@ use super::{holds, says};
 use crate::program::{Plan, Program, Takes};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Turn, Who};
-use crate::value::{Value, show_time};
+use crate::value::Value;
 use crate::work::{Asked, Desk, Flow, TALK_TEXT};
 
 /// Kept by id and by name. The program may be another one when the AI has chosen.
@@ -300,7 +300,7 @@ fn describe(desk: &Desk, flow: &Flow) -> Res<String> {
         "Something more about the open case {} \"{}\", open since {}",
         flow.id,
         flow.name,
-        show_time(flow.started)
+        desk.local_time(flow.started)
     );
     if !first.is_empty() {
         text.push_str(&format!(". It began with the message: {first}"));

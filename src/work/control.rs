@@ -128,7 +128,7 @@ impl Desk<'_> {
         let Some(q) = open.map(|id| self.question(id)).transpose()?.flatten() else {
             return Ok(Err(format!("There is no open question {id}")));
         };
-        let Some(v) = q.read_by_hand(text) else {
+        let Some(v) = q.read_by_hand(text, &self.zone()) else {
             return Ok(Err(format!(
                 "This is not an answer to question {id}. It needs {}",
                 q.form()

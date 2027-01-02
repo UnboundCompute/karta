@@ -11,6 +11,7 @@ mod control;
 pub mod every;
 mod flows;
 mod listed;
+mod local;
 mod open;
 mod questions;
 mod undo;
@@ -312,10 +313,10 @@ impl Desk<'_> {
         };
         if self.hand_over(id, &result)? {
             if state != "done" {
-                self.log(agent, &format!("`{action}` {}{why}", result.ending()))?;
+                self.log(agent, &format!("`{action}` {}{why}", self.ending(&result)))?;
             }
         } else if state != "done" {
-            self.report(agent, &format!("`{action}` {}{why}", result.ending()))?;
+            self.report(agent, &format!("`{action}` {}{why}", self.ending(&result)))?;
         }
         Ok(())
     }

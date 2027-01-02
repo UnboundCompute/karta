@@ -146,6 +146,27 @@ pub fn set_meta(conn: &Connection, name: &str, value: i64) -> Result<(), rusqlit
         .map(drop)
 }
 
+const ZONE: &str = "time zone";
+
+/// Keeps the time zone of the settings for commands that come while no program runs, which
+/// know only the file.
+pub fn keep_zone(conn: &Connection, name: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO karta_meta VALUES (?1, ?2)",
+        params![ZONE, name],
+    )
+    .map(drop)
+}
+
+pub fn kept_zone(conn: &Connection) -> Result<Option<String>, rusqlite::Error> {
+    conn.query_row(
+        "SELECT value FROM karta_meta WHERE name = ?1",
+        [ZONE],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 /// A number that no other file has. Given to a file when it is first used.
 pub fn file_number(conn: &Connection) -> Result<i64, EngineError> {
     if let Some(n) = meta(conn, "file")? {

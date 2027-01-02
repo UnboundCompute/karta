@@ -1,5 +1,6 @@
 //! Times by the clock of the settings: their parts, their text, and times made from either.
 
+use super::methods::method;
 use super::{Res, Turn, error};
 use crate::clock;
 use crate::value::Value;
@@ -27,6 +28,9 @@ impl Turn<'_> {
                 let parts: Vec<i64> = parts.iter().filter_map(whole).collect();
                 clock::from_parts(&parts, &z).map(Value::Time)
             }),
+            (Value::List(_), "join", _) if clock::has_time(of) => {
+                return Some(method(self.desk.local(of.clone()), name, args));
+            }
             _ => return None,
         };
         Some(given.or_else(error))

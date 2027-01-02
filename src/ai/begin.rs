@@ -98,7 +98,7 @@ impl Desk<'_> {
         let Some(tool) = tools.iter().find(|t| t.name == call.tool) else {
             return Ok(Err(no_tool(&call.tool)));
         };
-        let given = Shape::inputs(&tool.inputs, &program.data).read(input, "input");
+        let given = Shape::inputs(&tool.inputs, &program.data).read(input, "input", &self.zone());
         if let Ok(v) = &given {
             match Turn::new(self, program, newest, Some(*who)).check_refs(v) {
                 Ok(()) => {}

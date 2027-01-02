@@ -5,7 +5,7 @@ use super::{End, Res, Turn, error};
 use crate::ai::{self, History, Shape};
 use crate::program::{FIRST_SLOT, Hearing, Op, Reminding};
 use crate::records::private;
-use crate::value::{Value, show_time};
+use crate::value::Value;
 use crate::work::{Asked, Reminders, TALK_INNER, TALK_TEXT};
 
 impl Turn<'_> {
@@ -77,7 +77,7 @@ impl Turn<'_> {
             if let Some(keeper) = self.secret_keeper() {
                 private::hand_on(self.desk.tx, q.work, keeper, &q.text)?;
             }
-            let at = show_time(q.at);
+            let at = self.desk.local_time(q.at);
             text.push_str(&format!(
                 "- Asked at {at} and not answered yet: {}\n",
                 q.text
@@ -85,7 +85,10 @@ impl Turn<'_> {
         }
         for flow in self.desk.open_flows(self.who()?.agent, person)? {
             if Some(flow.id) != f.flow_id() {
-                let (at, first) = (show_time(flow.started), self.desk.first_words(&flow)?);
+                let (at, first) = (
+                    self.desk.local_time(flow.started),
+                    self.desk.first_words(&flow)?,
+                );
                 text.push_str(&format!(
                     "- A case that is open since {at}, \"{}\". It began with: {first}\n",
                     flow.name

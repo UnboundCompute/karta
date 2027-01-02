@@ -131,13 +131,44 @@ fn a_time_has_parts_and_a_text_in_the_zone_of_the_settings() {
         b.texts(),
         [
             "2026 7 31 9 5 0 friday",
-            "2026-07-31 07:05:00 UTC 31.07.2026 09:05 2025-12-31 23:00:00 UTC",
-            "Some(2026-07-01 08:00:00 UTC)",
-            "Some(2026-07-01 10:00:00 UTC)",
+            "2026-07-31 09:05:00 +02:00 31.07.2026 09:05 2026-01-01 00:00:00 +01:00",
+            "Some(2026-07-01 10:00:00 +02:00)",
+            "Some(2026-07-01 12:00:00 +02:00)",
             "None",
-            "Some(2026-02-28 23:00:00 UTC) true",
+            "Some(2026-03-01 00:00:00 +01:00) true",
         ]
     );
+}
+
+#[test]
+fn a_time_of_the_ai_without_an_offset_is_in_the_zone_of_the_settings() {
+    let b = Bench::config(
+        "time_thought",
+        &agent(
+            "on Message(m) {
+  let t = think<Time>(Context(m.text))?
+  send(person, \"{t.hour} {t}\")
+  let all = think<List<Time>>(Context(t))?
+  send(person, all.join(\", \"))
+}",
+        ),
+        "time_zone: Europe/Berlin\n",
+    );
+    b.model.say(&[
+        r#"{"answer": "2026-07-01T10:00"}"#,
+        r#"{"answer": ["2026-07-01T10:00Z", "2026-01-01 10:00"]}"#,
+    ]);
+    b.tell("when");
+    assert_eq!(
+        b.texts(),
+        [
+            "10 2026-07-01 10:00:00 +02:00",
+            "2026-07-01 12:00:00 +02:00, 2026-01-01 10:00:00 +01:00",
+        ]
+    );
+    let asked = b.model.asked();
+    let seen = fakes::said(&asked[1]).join("\n");
+    assert!(seen.contains("2026-07-01 10:00:00 +02:00"), "{seen}");
 }
 
 #[test]

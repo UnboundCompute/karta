@@ -1,9 +1,11 @@
 //! One question as it is saved, and the answers that need no AI.
 
+use jiff::tz::TimeZone;
 use rusqlite::{Connection, Row};
 
 use super::Res;
 use crate::ai::Shape;
+use crate::clock;
 use crate::store::unjson;
 use crate::value::Value;
 
@@ -57,24 +59,29 @@ impl Asked {
     }
 
     /// An answer that somebody types in the place of the person: as it is, a list with commas
-    /// between its parts, or JSON for what has fields.
-    pub(super) fn read_by_hand(&self, text: &str) -> Option<Value> {
+    /// between its parts, or JSON for what has fields. A time without an offset is one in `zone`.
+    pub(super) fn read_by_hand(&self, text: &str, zone: &TimeZone) -> Option<Value> {
         let fits = |n: usize| self.items.is_none_or(|all| all == n);
         if let Some(v) = self.shape.read_plain(text) {
             return Some(v);
         }
         if let Ok(v) = serde_json::from_str(text)
-            && let Ok(v) = self.shape.read(&v, "the answer")
+            && let Ok(v) = self.shape.read(&v, "the answer", zone)
             && !matches!(&v, Value::List(all) if !fits(all.len()))
         {
             return Some(v);
         }
+        let time = |text: &str| clock::read(text, zone).map(Value::Time);
         match &self.shape {
             Shape::List(of) => {
-                let all: Option<Vec<Value>> = text.split(',').map(|t| of.read_plain(t)).collect();
+                let one = |text: &str| match &**of {
+                    Shape::Time => time(text),
+                    of => of.read_plain(text),
+                };
+                let all: Option<Vec<Value>> = text.split(',').map(one).collect();
                 all.filter(|all| fits(all.len())).map(Value::List)
             }
-            Shape::Time => crate::ai::read_time(text).map(Value::Time),
+            Shape::Time => time(text),
             _ => None,
         }
     }

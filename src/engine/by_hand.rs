@@ -53,6 +53,10 @@ fn direct(conn: &Connection, ask: &Ask) -> Res<Result<(), String>> {
         |r| r.get(0),
     )?;
     let newest: Program = unjson(&newest)?;
+    let mut settings = Settings::default();
+    if let Some(zone) = store::kept_zone(conn)? {
+        settings.time_zone = zone;
+    }
     let desk = Desk {
         tx: conn,
         programs: &Library::default(),
@@ -60,7 +64,7 @@ fn direct(conn: &Connection, ask: &Ask) -> Res<Result<(), String>> {
         outside: &Outsides::default(),
         now: SystemClock.now(),
         stop: &AtomicBool::new(false),
-        settings: &Settings::default(),
+        settings: &settings,
         spot: &Spot::default(),
     };
     match ask {

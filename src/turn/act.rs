@@ -178,7 +178,7 @@ impl<'a> Turn<'a> {
                     "UPDATE karta_actions SET state = 'blocked', result = ?2 WHERE id = ?1",
                 )?
                 .execute(params![id, json(&result)])?;
-                let text = format!("`{action}` {}", result.ending());
+                let text = format!("`{action}` {}", self.desk.ending(&result));
                 self.desk.log(who.agent, &text)?;
             } else {
                 self.desk

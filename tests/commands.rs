@@ -62,3 +62,31 @@ fn a_cancel_without_a_program_is_the_first_thing_of_the_next_run() {
     let conn = karta::store::read_only(&b.db).unwrap();
     assert!(engine::to_cancel(&conn).unwrap().is_empty());
 }
+
+#[test]
+fn a_time_answered_without_a_program_is_in_the_zone_that_the_program_had() {
+    let text = r#"agent Shop(customer: Person) {
+  case exact "buy" {
+    step when = ask<Time>(customer, "When?", exact: true)
+    step days = ask<List<Time>>(customer, "Which?", exact: true)
+    step last { send(customer, "{when.hour} {when} {days.join("; ")}") }
+  }
+}"#;
+    let mut b = Bench::config("commands", text, "time_zone: Europe/Berlin\n");
+    b.say_as("ana", "buy");
+    b.handle().idle().unwrap();
+    b.take().stop().unwrap();
+    let when = Ask::Answer(1, "2027-07-01 10:00".into());
+    assert_eq!(give(&b.db, &when), Ok(Did::Now));
+    b.restart_after_a_crash(text);
+    b.handle().idle().unwrap();
+    b.take().stop().unwrap();
+    let days = Ask::Answer(2, "2027-01-01 10:00, 2027-01-01T10:00Z".into());
+    assert_eq!(give(&b.db, &days), Ok(Did::Now));
+    b.restart_after_a_crash(text);
+    b.handle().idle().unwrap();
+    assert_eq!(
+        b.texts().last().unwrap(),
+        "10 2027-07-01 10:00:00 +02:00 2027-01-01 10:00:00 +01:00; 2027-01-01 11:00:00 +01:00"
+    );
+}

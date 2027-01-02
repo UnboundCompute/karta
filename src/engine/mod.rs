@@ -331,6 +331,7 @@ impl Engine {
             self.or_end(done, Piece::Action(id))?;
         }
         self.write("the recovery", |desk| {
+            store::keep_zone(desk.tx, &desk.settings.time_zone)?;
             desk.tx.execute(
                 "UPDATE karta_asks SET look = 1 WHERE to_agent IS NOT NULL",
                 [],
