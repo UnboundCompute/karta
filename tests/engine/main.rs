@@ -14,6 +14,7 @@ mod long;
 mod lost;
 mod names;
 mod outside;
+mod picking;
 mod rules;
 mod sorting;
 mod stopping;

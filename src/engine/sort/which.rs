@@ -8,7 +8,7 @@ use crate::ai::{Shape, heard};
 use crate::store::{Fault, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
-use crate::work::Asked;
+use crate::work::{Asked, Desk};
 
 /// Would a bare word like "yes" or "2" answer more than one of these. Then nothing in the
 /// message tells which, whatever the AI says.
@@ -32,8 +32,26 @@ impl Engine {
         };
         let words = match words {
             Some(Value::Text(words)) if !q.exact && !words.trim().is_empty() => words.to_string(),
-            _ => list(asked),
+            _ => {
+                let words = list(asked);
+                return self.send_words(e, text, q, &words, "unsure", |desk| {
+                    desk.list_questions(&e.sender, e.seq, asked)
+                });
+            }
         };
+        self.send_words(e, text, q, &words, "unsure", |_| Ok(()))
+    }
+
+    /// Sends words in the way of this question. `sent` runs if no rule has blocked them.
+    pub(super) fn send_words(
+        &self,
+        e: &Event,
+        text: &str,
+        q: &Asked,
+        words: &str,
+        outcome: &str,
+        sent: impl Fn(&Desk) -> Res<()>,
+    ) -> Res<()> {
         let newest = self.newest();
         let kind = self.kind(q.agent)?;
         self.write("a question about an unclear message", |desk| {
@@ -46,7 +64,8 @@ impl Engine {
             };
             let mut turn = Turn::new(desk, &newest, &newest, Some(who));
             // It is no new question, so a quote of it names none of them.
-            match turn.send_question(&mut Frame::default(), q, &e.sender, &words) {
+            match turn.send_question(&mut Frame::default(), q, &e.sender, words) {
+                Ok((_, None)) => sent(desk)?,
                 Ok(_) => {}
                 Err(Fault::Engine(e)) => return Err(e),
                 Err(Fault::Error(why)) => {
@@ -56,7 +75,7 @@ impl Engine {
             if Some(q.agent) != e.agent {
                 heard(desk, q.agent, &e.sender, text, e.seq)?;
             }
-            handled(desk, e, "unsure")
+            handled(desk, e, outcome)
         })
     }
 }
@@ -64,7 +83,9 @@ impl Engine {
 fn list(asked: &[&Asked]) -> String {
     let mut text = String::from("Which of these do you mean?");
     for (i, q) in asked.iter().enumerate() {
-        text.push_str(&format!("\n{}. {}", i + 1, q.text));
+        // A question can have a numbered list of its own.
+        let lines: Vec<&str> = q.text.lines().filter(|l| !l.trim().is_empty()).collect();
+        text.push_str(&format!("\n{}. {}", i + 1, lines.join("\n   ")));
     }
     text
 }

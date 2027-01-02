@@ -145,7 +145,12 @@ impl Checker<'_> {
             self.notes(does::THINK);
         }
         let no_model = self.agent.as_ref().is_some_and(|a| !a.has_model);
-        let by_code = answer.as_ref().is_none_or(|(s, _)| s.is_plain());
+        let items = |ty: &Type| matches!((ty, &last), (Type::List(_), Type::List(_)));
+        let by_code = answer.as_ref().is_none_or(|(s, ty)| match s {
+            // Answers to numbered things are read one by one.
+            Shape::List(of) if items(ty) => of.is_plain(),
+            s => s.is_plain(),
+        });
         if no_model && !(asking.exact && by_code) {
             let hint = match asking.exact {
                 true => {
@@ -162,7 +167,7 @@ impl Checker<'_> {
             );
         }
         if let Some((shape, ty)) = answer {
-            asking.items = matches!((ty, &last), (Type::List(_), Type::List(_)));
+            asking.items = items(ty);
             asking.answer = Some(shape);
         }
         asking
