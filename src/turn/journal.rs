@@ -189,12 +189,12 @@ impl<'a> Turn<'a> {
         let Some(v) = self.desk.kept(flow, &s.name, "value", 0)? else {
             return Ok(());
         };
-        let data = &self.program.data;
+        let program = self.program;
         let mut all = vec![(s.slot, v)];
-        let mut fit = fits(&all[0].1, &s.ty, data);
+        let mut fit = fits(&all[0].1, &s.ty, program);
         for (name, slot, ty) in &s.sets {
             match self.desk.kept(flow, &s.name, &format!("set {name}"), 0)? {
-                Some(v) if fits(&v, ty, data) => all.push((*slot, v)),
+                Some(v) if fits(&v, ty, program) => all.push((*slot, v)),
                 _ => fit = false,
             }
         }

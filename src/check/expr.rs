@@ -11,6 +11,7 @@ use crate::value::{Type, Value};
 
 impl Checker<'_> {
     pub(super) fn want(&mut self, e: &Expr, ty: &Type, what: &str) {
+        let ty = &self.open(ty.clone());
         let t = self.expr_as(e, ty);
         if !t.fits(ty) {
             self.wrong(e.span, format!("{what} must be {}, not {}", a(ty), a(&t)));
@@ -78,6 +79,7 @@ impl Checker<'_> {
         let before = self.go_to(e.span.start);
         let t = self.expr_inner(e);
         self.go_to(before);
+        let t = self.open(t);
         self.sized(t, e.span)
     }
 

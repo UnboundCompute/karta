@@ -134,7 +134,7 @@ impl<'a> Turn<'a> {
                 let places = f.pop_many(path.iter().filter(|p| p.is_none()).count())?;
                 let (parts, depth) = weigh(&new);
                 self.spend(parts)?;
-                if depth + path.len() > super::MAX_DEPTH {
+                if depth + 3 * path.len() > super::MAX_DEPTH {
                     return error(super::TOO_DEEP);
                 }
                 let Some(of) = f.now.locals.get_mut(*slot) else {

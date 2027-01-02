@@ -24,6 +24,7 @@ mod model;
 mod names;
 mod operators;
 mod outside;
+mod own;
 mod parallel;
 mod reach;
 mod records;
@@ -117,6 +118,8 @@ fn compile_here(source: &Source, folder: &Path, settings: &Settings) -> Result<P
         scopes: Vec::new(),
         home: String::new(),
         types: BTreeMap::new(),
+        loops: BTreeSet::new(),
+        in_type: false,
         variants: BTreeMap::new(),
         fns: Vec::new(),
         calls: Vec::new(),
@@ -202,6 +205,10 @@ struct Checker<'a> {
     /// The agent whose own names can be used, also before its code is checked.
     home: String,
     types: BTreeMap<String, UserType<'a>>,
+    /// The types that hold themselves.
+    loops: BTreeSet<String>,
+    /// The fields of a type are being read.
+    in_type: bool,
     /// The types that have a variant of this name.
     variants: BTreeMap<String, Vec<String>>,
     fns: Vec<FnInfo<'a>>,
@@ -314,6 +321,7 @@ impl<'a> Checker<'a> {
             let name = agent.map_or(d.name.text.clone(), |a| format!("{a}.{}", d.name.text));
             self.add_type(name, Decl::Data);
         }
+        self.find_loops();
         self.known(&file.outside);
         let names: Vec<&str> = file.agents.iter().map(|a| a.name.text.as_str()).collect();
         self.data_names(&data);
@@ -322,6 +330,7 @@ impl<'a> Checker<'a> {
         }
         let (shared, own) = self.signatures(file, &agents);
         self.check_types();
+        self.can_be_made();
         for t in &shared {
             self.compile_fn(t);
         }
@@ -337,11 +346,13 @@ impl<'a> Checker<'a> {
         }
         self.overlaps(&agents);
         self.check_calls();
+        let types = self.own_types();
         let mut program = Program {
             format: FORMAT,
             name: self.source.name.clone(),
             models,
             data: std::mem::take(&mut self.data),
+            types,
             forbids,
             agents: defs,
             outside,

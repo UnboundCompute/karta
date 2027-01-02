@@ -150,7 +150,7 @@ impl Checker<'_> {
                 "Two things with one name are easy to mix up. Choose another name",
             );
         }
-        let slot = self.slot();
+        let (slot, ty) = (self.slot(), self.open(ty));
         if let Some(scope) = self.scopes.last_mut() {
             scope.push(Var {
                 name: n.text.clone(),

@@ -1,11 +1,12 @@
 //! Is a value that was saved by an older program still what the newest one expects.
 
 use crate::ai::Shape;
-use crate::program::DataDef;
+use crate::program::Program;
 use crate::value::{RowId, Type, Value};
 
-pub(super) fn fits(v: &Value, ty: &Type, data: &[DataDef]) -> bool {
-    let inner = |v: &Value, ty: &Type| fits(v, ty, data);
+pub(super) fn fits(v: &Value, ty: &Type, of: &Program) -> bool {
+    let data = &of.data;
+    let inner = |v: &Value, ty: &Type| fits(v, ty, of);
     match (ty, v) {
         (Type::Any, _) => true,
         (Type::Unit | Type::Never, Value::Unit) => true,
@@ -35,6 +36,7 @@ pub(super) fn fits(v: &Value, ty: &Type, data: &[DataDef]) -> bool {
                     .all(|(n, t)| all.iter().any(|(m, v)| m == n && inner(v, t)))
         }
         (Type::Data(name), Value::Ref(of, _)) => name == of && data.iter().any(|d| d.name == *name),
+        (Type::Own(name), _) => of.types.iter().any(|(n, t)| n == name && inner(v, t)),
         (Type::Map(k, t), Value::Map(all)) => all.iter().all(|(a, b)| inner(a, k) && inner(b, t)),
         (Type::Union(_, all), Value::Variant(n, of)) => all.iter().any(|(m, t)| {
             m == n

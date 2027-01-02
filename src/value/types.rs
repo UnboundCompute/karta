@@ -40,6 +40,8 @@ pub enum Type {
     Map(Box<Type>, Box<Type>),
     /// A type of the program that is one of several things.
     Union(String, Vec<(String, Option<Type>)>),
+    /// A type of the program that holds itself, by its name, where it stands inside a type.
+    Own(String),
 }
 
 impl Type {
@@ -57,7 +59,7 @@ impl Type {
     pub fn show(&self) -> String {
         match self {
             Type::Map(k, v) => format!("Map<{}, {}>", k.show(), v.show()),
-            Type::Union(name, _) => name.clone(),
+            Type::Union(name, _) | Type::Own(name) => name.clone(),
             Type::Any => "unknown".into(),
             Type::Unit => "nothing".into(),
             Type::Never => "nothing".into(),
@@ -90,7 +92,9 @@ impl Type {
             | (Type::Action(a), Type::Action(b))
             | (Type::Think(a), Type::Think(b)) => a.fits(b),
             (Type::Map(a, b), Type::Map(c, d)) => a.fits(c) && b.fits(d),
-            (Type::Union(a, _), Type::Union(b, _)) => a == b,
+            (Type::Union(a, _) | Type::Own(a), Type::Union(b, _) | Type::Own(b))
+            | (Type::Own(a), Type::Record(b, _))
+            | (Type::Record(a, _), Type::Own(b)) => a == b,
             (Type::Record(m, _), Type::Record(n, _))
                 if !m.is_empty() && !n.is_empty() && m != n =>
             {

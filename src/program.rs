@@ -44,6 +44,9 @@ pub struct Program {
     #[serde(default)]
     pub models: Vec<ModelDef>,
     pub data: Vec<DataDef>,
+    /// The types that hold themselves. All others stand where they are used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<(String, Type)>,
     pub forbids: Vec<Rule>,
     pub agents: Vec<AgentDef>,
     /// Every function, also those of agents. Code calls them by their place in this list.

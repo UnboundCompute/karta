@@ -23,7 +23,7 @@ impl Checker<'_> {
         let mut ends = Vec::new();
         let mut covered: Vec<&Pattern> = Vec::new();
         for arm in arms {
-            if missing(&ty, &covered).is_none() {
+            if self.missing(&ty, &covered).is_none() {
                 self.wrong(
                     arm.span,
                     "This line can never match: the ones above cover everything",
@@ -90,7 +90,7 @@ impl Checker<'_> {
             }
             self.scopes.pop();
         }
-        if let Some(m) = missing(&ty, &covered) {
+        if let Some(m) = self.missing(&ty, &covered) {
             self.wrong_hint(
                 Span::new(span.start, subject.span.end),
                 format!("This `match` does not say what to do with `{m}`"),
@@ -105,6 +105,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn pattern(&mut self, p: &Pattern, ty: &Type) -> Pat {
+        let ty = &self.open(ty.clone());
         let fixed = |c: &mut Self, v: Value, t: Type, span: Span| {
             if !t.fits(ty) {
                 c.wrong(
@@ -173,61 +174,65 @@ impl Checker<'_> {
     }
 }
 
-/// An example of what the patterns leave out, or `None` if they cover everything.
-fn missing(ty: &Type, patterns: &[&Pattern]) -> Option<String> {
-    if patterns
-        .iter()
-        .any(|p| matches!(p, Pattern::Any | Pattern::Bind(_)))
-    {
-        return None;
-    }
-    if let Some(variants) = ty.variants() {
-        for (name, payload) in variants {
-            let mut inner = Vec::new();
-            let mut whole = false;
-            let mut seen = false;
-            for p in patterns {
-                if let Pattern::Variant(n, i) = p
-                    && n.text == name
-                {
-                    seen = true;
-                    match i.as_slice() {
-                        [] => whole = true,
-                        [p] => inner.push(p),
-                        ps => {
-                            let any = |p: &Pattern| matches!(p, Pattern::Any | Pattern::Bind(_));
-                            whole |= ps.iter().all(any);
+impl Checker<'_> {
+    /// An example of what the patterns leave out, or `None` if they cover everything.
+    fn missing(&mut self, ty: &Type, patterns: &[&Pattern]) -> Option<String> {
+        let ty = &self.open(ty.clone());
+        if patterns
+            .iter()
+            .any(|p| matches!(p, Pattern::Any | Pattern::Bind(_)))
+        {
+            return None;
+        }
+        if let Some(variants) = ty.variants() {
+            for (name, payload) in variants {
+                let mut inner = Vec::new();
+                let mut whole = false;
+                let mut seen = false;
+                for p in patterns {
+                    if let Pattern::Variant(n, i) = p
+                        && n.text == name
+                    {
+                        seen = true;
+                        match i.as_slice() {
+                            [] => whole = true,
+                            [p] => inner.push(p),
+                            ps => {
+                                let any =
+                                    |p: &Pattern| matches!(p, Pattern::Any | Pattern::Bind(_));
+                                whole |= ps.iter().all(any);
+                            }
                         }
                     }
                 }
+                if !seen {
+                    return Some(match payload {
+                        Some(_) => format!("{name}(...)"),
+                        None => name,
+                    });
+                }
+                if let (false, Some(t)) = (whole, payload)
+                    && let Some(m) = self.missing(&t, &inner)
+                {
+                    return Some(format!("{name}({m})"));
+                }
             }
-            if !seen {
-                return Some(match payload {
-                    Some(_) => format!("{name}(...)"),
-                    None => name,
-                });
-            }
-            if let (false, Some(t)) = (whole, payload)
-                && let Some(m) = missing(&t, &inner)
-            {
-                return Some(format!("{name}({m})"));
-            }
+            return None;
         }
-        return None;
+        if *ty == Type::Bool {
+            let has = |b| {
+                patterns
+                    .iter()
+                    .any(|p| matches!(p, Pattern::Bool(x, _) if *x == b))
+            };
+            return match (has(true), has(false)) {
+                (true, true) => None,
+                (true, _) => Some("false".into()),
+                _ => Some("true".into()),
+            };
+        }
+        Some("any other value".into())
     }
-    if *ty == Type::Bool {
-        let has = |b| {
-            patterns
-                .iter()
-                .any(|p| matches!(p, Pattern::Bool(x, _) if *x == b))
-        };
-        return match (has(true), has(false)) {
-            (true, true) => None,
-            (true, _) => Some("false".into()),
-            _ => Some("true".into()),
-        };
-    }
-    Some("any other value".into())
 }
 
 fn binds(p: &Pattern) -> bool {

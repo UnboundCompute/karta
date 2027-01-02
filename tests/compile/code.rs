@@ -50,7 +50,7 @@ fn mistakes_in_code() {
         "8:25",
         "An Int has no field `z`",
     );
-    one(&top("type T { next: T }"), "9:16", "`T` holds itself");
+    one(&top("type T { next: T }"), "9:6", "No `T` can ever be made");
     one(
         &top("type P { x: Int }\nfn f() { let p = P(x: 1)\np.x = 2 }"),
         "11:1",
