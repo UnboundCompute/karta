@@ -93,6 +93,7 @@ impl Checker<'_> {
         all: &mut Vec<program::Case>,
         name: &str,
         values: &[Outer],
+        last: Option<&str>,
     ) {
         for s in &c.body.stmts {
             if let StmtKind::Inner(inner) = &s.kind {
@@ -100,7 +101,18 @@ impl Checker<'_> {
                 let above = values.iter();
                 let above = above.filter(|v| v.name.span.start < inner.span.start);
                 let above: Vec<Outer> = above.cloned().collect();
+                let first = all.len();
                 self.case_in(inner, all, Some((name, &above)));
+                let plan = all.get(first).and_then(|c| c.plan.as_ref());
+                if let Some(last) = last
+                    && plan.is_some_and(|p| p.needs.iter().any(|n| n == last))
+                {
+                    self.wrong_hint(
+                        inner.span,
+                        format!("This case uses `{last}`, and the case around it ends as soon as `{last}` has a value, so it can never be used"),
+                        format!("Write a step after `{last}` that waits for something, or do this in a step after `{last}`"),
+                    );
+                }
             }
         }
         if has_remind(&c.body) {
