@@ -44,6 +44,22 @@ impl Desk<'_> {
         })
     }
 
+    /// Is this message the one after the list, or the one after a question was picked from it.
+    pub(crate) fn just_listed(&self, event: i64, person: &str) -> Res<bool> {
+        let list = self.listed(person)?;
+        let Some(one) = list.first() else {
+            return Ok(false);
+        };
+        let between: i64 = self
+            .tx
+            .prepare_cached(
+                "SELECT COUNT(*) FROM karta_events WHERE sender = ?1 AND seq > ?2 AND seq < ?3",
+            )?
+            .query_row(params![person, one.heard, event], |r| r.get(0))?;
+        let picked = list.iter().any(|l| l.place == PICKED);
+        Ok(between == i64::from(picked))
+    }
+
     /// Notes the order in which the person was shown these questions, after this message.
     pub(crate) fn list_questions(&self, person: &str, event: i64, asked: &[&Asked]) -> Res<()> {
         for (q, place) in asked.iter().zip(1_i64..) {

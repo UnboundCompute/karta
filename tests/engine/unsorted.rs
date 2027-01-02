@@ -64,3 +64,17 @@ fn what_was_asked_during_the_call_does_not_take_the_message() {
     b.idle();
     assert_eq!(b.texts(), ["A?", "B?", "A was 4"]);
 }
+
+#[test]
+fn a_number_picks_from_the_list_also_with_a_model() {
+    let b = Bench::new("unsorted-pick", &asks());
+    b.tell("a");
+    b.tell("b");
+    let one = r#"{"answer":{"q1":{"kind":"answer","value":4},"q2":{"kind":"other_topic"},
+        "belongs":{"kind":"nowhere"}}}"#;
+    b.model.say(&[one]);
+    b.tell("4");
+    b.tell("2");
+    assert_eq!(b.texts(), ["A?", "B?", WHICH, "A was 4"]);
+    assert_eq!(b.model.asked().len(), 1);
+}
