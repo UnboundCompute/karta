@@ -1,12 +1,13 @@
 //! Everything that happens because time has passed, and how long there is to wait.
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 
 use super::events::end_event;
 use super::group::After;
 use super::{Engine, HOLD_FOR, Res};
 use crate::adapters::ModelResult;
 use crate::outside::Ran;
+use crate::records::outside::{Key, Whose};
 use crate::records::{forget, history, private};
 use crate::store::{EngineError, Fault, write_report};
 
@@ -26,20 +27,34 @@ impl Engine {
             .conn
             .prepare_cached(
                 "SELECT id, agent, name FROM karta_work WHERE state = 'waiting' AND until <= ?1
+                   AND (?2 IS NULL OR agent NOT IN (SELECT value FROM json_each(?2)))
                  ORDER BY until, id LIMIT 1",
             )?
-            .query_row([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row(params![now, self.outside.resting_agents()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()?;
         if let Some((id, agent, name)) = due {
             busy = true;
-            self.write("the end of a wait", |desk| {
-                desk.end_wait(id)?;
-                desk.settle(agent, &name)
-            })?;
+            self.apart(
+                &Key::new("wait", id),
+                || Ok(Whose::of(agent)),
+                || {
+                    self.write("the end of a wait", |desk| {
+                        desk.end_wait(id)?;
+                        desk.settle(agent, &name)
+                    })
+                },
+            )?;
         }
         if self.next_every()?.is_some_and(|next| next <= now) {
             let (hash, program) = self.newest.borrow().clone();
-            busy |= self.write("an `every`", |desk| desk.run_every(&program, &hash))?;
+            let whose = || Ok(Whose::default());
+            busy |= self
+                .apart(&Key::new("every", 0), whose, || {
+                    self.write("an `every`", |desk| desk.run_every(&program, &hash))
+                })?
+                .unwrap_or(false);
         }
         let held: Option<(i64, String, String)> = self
             .conn
@@ -71,7 +86,7 @@ impl Engine {
         for (id, attempt) in late {
             busy = true;
             self.sends.borrow_mut().remove(&(id, attempt));
-            self.finish(id, attempt, Ran::Lost("no result came in time".into()))?;
+            self.ran(id, attempt, Ran::Lost("no result came in time".into()))?;
         }
         let late: Vec<i64> = {
             let thinks = self.thinks.borrow();
@@ -81,12 +96,18 @@ impl Engine {
         for id in late {
             busy = true;
             self.thinks.borrow_mut().remove(&id);
-            self.finish_think(
+            self.thought(
                 id,
-                &ModelResult::Failed("The AI took too long".into()).into(),
+                ModelResult::Failed("The AI took too long".into()).into(),
             )?;
         }
-        Ok(busy | self.step_delete()?)
+        let whose = || Ok(Whose::default());
+        let sweep = self.sweep.get();
+        let deleted = self.apart(&Key::new("delete", 0), whose, || self.step_delete())?;
+        if deleted.is_none() {
+            self.sweep.set(sweep);
+        }
+        Ok(busy | deleted.unwrap_or(false))
     }
 
     /// Saves changes of tables in other databases that did not get through at first.
@@ -94,11 +115,24 @@ impl Engine {
         if !self.outside.is_due() {
             return Ok(false);
         }
-        self.write("changes outside", |desk| {
-            let settled = self.outside.settle(desk.tx, desk.now);
-            settled.map_err(ended)
-        })?;
-        Ok(true)
+        let (mut busy, mut all) = (false, true);
+        for address in self.outside.unsettled(&self.conn).map_err(ended)? {
+            let key = Key::new(&format!("settle {address}"), 0);
+            let done = self.apart(
+                &key,
+                || Ok(Whose::default()),
+                || {
+                    self.write("changes outside", |desk| {
+                        let settled = self.outside.settle(desk.tx, desk.now, &address);
+                        settled.map_err(ended)
+                    })
+                },
+            )?;
+            busy |= done.is_some();
+            all &= done == Some(true);
+        }
+        self.outside.settled(all);
+        Ok(busy)
     }
 
     /// Deletes records whose time is over, and what is left of people to forget.
@@ -163,7 +197,7 @@ impl Engine {
 
     /// Is something out whose result still matters?
     pub(super) fn is_out(&self) -> Res<bool> {
-        if !self.sends.borrow().is_empty() {
+        if !self.sends.borrow().is_empty() || self.outside.is_out() {
             return Ok(true);
         }
         // AI calls of cancelled work may hang for minutes. Nobody waits for those.

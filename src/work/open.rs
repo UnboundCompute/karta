@@ -111,10 +111,12 @@ impl Desk<'_> {
         let flow = self
             .tx
             .prepare_cached(&format!(
-                "{} WHERE state = 'open' AND due <= ?1 ORDER BY due, id LIMIT 1",
+                "{} WHERE state = 'open' AND due <= ?1
+                   AND (?2 IS NULL OR agent NOT IN (SELECT value FROM json_each(?2)))
+                 ORDER BY due, id LIMIT 1",
                 Flow::ALL
             ))?
-            .query_row([self.now], Flow::read)
+            .query_row(params![self.now, self.outside.resting_agents()], Flow::read)
             .optional()?;
         let Some(flow) = flow else { return Ok(None) };
         let (close, _) = self.times(flow.id)?;
@@ -220,10 +222,13 @@ impl Desk<'_> {
                 "SELECT f.id, o.state = 'closed' FROM karta_flows f
                  JOIN karta_flows o ON o.id = f.outer
                  WHERE f.outer IS NOT NULL AND f.state IN {}
+                   AND (?1 IS NULL OR f.agent NOT IN (SELECT value FROM json_each(?1)))
                    AND o.state IN ('closed','cancelled','reverted') LIMIT 1",
                 super::LIVE
             ))?
-            .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row([self.outside.resting_agents()], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?)
     }
 

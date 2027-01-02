@@ -5,26 +5,28 @@ use rusqlite::{OptionalExtension, params};
 use super::flow::FlowWork;
 use super::{Engine, Res};
 use crate::program::Code;
+use crate::records::outside::{Key, Whose};
 use crate::store::{Fault, next_turn};
 use crate::turn::{End, Frame, Turn, Who, WorkRef};
 use crate::value::Value;
 use crate::work::{Desk, Programs};
 
+type Row = (
+    i64,
+    i64,
+    String,
+    bool,
+    usize,
+    String,
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    bool,
+);
+
 impl Engine {
     pub(super) fn step_work(&self) -> Res<bool> {
-        type Row = (
-            i64,
-            i64,
-            String,
-            bool,
-            usize,
-            String,
-            String,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            bool,
-        );
         let find = |after: i64| -> Res<Option<Row>> {
             Ok(self
                 .conn
@@ -37,12 +39,13 @@ impl Engine {
                          OR flow IN (SELECT id FROM karta_flows WHERE state IN ('open','reverted','cancelled')))
                        -- Nothing else of an agent runs in the middle of a turn, except cases
                        AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
+                       AND (?2 IS NULL OR agent NOT IN (SELECT value FROM json_each(?2)))
                        AND (state = 'moved'
                          OR NOT EXISTS (SELECT 1 FROM karta_work m INDEXED BY karta_work_moved
                                         WHERE m.agent = w.agent AND m.state = 'moved'))
                      ORDER BY id LIMIT 1",
                 )?
-                .query_row([after], |r| {
+                .query_row(params![after, self.outside.resting_agents()], |r| {
                     Ok((
                         r.get(0)?,
                         r.get(1)?,
@@ -63,11 +66,16 @@ impl Engine {
             None => find(0)?,
             found => found,
         };
-        let Some((id, agent, name, is_on, place, hash, frame, event, parent, flow, cleanup)) = row
-        else {
-            return Ok(false);
-        };
+        let Some(row) = row else { return Ok(false) };
+        let (id, agent) = (row.0, row.1);
         self.last_work.set(id);
+        let whose = || Ok(Whose::of(agent));
+        self.apart(&Key::new("work", id), whose, || self.run_work(row))?;
+        Ok(true)
+    }
+
+    fn run_work(&self, row: Row) -> Res<()> {
+        let (id, agent, name, is_on, place, hash, frame, event, parent, flow, cleanup) = row;
         if let (Some(flow), None, false) = (flow, parent, cleanup) {
             self.step_flow(FlowWork {
                 id,
@@ -78,7 +86,7 @@ impl Engine {
                 event,
                 flow,
             })?;
-            return Ok(true);
+            return Ok(());
         }
         let program = self.library.get(&self.conn, &hash)?;
         let newest = self.newest();
@@ -158,7 +166,7 @@ impl Engine {
                 desk.report(agent, &format!("The {what} `{name}` stopped: {why}"))
             })?,
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Saves what work waits for, or how it ended.

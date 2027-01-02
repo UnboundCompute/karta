@@ -33,7 +33,7 @@ pub(super) fn open(url: &str, own: &Path) -> Result<Opened, String> {
         .and_then(|()| conn.pragma_update(None, "foreign_keys", true))
         .and_then(|()| conn.pragma_update(None, "synchronous", "FULL"));
     ready.map_err(|e| e.to_string())?;
-    Ok((Box::new(Lite(conn)), Box::new(Sql)))
+    Ok(Box::new(Lite(conn)))
 }
 
 fn why(e: rusqlite::Error) -> Why {
@@ -79,7 +79,7 @@ impl Session for Lite {
     }
 }
 
-struct Sql;
+pub(super) struct Sql;
 
 /// Does a column of this kind hold times as texts, as SQLite's own functions write them?
 fn is_text(kind: &str) -> bool {

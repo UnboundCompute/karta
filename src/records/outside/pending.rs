@@ -2,8 +2,8 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::link::Why;
-use super::{Away, Redo, lock};
+use super::worker::{Ask, Reply};
+use super::{Away, Redo};
 use crate::records::table::{Row, Table};
 use crate::store::{Fault, json, unjson};
 use crate::value::Value;
@@ -50,8 +50,16 @@ pub(super) fn addresses(tx: &Connection) -> Result<Vec<String>, Fault> {
 /// Makes the changes that the other database does not have, and gives back those that it
 /// refused. Nobody can wait for an answer any more, so the caller reports them.
 pub(super) fn settle(tx: &Connection, db: &Away) -> Result<Vec<(Redo, String)>, Stuck> {
-    let there = |w: Why| Stuck::There(w.text().into());
-    let done = lock(&db.link).done().map_err(there)?;
+    let ask = |ask: Ask| {
+        db.call(ask).map_err(|e| match e {
+            Fault::Error(why) => Stuck::There(why),
+            e => Stuck::Own(e),
+        })
+    };
+    let done = match ask(Ask::Done)? {
+        Reply::Number(n) => n,
+        _ => 0,
+    };
     let clear = |seq: i64| {
         tx.prepare_cached("DELETE FROM karta_outside WHERE address = ?1 AND seq <= ?2")?
             .execute(params![db.address, seq])
@@ -64,26 +72,25 @@ pub(super) fn settle(tx: &Connection, db: &Away) -> Result<Vec<(Redo, String)>, 
     let mut refused = Vec::new();
     let mut last = done;
     if !rows.is_empty() {
-        lock(&db.link).begin().map_err(there)?;
+        ask(Ask::Begin)?;
     }
     for (seq, change) in rows {
         let change: Redo = unjson(&change)?;
         let result = make(db, &change);
-        let mut link = lock(&db.link);
-        link.end_step(result.is_ok());
-        let again = link.is_broken() || std::mem::take(&mut link.busy);
+        if let Err(Fault::Engine(e)) = result {
+            return Err(Stuck::Own(e.into()));
+        }
+        let again = db.line(|l| l.again);
+        db.all.end_step(result.is_ok());
         last = seq;
         match result {
-            Ok(()) => {}
-            Err(Fault::Engine(e)) => return Err(Stuck::Own(e.into())),
             Err(Fault::Error(why)) if again => return Err(Stuck::There(why)),
             Err(Fault::Error(why)) => refused.push((change, why)),
+            _ => {}
         }
     }
-    let mut link = lock(&db.link);
-    link.last = link.last.max(last);
     if last > done {
-        link.save().map_err(there)?;
+        ask(Ask::Save(last))?;
         clear(last)?;
     }
     Ok(refused)
@@ -92,7 +99,7 @@ pub(super) fn settle(tx: &Connection, db: &Away) -> Result<Vec<(Redo, String)>, 
 fn make(db: &Away, change: &Redo) -> Result<(), Fault> {
     let table = Table {
         def: &change.def,
-        db: Box::new(db.again()),
+        db: Box::new(db.clone()),
         owner: 0,
     };
     let row = |values: &Vec<Value>| Row {

@@ -10,6 +10,7 @@ use super::{Engine, MAX_OUT, MINUTE, Res, SECOND};
 use crate::adapters::{Letter, SendRequest};
 use crate::gate;
 use crate::outside::Ran;
+use crate::records::outside::Key;
 use crate::store::unjson;
 use crate::value::Value;
 
@@ -33,12 +34,13 @@ impl Engine {
                    SELECT 1 FROM karta_actions b WHERE b.state = 'sending' AND b.agent = a.agent)
                  -- That case may still cancel it.
                  AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
+                 AND (?1 IS NULL OR agent NOT IN (SELECT value FROM json_each(?1)))
                  ORDER BY id LIMIT 1",
             )?
-            .query_row([], |r| r.get(0))
+            .query_row([self.outside.resting_agents()], |r| r.get(0))
             .optional()?;
         match next {
-            Some(id) => self.send(id, false).map(|()| true),
+            Some(id) => self.send_apart(id, false),
             None => Ok(false),
         }
     }
@@ -51,14 +53,24 @@ impl Engine {
             .conn
             .prepare_cached(
                 "SELECT id FROM karta_actions WHERE state = 'recovering' AND next <= ?1
+                   AND (?2 IS NULL OR agent NOT IN (SELECT value FROM json_each(?2)))
                  ORDER BY next, id LIMIT 1",
             )?
-            .query_row([self.now()], |r| r.get(0))
+            .query_row(params![self.now(), self.outside.resting_agents()], |r| {
+                r.get(0)
+            })
             .optional()?;
         match next {
-            Some(id) => self.send(id, true).map(|()| true),
+            Some(id) => self.send_apart(id, true),
             None => Ok(false),
         }
+    }
+
+    fn send_apart(&self, id: i64, again: bool) -> Res<bool> {
+        let key = Key::new(if again { "resend" } else { "send" }, id);
+        let whose = || self.whose_row("karta_actions", id);
+        self.apart(&key, whose, || self.send(id, again))?;
+        Ok(true)
     }
 
     /// Checks the rules once more, saves that the action is being sent, and only then sends.

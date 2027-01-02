@@ -2,6 +2,7 @@
 
 use super::flow::find;
 use super::{Engine, Res};
+use crate::records::outside::{Key, Whose};
 use crate::store::next_turn;
 use crate::work::{Change, Desk, Due, Flow};
 
@@ -9,20 +10,25 @@ impl Engine {
     pub(super) fn step_due(&self) -> Res<bool> {
         // A case ends with the one around it.
         if let Some((flow, closed)) = self.write("a case left behind", |desk| desk.orphan())? {
-            if closed {
-                self.write("a case closed with another", |desk| desk.close_flow(flow))?;
-            } else if let Err(why) = self.change_flow(flow, &Change::Cancel)? {
-                return Err(crate::store::EngineError::Other(why));
-            }
+            let whose = || self.whose_row("karta_flows", flow);
+            self.apart(&Key::new("case left behind", flow), whose, || {
+                if closed {
+                    self.write("a case closed with another", |desk| desk.close_flow(flow))?;
+                } else if let Err(why) = self.change_flow(flow, &Change::Cancel)? {
+                    return Err(crate::store::EngineError::Other(why));
+                }
+                Ok(())
+            })?;
             return Ok(true);
         }
         let Some((flow, due)) = self.write("the times of cases", |desk| desk.due_flow())? else {
             return Ok(false);
         };
-        match due {
-            Due::Close => self.write("the end of a case", |desk| desk.close_flow(flow.id))?,
-            Due::Remind => self.write("a reminder", |desk| self.remind(desk, &flow))?,
-        }
+        let whose = || Ok(Whose::of(flow.agent));
+        self.apart(&Key::new("case", flow.id), whose, || match due {
+            Due::Close => self.write("the end of a case", |desk| desk.close_flow(flow.id)),
+            Due::Remind => self.write("a reminder", |desk| self.remind(desk, &flow)),
+        })?;
         Ok(true)
     }
 
