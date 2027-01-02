@@ -9,7 +9,7 @@ use crate::settings::AfterFailure;
 use crate::store::{Fault, json, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
-use crate::work::{Change, Desk};
+use crate::work::{Change, Desk, Flow};
 
 /// For an agent without a model, and for an AI that gives no answer.
 const PLAIN: &str = "This could not be completed, so please disregard the last messages about it.";
@@ -47,21 +47,62 @@ impl Engine {
 
     /// What somebody does to a flow by hand.
     pub(super) fn change_flow(&self, id: i64, change: &Change) -> Res<Result<(), String>> {
-        self.write("a change of a flow", |desk| {
-            if *change != Change::Cancel {
-                return desk.change_flow(id, change);
-            }
-            let (flow, frame) = match desk.cancel_flow(id)? {
-                Ok(found) => found,
-                Err(why) => return Ok(Err(why)),
-            };
-            let (program, kind) = (self.newest(), self.kind(flow.agent)?);
-            // Without a transaction, what was said stays true.
-            if find(&program, &kind, &flow.name).is_none_or(|(_, _, plan)| plan.transaction) {
-                self.tell_all(desk, flow.agent, flow.work, id, frame)?;
-            }
-            Ok(Ok(()))
+        self.write("a change of a flow", |desk| match change {
+            Change::Cancel => self.stop_flow(desk, id, false),
+            _ => desk.change_flow(id, change),
         })
+    }
+
+    /// Ends a case whose time is over.
+    pub(super) fn close_flow(&self, desk: &Desk, id: i64) -> Res<()> {
+        let Some(flow) = desk.flow(id)? else {
+            return Ok(());
+        };
+        match self.goes_back(&flow)? {
+            // It says itself why it cannot be, which is no matter here.
+            true => self.stop_flow(desk, id, true).map(|_ended| ()),
+            false => {
+                self.end_inner(desk, id, true)?;
+                desk.close_flow(&flow)
+            }
+        }
+    }
+
+    /// Is what a case has done taken back when it does not come to its end?
+    fn goes_back(&self, flow: &Flow) -> Res<bool> {
+        let (program, kind) = (self.newest(), self.kind(flow.agent)?);
+        Ok(find(&program, &kind, &flow.name).is_none_or(|(_, _, plan)| plan.transaction))
+    }
+
+    /// Takes back what a case has done, and tells people.
+    fn stop_flow(&self, desk: &Desk, id: i64, closed: bool) -> Res<Result<(), String>> {
+        self.end_inner(desk, id, closed)?;
+        let (flow, frame) = match desk.cancel_flow(id)? {
+            Ok(found) => found,
+            Err(why) => return Ok(Err(why)),
+        };
+        if closed {
+            desk.mark_flow(id, "closed", &flow.step, None)?;
+        }
+        // Without a transaction, what was said stays true.
+        if self.goes_back(&flow)? {
+            self.tell_all(desk, flow.agent, flow.work, id, frame)?;
+        }
+        Ok(Ok(()))
+    }
+
+    /// Ends the open cases in this one before it, as they came later. Each one goes by its own
+    /// `transaction`.
+    pub(super) fn end_inner(&self, desk: &Desk, outer: i64, closed: bool) -> Res<()> {
+        for id in desk.inner_open(outer)? {
+            match closed {
+                true => self.close_flow(desk, id)?,
+                false => {
+                    let _ended = self.stop_flow(desk, id, false)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The words for the first person are there.

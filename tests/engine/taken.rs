@@ -117,3 +117,46 @@ fn branches_act_at_the_same_time() {
     b.say("go");
     until("both are out", || s.count() == 2);
 }
+
+/// A case that nobody answers, with one inside it, until its time is over.
+fn out_of_time(name: &str, line: &str) -> (Bench, Server) {
+    let s = Server::start((0..6).map(|_| ok()));
+    let lines = format!(
+        "  case exact \"go\" {{
+    remember 1.hour
+    {line}
+    step a {{ Rec.add(n: 0)  pay(0)?  do help()  mail(3)?  send(person, \"booked\") }}
+    step b = ask<Text>(person, \"Sure?\", exact: true)
+    step c {{ send(person, b) }}
+  }}{HELP}"
+    );
+    let text = with_records(&s, &lines);
+    let mut b = Bench::new(name, &text);
+    b.tell("go");
+    b.restart_after_a_crash(&text);
+    b.advance(3_600_000);
+    b.idle();
+    b.idle();
+    assert_eq!(b.rows("SELECT state FROM karta_flows"), ["closed"]);
+    (b, s)
+}
+
+#[test]
+fn a_case_whose_time_is_over_is_taken_back() {
+    let (b, s) = out_of_time("time-over", "");
+    assert_eq!(b.rows("SELECT n FROM Rec"), [""; 0]);
+    assert_eq!(paths(&s)[4..], ["/undo2", "/undo1", "/undo0"]);
+    assert_eq!(b.reports(), ["`mail` has no `undo`"]);
+    let texts = b.texts();
+    assert_eq!(texts[..2], ["booked", "Sure?"]);
+    assert!(texts[2].starts_with("This could not be completed"));
+}
+
+#[test]
+fn without_a_transaction_all_stays_when_the_time_is_over() {
+    let (b, s) = out_of_time("time-over-off", "transaction off");
+    assert_eq!(b.rows("SELECT n FROM Rec ORDER BY n"), ["0", "1", "2"]);
+    assert_eq!(paths(&s).len(), 4);
+    assert_eq!(b.reports(), [""; 0]);
+    assert_eq!(b.texts(), ["booked", "Sure?"]);
+}

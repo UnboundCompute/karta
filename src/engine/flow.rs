@@ -42,7 +42,7 @@ impl Engine {
         };
         let bytes = w.frame.len();
         let mut frame = Frame::read(&w.frame)?;
-        if matches!(flow.state.as_str(), "reverted" | "cancelled") {
+        if matches!(flow.state.as_str(), "reverted" | "cancelled" | "closed") {
             return self.tell_next(&w, frame);
         }
         let newest = self.newest();
@@ -164,6 +164,7 @@ impl Engine {
         let place = desk.place();
         desk.drop_thinks(w.id)?;
         desk.close_questions(w.id, None)?;
+        self.end_inner(desk, flow.id, false)?;
         let taken = desk.take_back_all(w.agent, w.id)?;
         self.settle_all(desk, w.agent, taken.stopped)?;
         desk.clear_answers(flow.id, (!plan.transaction).then_some(step))?;

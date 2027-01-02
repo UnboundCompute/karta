@@ -232,15 +232,23 @@ impl Desk<'_> {
             .optional()?)
     }
 
-    /// Ends a case whose time is over. What it has done stays.
-    pub(crate) fn close_flow(&self, id: i64) -> Res<()> {
-        let Some(flow) = self.flow(id)? else {
-            return Ok(());
-        };
-        self.let_go(id, None)?;
+    /// The open cases directly in this one, the newest first.
+    pub(crate) fn inner_open(&self, outer: i64) -> Res<Vec<i64>> {
+        let sql = format!(
+            "SELECT id FROM karta_flows WHERE outer = ?1 AND state IN {} ORDER BY id DESC",
+            super::LIVE
+        );
+        let mut stmt = self.tx.prepare_cached(&sql)?;
+        let all = stmt.query_map([outer], |r| r.get(0))?;
+        Ok(all.collect::<Result<_, _>>()?)
+    }
+
+    /// Ends a case without a transaction whose time is over. What it has done stays.
+    pub(crate) fn close_flow(&self, flow: &Flow) -> Res<()> {
+        self.let_go(flow.id, None)?;
         self.forget(flow.work)?;
         // It says itself why it cannot be, which is no matter here.
-        let _ended = self.cancel_flow(id)?;
-        self.mark_flow(id, "closed", &flow.step, None)
+        let _ended = self.cancel_flow(flow.id)?;
+        self.mark_flow(flow.id, "closed", &flow.step, None)
     }
 }

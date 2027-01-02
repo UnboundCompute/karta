@@ -41,7 +41,7 @@ impl Engine {
                      FROM karta_work w
                      WHERE state IN ('ready','moved') AND id > ?1
                        AND (flow IS NULL OR parent IS NOT NULL OR cleanup IS 1
-                         OR flow IN (SELECT id FROM karta_flows WHERE state IN ('open','reverted','cancelled')))
+                         OR flow IN (SELECT id FROM karta_flows WHERE state IN ('open','reverted','cancelled','closed')))
                        -- Nothing else of an agent runs in the middle of a turn, except cases
                        AND agent NOT IN (SELECT agent FROM karta_events WHERE stage = 'moved')
                        -- Nor anything later while a turn waits for another database

@@ -14,7 +14,9 @@ impl Engine {
             let whose = || self.whose_row("karta_flows", flow);
             self.apart(&Key::new("case left behind", flow), whose, || {
                 let done = match closed {
-                    true => self.write("a case closed with another", |desk| desk.close_flow(flow)),
+                    true => self.write("a case closed with another", |desk| {
+                        self.close_flow(desk, flow)
+                    }),
                     false => match self.change_flow(flow, &Change::Cancel) {
                         Ok(Err(why)) => return Err(crate::store::EngineError::Other(why)),
                         done => done.map(|_| ()),
@@ -30,7 +32,9 @@ impl Engine {
         let whose = || Ok(Whose::of(flow.agent));
         self.apart(&Key::new("case", flow.id), whose, || {
             let done = match due {
-                Due::Close => self.write("the end of a case", |desk| desk.close_flow(flow.id)),
+                Due::Close => {
+                    self.write("the end of a case", |desk| self.close_flow(desk, flow.id))
+                }
                 Due::Remind => self.write("a reminder", |desk| self.remind(desk, &flow)),
             };
             self.or_end(done, Piece::Flow(flow.id))
