@@ -225,8 +225,9 @@ pub fn start_at(
     };
     engine.install(program)?.map_err(EngineError::Other)?;
     engine.recover()?;
-    engine.cancel_waiting()?;
+    // Taking back needs the earlier changes to be there.
     engine.step_outside()?;
+    engine.cancel_waiting()?;
     engine.save()?;
     let changed = engine.changed.take();
     let thread = std::thread::Builder::new()
