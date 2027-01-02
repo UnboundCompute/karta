@@ -24,16 +24,26 @@ fn queue_runs_one_after_another() {
 
 #[test]
 fn merge_gives_waiting_events_together() {
+    merges("merge", "as reply merge");
+}
+
+#[test]
+fn merge_needs_no_name() {
+    merges("merge unnamed", "merge");
+}
+
+fn merges(name: &str, how: &str) {
     let b = Bench::new(
-        "merge",
+        name,
         &agent(
-            "  allow send(to, _) if to == person
-  on Message(ms) as reply merge {
+            &"  allow send(to, _) if to == person
+  on Message(ms) HOW {
     let a = think<Text>(Context(\"x\"))?
     var joined = \"\"
     for m in ms { joined = joined + m.text + \";\" }
     send(person, joined)?
-  }",
+  }"
+            .replace("HOW", how),
         ),
     );
     b.model.plan([hang("x")]);
@@ -54,16 +64,26 @@ fn merge_gives_waiting_events_together() {
 
 #[test]
 fn interrupt_cancels_busy_work_after_its_first_turn() {
+    interrupts("interrupt", "as reply interrupt");
+}
+
+#[test]
+fn interrupt_needs_no_name() {
+    interrupts("interrupt unnamed", "interrupt");
+}
+
+fn interrupts(name: &str, how: &str) {
     let b = Bench::new(
-        "interrupt",
+        name,
         &agent(
-            "  allow send(to, _) if to == person
+            &"  allow send(to, _) if to == person
   data Log(line: Text) writer Helper keep 7.days
-  on Message(m) as reply interrupt {
+  on Message(m) HOW {
     Log.add(m.text)
     let a = think<Text>(Context(m.text))?
     send(person, a)?
-  }",
+  }"
+            .replace("HOW", how),
         ),
     );
     b.model.plan([hang("late 1"), hang("late 2")]);
