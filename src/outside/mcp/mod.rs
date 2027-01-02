@@ -296,7 +296,8 @@ fn open(program: &Arc<Program>, settings: &Arc<Settings>, def: &ServerDef) -> Re
             code,
             Given::default(),
             Duration::from_secs(1),
-        ),
+        )
+        .map(|(v, _)| v),
         None => Ok(Value::Record(Vec::new())),
     };
     let end = Instant::now() + OPEN_WITHIN;

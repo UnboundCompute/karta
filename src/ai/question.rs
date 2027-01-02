@@ -40,6 +40,14 @@ pub struct Question {
     pub live: Option<String>,
 }
 
+fn has_file(values: &[Value]) -> bool {
+    values.iter().any(|v| match v {
+        Value::File(_) => true,
+        Value::Context(all) => has_file(all),
+        _ => false,
+    })
+}
+
 impl Question {
     /// A question of Karta itself. `purpose` says what to do and stands where instructions
     /// stand. What people wrote belongs in `fact`, which the AI gets as plain content.
@@ -75,8 +83,11 @@ impl Question {
 
     /// Adds the values of a `Context`. It may hold another one, whose role is a role too.
     pub fn add(&mut self, values: &[Value]) {
+        // A picture can come without words, and services refuse an empty text.
+        let files = has_file(values);
         for v in values {
             match v {
+                Value::Text(t) if files && t.trim().is_empty() => {}
                 Value::Context(inner) => self.add(inner),
                 Value::Role(text) => {
                     if !self.role.is_empty() {

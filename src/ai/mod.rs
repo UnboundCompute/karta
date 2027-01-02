@@ -1,5 +1,6 @@
 //! What Karta keeps and checks for the AI, whichever service answers.
 
+mod arrived;
 mod begin;
 mod calls;
 mod chat;
@@ -12,6 +13,7 @@ mod shape;
 mod store;
 mod when;
 
+pub use arrived::{MOST_BYTES, arrived, decoded, drop_unused, keep_all, used, without_files};
 pub(crate) use calls::rounds;
 pub use chat::{History, heard, history, said};
 pub use files::{FileRef, attached, keep, read_bytes, read_file};

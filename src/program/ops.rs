@@ -100,6 +100,12 @@ pub enum Op {
     File {
         image: bool,
     },
+    /// The name and the base64 on the stack to a file.
+    Decode {
+        image: bool,
+    },
+    /// A list of files, or one that may be missing, to what a `Context` takes.
+    Files,
     /// The chat before the message that is the first value of this code.
     Chat,
     /// A value and the people of a group in `config.yaml`, read each time.

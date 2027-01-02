@@ -1,7 +1,7 @@
 //! What a turn asks the AI for.
 
 use super::{Frame, Res, Turn, Who, error};
-use crate::adapters::ToolInfo;
+use crate::adapters::{Attached, ToolInfo};
 use crate::ai::{self, Asker, History, Question, Shape};
 use crate::gate;
 use crate::program::{Ask, FIRST_SLOT};
@@ -202,8 +202,16 @@ impl Turn<'_> {
 
     pub(super) fn file(&mut self, path: &str, image: bool) -> Res<Value> {
         match ai::read_file(self.desk.settings, path, image) {
-            Ok(file) => Ok(Value::File(ai::keep(self.desk.tx, file)?)),
+            Ok(file) => self.take(file),
             Err(why) => error(why),
+        }
+    }
+
+    /// Saves a file. The code of an action has no database, so there its hands hold it.
+    pub(super) fn take(&mut self, file: Attached) -> Res<Value> {
+        match &mut self.outside {
+            Some(hands) => hands.hold(file).map(Value::File).or_else(error),
+            None => Ok(Value::File(ai::keep(self.desk.tx, file)?)),
         }
     }
 }

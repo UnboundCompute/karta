@@ -5,14 +5,15 @@ use sha2::{Digest, Sha256};
 
 use super::request::Request;
 use super::{Site, hex};
-use crate::adapters::lock;
+use crate::adapters::{Attached, lock};
 use crate::store::EngineError;
-use crate::webchat::No;
+use crate::webchat::{MOST_FILES, No};
 
 const PAGE: &str = include_str!("index.html");
 const STYLE: &str = include_str!("app.css");
 const SCRIPT: &str = include_str!("app.js");
 const FLOWS: &str = include_str!("flows.js");
+const FILES: &str = include_str!("files.js");
 const ICON: &str = include_str!("icon.svg");
 
 const REPORTS: i64 = 50;
@@ -55,6 +56,25 @@ impl From<EngineError> for Answer {
     }
 }
 
+/// The files of a message: a list of `{"name": ..., "data": base64}`.
+fn files(sent: &Json) -> Result<Vec<Attached>, Answer> {
+    let wrong = || refuse(400, "The files of the message cannot be read");
+    let sent = match sent {
+        Json::Null => return Ok(Vec::new()),
+        sent => sent.as_array().ok_or_else(wrong)?,
+    };
+    if sent.len() > MOST_FILES {
+        let why = format!("A message can have at most {MOST_FILES} files");
+        return Err(refuse(400, why));
+    }
+    let one = |f: &Json| {
+        let (name, data) = (f["name"].as_str(), f["data"].as_str());
+        let (name, data) = name.zip(data).ok_or_else(wrong)?;
+        crate::ai::decoded(name, data, false).map_err(|why| refuse(400, why))
+    };
+    sent.iter().map(one).collect()
+}
+
 impl Site {
     pub(super) fn answer(&self, r: &Request) -> Result<Answer, Answer> {
         let host = r.header("host")?.unwrap_or_default().to_ascii_lowercase();
@@ -74,6 +94,7 @@ impl Site {
                 "/app.css" => ("text/css", STYLE.into()),
                 "/app.js" => ("text/javascript", SCRIPT.into()),
                 "/flows.js" => ("text/javascript", FLOWS.into()),
+                "/files.js" => ("text/javascript", FILES.into()),
                 "/icon.svg" => ("image/svg+xml", ICON.into()),
                 _ => return Err(refuse(404, "There is nothing here")),
             };
@@ -86,14 +107,7 @@ impl Site {
                 body,
             });
         }
-        let token = r.header("x-karta-token")?.unwrap_or_default();
-        // Takes the same time wherever the first difference is.
-        if aws_lc_rs::constant_time::verify_slices_are_equal(
-            token.as_bytes(),
-            self.token.as_bytes(),
-        )
-        .is_err()
-        {
+        if !self.knows(r) {
             return Err(refuse(403, "Wrong token"));
         }
         match (is_get, r.path.as_str()) {
@@ -117,6 +131,14 @@ impl Site {
         }
     }
 
+    /// Does this come from our own page?
+    pub(super) fn knows(&self, r: &Request) -> bool {
+        let token = r.header("x-karta-token").ok().flatten();
+        let token = token.unwrap_or_default().as_bytes();
+        // Takes the same time wherever the first difference is.
+        aws_lc_rs::constant_time::verify_slices_are_equal(token, self.token.as_bytes()).is_ok()
+    }
+
     fn change(&self, r: &Request) -> Result<Answer, Answer> {
         if r.header("content-type")? != Some("application/json") {
             return Err(refuse(415, "This must be JSON"));
@@ -136,7 +158,10 @@ impl Site {
                     Json::Null => None,
                     _ => Some(number("about")?),
                 };
-                let seq = self.chat.reply(person, client, text("text")?, about)?;
+                let files = files(&body["files"])?;
+                let seq = self
+                    .chat
+                    .reply(person, client, text("text")?, about, files)?;
                 json!({ "seq": seq })
             }
             "/api/flow" => {

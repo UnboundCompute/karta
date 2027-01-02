@@ -9,6 +9,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 <script src="/flows.js" defer></script>
+<script src="/files.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -60,10 +61,15 @@
           <span id="quoted" class="quoted"></span>
           <button id="stop-quote" type="button" aria-label="Do not quote">&#10005;</button>
         </div>
+        <ul id="picked" aria-label="Files to send" hidden></ul>
         <label for="text" class="hidden">Message</label>
         <textarea id="text" rows="1" maxlength="8000" placeholder="Message" aria-describedby="keys write-error"></textarea>
-        <button type="submit">Send</button>
-        <p id="keys">Enter sends, Shift and Enter adds a line.</p>
+        <div class="send">
+          <input id="file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*" hidden>
+          <button id="attach" type="button">Add file</button>
+          <button type="submit">Send</button>
+        </div>
+        <p id="keys">Enter sends, Shift and Enter adds a line. Pictures, PDF and text files, 10 MB at most.</p>
         <p id="write-error" class="error" role="alert"></p>
       </form>
       <div id="read-only" hidden>

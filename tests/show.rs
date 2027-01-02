@@ -123,3 +123,31 @@ Work
 "#;
     assert_eq!(drawn, wanted, "{drawn}");
 }
+
+#[test]
+fn a_case_in_a_case_stands_under_it() {
+    let source = Source {
+        name: "s.kr".into(),
+        text: r#"agent Shop(customer: Person) {
+  case exact "buy" {
+    step what = ask<Text>(customer, "What?", exact: true)
+    case exact "price" { send(customer, "ten") }
+  }
+}
+"#
+        .into(),
+    };
+    let drawn = draw(&source, &Project::at(Path::new(".")));
+    let place = |line: &str| {
+        let found = drawn.lines().find(|l| l.contains(line));
+        found.and_then(|l| l.find(line)).expect(&drawn)
+    };
+    assert!(
+        place("case exact \"price\"") > place("case exact \"buy\""),
+        "{drawn}"
+    );
+    assert!(
+        place("send(customer, \"ten\")") > place("case exact \"price\""),
+        "{drawn}"
+    );
+}

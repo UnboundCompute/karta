@@ -11,11 +11,13 @@
 //! being saved are saved together. Each caller still hears back only once its own is saved.
 
 mod engine;
+mod files;
 mod group;
 mod live;
 mod names;
 mod pages;
 
+pub use files::MOST_FILES;
 pub use names::{MAX_NAME, clean_name, names};
 pub use pages::{Message, Messages, Person};
 
@@ -26,7 +28,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::adapters::{Clock, SystemClock, lock};
+use crate::adapters::{Attached, Clock, SystemClock, lock};
 use crate::engine::Hook;
 use crate::store::{EngineError, has_table, set_meta};
 use group::Job;
@@ -124,6 +126,7 @@ impl WebChat {
             "DROP INDEX IF EXISTS messages_person; DROP INDEX IF EXISTS messages_open;",
         )?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(files::SCHEMA)?;
         let quotes = "SELECT EXISTS (SELECT 1 FROM pragma_table_info('karta_messages')
                       WHERE name = 'about')";
         if !tx.query_row(quotes, [], |r| r.get::<_, bool>(0))? {
@@ -191,23 +194,26 @@ impl WebChat {
 
     /// Saves a typed message. Gives its number, which is the same if the page sends it again.
     pub fn accept(&self, person: i64, client: &str, text: &str) -> Result<i64, No> {
-        self.reply(person, client, text, None)
+        self.reply(person, client, text, None, Vec::new())
     }
 
-    /// The same for a message that quotes another one in the same chat, given by its number.
+    /// The same for a message that quotes another one in the same chat, given by its number,
+    /// or that has files.
     pub fn reply(
         &self,
         person: i64,
         client: &str,
         text: &str,
         about: Option<i64>,
+        attached: Vec<Attached>,
     ) -> Result<i64, No> {
         let fits = |c: char| c.is_ascii_alphanumeric() || c == '-';
         if !(8..=64).contains(&client.len()) || !client.chars().all(fits) {
             return Err(No::Wrong("The ID of the message is wrong".into()));
         }
         let text = text.replace("\r\n", "\n");
-        if text.trim().is_empty() {
+        files::check(&attached)?;
+        if text.trim().is_empty() && attached.is_empty() {
             return Err(No::Wrong("The message is empty".into()));
         }
         if text.chars().count() > MAX_TEXT {
@@ -227,7 +233,8 @@ impl WebChat {
                 })
                 .optional()?;
             if let Some((seq, who, what, quoted)) = old {
-                if who == person && what == text && quoted == about {
+                let same = who == person && what == text && quoted == about;
+                if same && files::are_of(tx, seq, &attached)? {
                     return Ok(seq);
                 }
                 return Err(No::Clash("This ID was used for a different message".into()));
@@ -257,6 +264,7 @@ impl WebChat {
             )?
             .execute(params![person, text, SystemClock.now(), client, about])?;
             let seq = tx.last_insert_rowid();
+            files::save(tx, seq, &attached)?;
             tx.prepare_cached("UPDATE karta_people SET seen = ?2 WHERE id = ?1")?
                 .execute([person, seq])?;
             Ok(seq)

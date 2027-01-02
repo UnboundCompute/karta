@@ -3,12 +3,13 @@
 use super::deeds::{Deed, From};
 use super::fns::{FnInfo, Todo, does};
 use super::words::a;
-use super::{Checker, Param};
+use super::{Checker, Param, Place};
 use crate::ai::Shape;
 use crate::ast::{self, *};
 use crate::diag::Span;
+use crate::parser::MESSAGE;
 use crate::program::{self, Ask, FIRST_SLOT, Op, SERVED};
-use crate::value::Type;
+use crate::value::{Type, Value};
 
 impl<'a> Checker<'a> {
     /// A tool is a function that only the AI calls. Its name holds a space, so no code can.
@@ -248,8 +249,38 @@ impl<'a> Checker<'a> {
         });
     }
 
-    /// `Image(path)` and `File(path)`.
+    /// `Image(path)` and `File(path)`, or `File(base64: text, name: "a.pdf")`.
     pub(super) fn file_value(&mut self, span: Span, name: &str, args: &[Arg]) -> Type {
+        let image = name == "Image";
+        let ty = if image { Type::Image } else { Type::File };
+        let named = |n: &str| {
+            args.iter()
+                .find(|a| a.name.as_ref().is_some_and(|m| m.text == n))
+        };
+        if let Some(data) = named("base64") {
+            if self.place != Place::Outside {
+                self.changes(span, "make a file");
+            }
+            let other = args
+                .iter()
+                .filter_map(|a| a.name.as_ref())
+                .any(|n| n.text != "base64" && n.text != "name");
+            if args.len() > 1 + usize::from(named("name").is_some()) || other {
+                self.wrong(
+                    span,
+                    format!("With `base64`, `{name}` takes only a `name` more"),
+                );
+            }
+            match named("name") {
+                Some(name) => self.want(&name.value, &Type::Text, "The name of a file"),
+                None => {
+                    self.op(Op::Const(Value::Text(String::new())));
+                }
+            }
+            self.want(&data.value, &Type::Text, "`base64`");
+            self.op(Op::Decode { image });
+            return ty;
+        }
         self.changes(span, "read a file");
         match self.plain(args).as_slice() {
             [path] => {
@@ -265,15 +296,47 @@ impl<'a> Checker<'a> {
                 self.wrong_hint(span, format!("`{name}` takes one path"), hint);
             }
         }
-        let image = name == "Image";
         self.op(Op::File { image });
-        match image {
-            true => Type::Image,
-            false => Type::File,
-        }
+        ty
     }
 }
 
 fn tool_name(agent: &str, name: &str) -> String {
     format!("{agent}.tool {name}")
+}
+
+/// Files that a `Context` takes one by one: a list, or one that may be missing.
+pub(super) fn is_files(t: &Type) -> bool {
+    match t {
+        Type::List(t) | Type::Option(t) => is_file(t),
+        _ => false,
+    }
+}
+
+fn is_file(t: &Type) -> bool {
+    matches!(t, Type::File | Type::Image)
+}
+
+impl Checker<'_> {
+    /// For `reply`: every file of the message it answers. A program's own `Message` may have
+    /// them in any field, or none.
+    pub(super) fn message_files(&mut self) -> Type {
+        let (slot, fields) = match self.var(MESSAGE) {
+            Some((slot, Type::Record(_, fields))) => (slot, fields),
+            _ => (0, Vec::new()),
+        };
+        let all = fields.iter().filter(|(_, t)| is_file(t) || is_files(t));
+        let mut names: Vec<&String> = all.map(|(n, _)| n).collect();
+        // The picture of a message is one of its files.
+        if names.iter().any(|n| *n == "files") {
+            names.retain(|n| *n != "image");
+        }
+        for name in &names {
+            self.op(Op::Load(slot));
+            self.op(Op::Field((*name).clone()));
+            self.op(Op::Files);
+        }
+        self.op(Op::Context(names.len()));
+        Type::Context
+    }
 }

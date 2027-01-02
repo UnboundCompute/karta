@@ -53,7 +53,9 @@ impl Engine {
                     desk.now,
                     forgotten(&e.id)
                 ])?;
-            if n == 0 {
+            if n > 0 {
+                crate::ai::keep_all(desk.tx, &e.files)?;
+            } else {
                 let old: Option<String> = desk
                     .tx
                     .prepare_cached("SELECT payload FROM karta_events WHERE id = ?1")?

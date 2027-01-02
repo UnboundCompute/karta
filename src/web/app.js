@@ -39,7 +39,7 @@ class Refused extends Error {
 }
 
 async function call(path, body, again = true) {
-  const options = { headers: { "X-Karta-Token": token }, signal: AbortSignal.timeout(8000) };
+  const options = { headers: { "X-Karta-Token": token }, signal: AbortSignal.timeout(body?.files ? 60000 : 8000) };
   if (body) {
     options.method = "POST";
     options.headers["Content-Type"] = "application/json";
@@ -104,7 +104,7 @@ function drawPeople() {
     old.delete(p.id);
     const button = li.firstChild;
     button.setAttribute("aria-current", String(p.id === chosen));
-    const last = p.last ? (p.last.mine ? "You: " : "") + p.last.text : p.member ? "No messages yet" : "";
+    const last = p.last ? (p.last.mine ? "You: " : "") + wordsOf(p.last) : p.member ? "No messages yet" : "";
     const parts = [element("span", "name", p.member ? p.name : `${p.name} (read only)`)];
     parts.push(p.last ? time(p.last.at, true) : element("span"));
     parts.push(element("span", p.thinking ? "last busy" : "last", p.thinking ? "Thinking..." : last));
@@ -174,7 +174,7 @@ function bubble(key, m, note) {
   if (!li) {
     li = element("li", "message");
     li.append(element("span", "hidden"), element("span", "meta"));
-    li.children[0].after(...quoteOf(m), element("span", "text", m.text));
+    li.children[0].after(...quoteOf(m), ...(m.text.trim() ? [element("span", "text", m.text)] : []), ...filesIn(m));
     shown.set(key, li);
   }
   li.className = `message${m.mine ? " mine" : ""}${m.failed ? " failed" : ""}`;
@@ -268,6 +268,7 @@ async function choose(id, byHand) {
     $("text").value = drafts[id] ?? "";
     $("write-error").textContent = "";
     $("join-error").textContent = "";
+    drawPicked();
   }
   kept.set("chosen", id);
   if (byHand) document.body.classList.add("talking");
@@ -400,12 +401,14 @@ async function flush() {
   try {
     for (let m; (m = outbox.find((o) => !o.sent)); ) {
       try {
-        await call("/api/send", { person: m.person, client: m.client, text: m.text, about: m.about });
+        await call("/api/send", { person: m.person, client: m.client, text: m.text, about: m.about, files: filesOf(m) });
+        packed.delete(m.client);
       } catch (e) {
         if (!(e instanceof Refused) || e.status >= 500 || e.status === 403 || e.status === 408) break;
         // karta will never take it. The words go back into the box and are not lost.
         const now = m.person === chosen ? $("text").value : drafts[m.person] ?? "";
-        drafts[m.person] = now ? `${m.text}\n${now}` : m.text;
+        unpack(m);
+        drafts[m.person] = now && m.text ? `${m.text}\n${now}` : m.text || now;
         kept.set("drafts", drafts);
         if (m.person === chosen) {
           $("text").value = drafts[m.person];
@@ -439,9 +442,10 @@ function grow() {
 }
 
 // Puts words in the outbox, with the message that they quote.
-function post(text, about) {
-  const quote = about?.text.slice(0, 120);
-  outbox.push({ person: chosen, client: crypto.randomUUID(), text, about: about?.seq, quote, at: Date.now() });
+function post(text, about, withFiles) {
+  const quote = about && wordsOf(about).slice(0, 120);
+  const client = crypto.randomUUID();
+  outbox.push({ person: chosen, client, text, files: withFiles ? pack(client) : undefined, about: about?.seq, quote, at: Date.now() });
   kept.set("outbox", outbox);
   drawMessages();
   toEnd();
@@ -451,8 +455,8 @@ function post(text, about) {
 $("write").addEventListener("submit", (e) => {
   e.preventDefault();
   const text = $("text").value;
-  if (!text.trim() || chosen === null) return;
-  post(text, messages.find((m) => m.seq === quoting));
+  if ((!text.trim() && !pickedNow().length) || chosen === null) return;
+  post(text, messages.find((m) => m.seq === quoting), true);
   stopQuote();
   $("text").value = "";
   $("write-error").textContent = "";

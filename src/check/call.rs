@@ -2,6 +2,7 @@
 
 use super::deeds::From;
 use super::fns::does;
+use super::tool::is_files;
 use super::words::plural;
 use super::{Checker, Place};
 use crate::ast::*;
@@ -74,7 +75,10 @@ impl Checker<'_> {
                 "Context" => {
                     let args = self.plain(args);
                     for e in &args {
-                        self.value(e);
+                        let t = self.value(e);
+                        if is_files(&t) {
+                            self.op(Op::Files);
+                        }
                         if matches!(&e.kind, ExprKind::Name(n) if n == "role") {
                             self.op(Op::AsRole);
                         }

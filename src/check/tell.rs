@@ -127,9 +127,13 @@ impl Checker<'_> {
 
     /// The fields of an event, in the order in which they were written.
     fn event_value(&mut self, event: &Name, args: &[Arg]) {
-        let Type::Record(_, fields) = self.event_type(&event.text) else {
+        let Type::Record(_, mut fields) = self.event_type(&event.text) else {
             return;
         };
+        // Karta gives every message an id, and takes its picture from its files.
+        let chat =
+            event.text == "Message" && !self.known.events.iter().any(|(n, _)| n == "Message");
+        fields.retain(|(n, _)| !(chat && n == "image"));
         let mut names: Vec<String> = Vec::new();
         for (i, arg) in args.iter().enumerate() {
             let found = match &arg.name {
@@ -154,8 +158,7 @@ impl Checker<'_> {
             self.want(&arg.value, ty, &format!("The field `{field}`"));
             names.push(field.clone());
         }
-        // Karta gives every message an id.
-        let own = |n: &str| event.text == "Message" && n == "id";
+        let own = |n: &str| event.text == "Message" && n == "id" || chat && n == "files";
         let missing: Vec<String> = fields
             .iter()
             .filter(|(n, t)| !names.contains(n) && !matches!(t, Type::Option(_)) && !own(n))

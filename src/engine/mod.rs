@@ -40,7 +40,7 @@ use std::sync::{Arc, mpsc};
 
 use rusqlite::{Connection, params};
 
-use crate::adapters::{Chat, Clock, Happened, Model, Thought};
+use crate::adapters::{Attached, Chat, Clock, Happened, Model, Thought};
 use crate::outside::Ran;
 use crate::outside::mcp::Servers;
 use crate::program::{FORMAT, OLDEST_FORMAT, Program};
@@ -92,7 +92,7 @@ type Look = Box<dyn FnOnce(&Connection) + Send>;
 enum Msg {
     Event(Happened, Sender<bool>),
     /// The action, or the action that is undone with a minus, and which attempt it was.
-    Sent(i64, i64, Ran),
+    Sent(i64, i64, Ran, Vec<Attached>),
     Undo(i64, Sender<Result<(), String>>),
     Flow(i64, Change, Sender<Result<(), String>>),
     /// A question, and the words that answer it.

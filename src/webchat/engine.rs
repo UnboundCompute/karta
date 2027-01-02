@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use rusqlite::{Row, params};
 
+use super::files;
 use super::group::GROUP;
 use super::names::clean_name;
 use super::{No, Res, WebChat, enter};
@@ -19,12 +20,15 @@ impl WebChat {
     /// engine has stopped. Only one thread may do this, or the order is lost.
     pub fn hand_over(&self, engine: &Handle) -> Res<()> {
         loop {
-            let next: Vec<Happened> = lock(&self.reader)
+            let reader = lock(&self.reader);
+            let next: Vec<Happened> = reader
                 .prepare_cached(&format!(
                     "{INCOMING} WHERE m.taken = 0 ORDER BY m.seq LIMIT ?1"
                 ))?
                 .query_map([GROUP], happened)?
                 .collect::<Result<_, _>>()?;
+            let next = files::add(&reader, next)?;
+            drop(reader);
             if lock(&self.open).1 {
                 return Ok(());
             }
@@ -38,6 +42,7 @@ impl WebChat {
                     let mut mark =
                         tx.prepare_cached("UPDATE karta_messages SET taken = 1 WHERE event = ?1")?;
                     for id in ids {
+                        files::taken(tx, &id)?;
                         mark.execute([id])?;
                     }
                     Ok(())
@@ -156,6 +161,10 @@ impl Chat for WebChat {
                 "DELETE FROM karta_messages WHERE taken <> 0
                  AND person = (SELECT id FROM karta_people WHERE name = ?1)",
                 [&name],
+            )?;
+            tx.execute(
+                "DELETE FROM karta_attached WHERE message NOT IN (SELECT seq FROM karta_messages)",
+                [],
             )?;
             tx.execute(
                 "DELETE FROM karta_people WHERE name = ?1 AND NOT member",

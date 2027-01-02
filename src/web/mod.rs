@@ -60,7 +60,8 @@ Connection: close\r\n";
 
 /// Is this a path of the page itself?
 pub fn is_taken(path: &str) -> bool {
-    path.starts_with("/api/") || ["/app.css", "/app.js", "/flows.js", "/icon.svg"].contains(&path)
+    path.starts_with("/api/")
+        || ["/app.css", "/app.js", "/flows.js", "/files.js", "/icon.svg"].contains(&path)
 }
 
 /// What the page shows about the program.
@@ -161,7 +162,11 @@ struct Served {
 impl Served {
     fn max_body(&self, r: &Request) -> usize {
         match self.hooks.as_ref().and_then(|h| h.find(&r.path)) {
-            Some(_) => hook::MAX_BODY,
+            Some(hook) => Hooks::max_body(hook),
+            // Only the page itself may send so much.
+            None if r.path == "/api/send" && self.site.as_ref().is_some_and(|s| s.knows(r)) => {
+                hook::MAX_FILES
+            }
             None => MAX_BODY,
         }
     }

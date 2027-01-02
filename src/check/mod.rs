@@ -64,6 +64,9 @@ pub fn event_fields(event: &str) -> Option<Vec<(&'static str, Type)>> {
             ("id", Type::Id),
             ("from", Type::Person),
             ("text", Type::Text),
+            ("files", Type::list(Type::File)),
+            // The first picture among them.
+            ("image", Type::option(Type::Image)),
         ]
     })
 }

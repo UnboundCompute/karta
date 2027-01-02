@@ -93,7 +93,13 @@ fn form(v: Value) -> Result<Vec<u8>, String> {
     Ok(out.into_bytes())
 }
 
-pub(super) fn call(method: &str, mut args: Args, left: Duration, trust: &Trust) -> Reply {
+pub(super) fn call(
+    method: &str,
+    mut args: Args,
+    left: Duration,
+    trust: &Trust,
+    file: &mut Option<Vec<u8>>,
+) -> Reply {
     let mut build = || -> Result<(Request, Duration), String> {
         let method = Method::from_bytes(method.to_uppercase().as_bytes())
             .map_err(|_| "This method does not exist".to_string())?;
@@ -138,13 +144,25 @@ pub(super) fn call(method: &str, mut args: Args, left: Duration, trust: &Trust) 
         Err(why) => return Reply::Failed(why),
     };
     match send(request, within, trust) {
-        Ok(a) => Reply::Done(response(a)),
+        Ok(a) => Reply::Done(response(a, file)),
         Err(Gone::Never(why)) => Reply::Failed(why),
         Err(Gone::Lost(why)) => Reply::Lost(why),
     }
 }
 
-fn response(a: Answer) -> Value {
+/// The last part of an address, without a question. An address that is a secret has no name.
+pub(super) fn file_name(url: Option<&Value>) -> String {
+    let Some(Value::Text(url)) = url else {
+        return String::new();
+    };
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let path = url.split_once("://").map_or(url, |(_, rest)| rest);
+    path.rsplit_once('/')
+        .map_or(String::new(), |(_, n)| n.into())
+}
+
+/// Bytes that are not JSON also go to `file`.
+fn response(a: Answer, file: &mut Option<Vec<u8>>) -> Value {
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let mut headers: Vec<(String, Value)> = Vec::new();
     for (n, v) in &a.headers {
@@ -162,6 +180,8 @@ fn response(a: Answer) -> Value {
     // Without this field, reading `json` is a failure that says so.
     if let Some(j) = json::read(&a.body) {
         fields.push(("json".into(), Value::Json(j)));
+    } else if (200..300).contains(&a.status) {
+        *file = Some(a.body);
     }
     Value::Record(fields)
 }

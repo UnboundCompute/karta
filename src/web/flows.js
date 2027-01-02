@@ -14,7 +14,7 @@ function stopQuote() {
 
 function startQuote(m) {
   quoting = m.seq;
-  $("quoted").textContent = m.text.slice(0, 120);
+  $("quoted").textContent = wordsOf(m).slice(0, 120);
   $("quote").hidden = false;
   $("text").focus();
 }
@@ -47,7 +47,7 @@ function drawButtons(li, m) {
   li.querySelector(".buttons")?.remove();
   if (!kind) return;
   const row = element("span", "buttons");
-  const short = m.text.slice(0, 60);
+  const short = wordsOf(m).slice(0, 60);
   if (open) {
     row.append(press("Yes", `Yes to: ${short}`, () => answerWith(m, "yes")));
     row.append(press("No", `No to: ${short}`, () => answerWith(m, "no")));

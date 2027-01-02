@@ -8,7 +8,6 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::Attached;
-use crate::program::hash;
 use crate::prompt;
 use crate::settings::Settings;
 use crate::store::EngineError;
@@ -69,7 +68,7 @@ pub fn read_file(settings: &Settings, path: &str, image: bool) -> Result<Attache
 }
 
 /// What the bytes are. The name of a file can be wrong, and a service then refuses the call.
-fn media(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn media(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -88,14 +87,10 @@ fn media(bytes: &[u8]) -> Option<&'static str> {
 }
 
 pub fn keep(tx: &Connection, file: Attached) -> Result<FileRef, EngineError> {
-    let hash = hash(&file.bytes);
+    let at = file.point();
     tx.prepare_cached("INSERT OR IGNORE INTO karta_files (hash, bytes) VALUES (?1, ?2)")?
-        .execute(params![hash, file.bytes])?;
-    Ok(FileRef {
-        name: file.name,
-        media: file.media,
-        hash,
-    })
+        .execute(params![at.hash, file.bytes])?;
+    Ok(at)
 }
 
 pub fn attached(conn: &Connection, file: &FileRef) -> Result<Arc<Attached>, EngineError> {
