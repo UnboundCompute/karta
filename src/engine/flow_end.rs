@@ -1,10 +1,11 @@
-//! Tells people that nothing came of a case: those who had a message from it before it was
-//! taken back. The work of the case does this after its end, one person after another.
+//! Tells people that nothing came of a case: those who were told something by it before it was
+//! taken back. `failure_message` in `config.yaml` gives other words or turns it off. The work of the case does this after its end, one person after another.
 
 use rusqlite::params;
 
 use super::flow::{FlowWork, find};
 use super::{Engine, Res};
+use crate::settings::AfterFailure;
 use crate::store::{Fault, json, next_turn};
 use crate::turn::{Frame, Turn, Who};
 use crate::value::Value;
@@ -17,7 +18,8 @@ const PLAIN: &str = "This could not be completed, so please disregard the last m
 const OUT: &str = "('sending','recovering','done','unknown')";
 
 impl Engine {
-    /// Begins to tell everybody who had a message from this flow.
+    /// Begins to tell everybody who was told something by this flow. A question told nobody
+    /// anything that could be wrong now.
     pub(super) fn tell_all(
         &self,
         desk: &Desk,
@@ -28,6 +30,9 @@ impl Engine {
     ) -> Res<()> {
         let mut people: Vec<(String, i64)> = Vec::new();
         for (id, inputs) in desk.messages(flow, None, OUT)? {
+            if desk.is_question(id)? {
+                continue;
+            }
             let Some((_, Value::Person(person))) = inputs.into_iter().next() else {
                 continue;
             };
@@ -76,13 +81,26 @@ impl Engine {
 
     /// Asks the AI for the next words, or ends.
     fn tell(&self, desk: &Desk, agent: i64, work: i64, mut frame: Frame) -> Res<()> {
+        let kind = self.kind(agent)?;
+        let own = match &desk.settings.of(&kind).failure_message {
+            AfterFailure::Told => None,
+            AfterFailure::Words(words) => Some(words.as_str()),
+            AfterFailure::Nothing => {
+                if let Some(log) = frame.log_mut() {
+                    log.telling.clear();
+                }
+                None
+            }
+        };
         let mut think = None;
         while let Some((person, message)) = frame.log().and_then(|l| l.telling.first().cloned()) {
-            think = self.words_after(desk, agent, work, &person, message)?;
+            if own.is_none() {
+                think = self.words_after(desk, agent, work, &person, message)?;
+            }
             if think.is_some() {
                 break;
             }
-            self.tell_one(desk, agent, message, PLAIN)?;
+            self.tell_one(desk, agent, message, own.unwrap_or(PLAIN))?;
             if let Some(log) = frame.log_mut() {
                 log.telling.remove(0);
             }

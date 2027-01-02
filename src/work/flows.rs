@@ -235,6 +235,14 @@ impl Desk<'_> {
         Ok(all)
     }
 
+    /// Did this action send a question.
+    pub(crate) fn is_question(&self, action: i64) -> Res<bool> {
+        Ok(self
+            .tx
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM karta_asked WHERE action = ?1)")?
+            .query_row([action], |r| r.get(0))?)
+    }
+
     pub(crate) fn sent_inputs(&self, action: i64) -> Res<Vec<(String, Value)>> {
         let saved: String = self
             .tx

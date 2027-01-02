@@ -7,3 +7,6 @@ groups:
 values:
   owner: bo
   payments: "http://127.0.0.1:8801"
+# What people read who were told something by a case that was taken back. Without this line the AI
+# finds the words, and `off` sends nothing. An agent can have its own below `agents`.
+failure_message: "Sorry, something went wrong on our side. Please disregard our last message."
