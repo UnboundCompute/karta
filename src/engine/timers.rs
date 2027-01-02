@@ -117,6 +117,10 @@ impl Engine {
         }
         let (mut busy, mut all) = (false, true);
         for address in self.outside.unsettled(&self.conn).map_err(ended)? {
+            if self.outside.is_resting(&address) {
+                all = false;
+                continue;
+            }
             let key = Key::new(&format!("settle {address}"), 0);
             let done = self.apart(
                 &key,

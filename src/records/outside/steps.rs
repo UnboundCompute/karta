@@ -53,6 +53,7 @@ pub(super) struct Wait {
     pub key: Key,
     pub whose: Whose,
     wants: BTreeSet<String>,
+    unsettled: Option<String>,
     /// All that it wants is there, and belongs to it.
     pub ready: bool,
     rounds: u32,
@@ -60,6 +61,13 @@ pub(super) struct Wait {
     /// Its time stays the same, or it would ask for something else.
     now: Option<i64>,
     since: Instant,
+}
+
+impl Wait {
+    /// What makes the earlier changes again must get through to those that wait for it.
+    fn may_reserve(&self) -> bool {
+        !self.ready && self.unsettled.is_none() && self.since.elapsed() > OLD
+    }
 }
 
 /// The step that runs now.
@@ -74,6 +82,8 @@ pub(super) struct Step {
     fresh: bool,
     restarts: u32,
     wants: BTreeSet<String>,
+    /// The database that has to get its earlier changes first.
+    unsettled: Option<String>,
     since: Instant,
 }
 
@@ -116,6 +126,7 @@ impl Steps {
             fresh: false,
             restarts,
             wants: BTreeSet::new(),
+            unsettled: None,
             since,
         });
         true
@@ -126,7 +137,7 @@ impl Steps {
         let reserved = self
             .waits
             .iter()
-            .any(|w| !w.ready && w.since.elapsed() > OLD && w.wants.contains(address));
+            .any(|w| w.may_reserve() && w.wants.contains(address));
         let Some(line) = lines.get_mut(address) else {
             return true;
         };
@@ -181,6 +192,17 @@ impl Steps {
         line.reset();
     }
 
+    /// Puts the step that runs aside until a database has its earlier changes. Says no if the
+    /// step never runs again.
+    pub fn wait_for(&mut self, address: &str) -> bool {
+        if let Some(step) = &mut self.now {
+            (step.aside, step.fresh) = (true, true);
+            step.wants.insert(address.into());
+            step.unsettled = Some(address.into());
+        }
+        self.now.is_some()
+    }
+
     /// The step that runs does something else than the last time.
     pub fn start_over(&mut self) {
         if let Some(step) = &mut self.now {
@@ -209,6 +231,7 @@ impl Steps {
             key: step.key,
             whose,
             wants: step.wants,
+            unsettled: step.unsettled,
             ready: false,
             rounds: 0,
             restarts: step.restarts,
@@ -232,8 +255,9 @@ impl Steps {
                     _ => is_free(l) && !reserved.contains(a.as_str()),
                 })
             });
-            if !can {
-                if w.since.elapsed() > OLD {
+            let missing = w.unsettled.as_ref().and_then(|a| lines.get(a));
+            if !can || missing.is_some_and(|l| !l.whole && l.down.is_none()) {
+                if w.may_reserve() {
                     reserved.extend(w.wants.iter().map(String::as_str));
                 }
                 continue;
@@ -245,7 +269,7 @@ impl Steps {
                     line.log = Some(Log::new(Some(w.key.clone())));
                 }
             }
-            (w.ready, w.rounds) = (true, 0);
+            (w.ready, w.rounds, w.unsettled) = (true, 0, None);
         }
     }
 

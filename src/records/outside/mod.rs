@@ -174,6 +174,11 @@ impl Outsides {
         };
         if !whole && pending::any(tx, Some(address))? {
             self.open.set(true);
+            // If it is not down, they are made again soon.
+            let is_up = self.away(address).line(|l| l.down.is_none());
+            if is_up && self.steps.borrow_mut().wait_for(address) {
+                return Err(Fault::Engine(EngineError::Aside));
+            }
             return Err(Fault::Error(format!(
                 "The database in {address} does not have all earlier changes yet"
             )));
@@ -208,9 +213,14 @@ impl Outsides {
 
     /// Is there something for `settle` to do?
     pub fn is_due(&self) -> bool {
+        self.open.get()
+    }
+
+    /// Is it too early to try this database again?
+    pub fn is_resting(&self, address: &str) -> bool {
         let lines = self.lines.borrow();
-        let down = lines.values().filter_map(|l| l.down);
-        self.open.get() && down.into_iter().all(|t| t.elapsed() >= REST)
+        let down = lines.get(address).and_then(|l| l.down);
+        down.is_some_and(|t| t.elapsed() < REST)
     }
 
     /// When to try again, if a database did not answer.
@@ -221,7 +231,7 @@ impl Outsides {
             .filter(|l| l.is_quiet())
             .filter_map(|l| l.down);
         let left = down.map(|t| REST.saturating_sub(t.elapsed()));
-        left.max().filter(|_| self.open.get())
+        left.min().filter(|_| self.open.get())
     }
 
     /// Makes the changes again that did not get through to one database, and clears away the
