@@ -10,30 +10,31 @@ use super::link::{Columns, Dialect, Opened, Out, Session, Why};
 use crate::value::Type;
 
 /// An address is the path of the file, and may begin with `sqlite:`.
-pub(super) fn open(url: &str, own: &Path) -> Result<Opened, String> {
+pub(super) fn open(url: &str, own: &Path) -> Out<Opened> {
+    let refused = |text: &str| Err(Why::Refused(text.into()));
     let path = match url.strip_prefix("sqlite:") {
         // `sqlite:///data/shop.db` and `sqlite://shop.db` are usual too.
         Some(rest) => rest.strip_prefix("//").unwrap_or(rest),
         None if url.contains("://") => {
-            return Err("it is neither Postgres nor SQLite, and others do not work yet".into());
+            return refused("it is neither Postgres nor SQLite, and others do not work yet");
         }
         None => url,
     };
     let path = Path::new(path);
     let real = path
         .canonicalize()
-        .map_err(|e| format!("the SQLite file {}: {e}", path.display()))?;
+        .map_err(|e| Why::Refused(format!("the SQLite file {}: {e}", path.display())))?;
     if own.canonicalize().is_ok_and(|own| own == real) {
-        return Err("this is the file that Karta saves everything in. Use another one".into());
+        return refused("this is the file that Karta saves everything in. Use another one");
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(&real, flags).map_err(|e| e.to_string())?;
+    let conn = Connection::open_with_flags(&real, flags).map_err(why)?;
     let ready = conn
         .busy_timeout(Duration::from_secs(5))
         .and_then(|()| conn.create_collation(NUMBERS, in_order))
         .and_then(|()| conn.pragma_update(None, "foreign_keys", true))
         .and_then(|()| conn.pragma_update(None, "synchronous", "FULL"));
-    ready.map_err(|e| e.to_string())?;
+    ready.map_err(why)?;
     Ok(Box::new(Lite(conn)))
 }
 

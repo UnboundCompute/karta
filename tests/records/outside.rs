@@ -223,3 +223,41 @@ fn a_caught_failure_takes_back_rows_and_actions_while_a_database_is_locked() {
     let paths: Vec<&str> = paths.iter().filter_map(|p| p.split(' ').nth(1)).collect();
     assert_eq!(paths, ["/pay", "/undo", "/pay"]);
 }
+
+#[test]
+fn a_program_starts_while_its_database_is_locked_and_looks_at_the_tables_later() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        let path = file("locked-start");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE orders RENAME COLUMN price TO cost")
+            .unwrap();
+        return in_child(
+            "outside::a_program_starts_while_its_database_is_locked_and_looks_at_the_tables_later",
+            &path,
+        );
+    };
+    let other = rusqlite::Connection::open(PathBuf::from(path)).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let b = Bench::new("locked-start-run", &program(CHILD));
+    b.say_as("bo", "hi");
+    until("an answer", || b.texts() == ["hi"]);
+    let reports = b.reports();
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].contains("as soon as it answers"), "{reports:?}");
+
+    other.execute_batch("COMMIT").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    b.tell("hi");
+    until("a report of the table", || b.reports().len() == 2);
+    assert!(b.reports()[1].contains("has no column `price`"));
+    b.tell("add");
+    assert_eq!(b.reports().len(), 3);
+
+    // Once somebody has mended the table, nobody has to start the program again.
+    other
+        .execute_batch("ALTER TABLE orders RENAME COLUMN cost TO price")
+        .unwrap();
+    b.tell("add");
+    b.tell("see");
+    assert_eq!(last(&b), "1 true 4.50");
+}

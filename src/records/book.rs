@@ -35,7 +35,7 @@ impl<'a> Book<'a> {
             def,
             db: match &def.more.outside {
                 None => Box::new(Own(self.desk.tx)),
-                Some(o) => self.desk.outside.db(self.desk.tx, &o.address)?,
+                Some(o) => self.desk.outside.db(self.desk.tx, def, &o.address)?,
             },
             owner,
         })

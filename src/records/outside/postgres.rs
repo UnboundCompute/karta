@@ -27,7 +27,7 @@ pub(super) fn is_address(url: &str) -> bool {
     url.starts_with("postgres://") || url.starts_with("postgresql://")
 }
 
-pub(super) fn open(url: &str, trust: &Trust) -> Result<Opened, String> {
+pub(super) fn open(url: &str, trust: &Trust) -> Out<Opened> {
     // A certificate is always checked in full, so these mean the same as `require` here.
     let url = url
         .replace("sslmode=verify-full", "sslmode=require")
@@ -35,7 +35,7 @@ pub(super) fn open(url: &str, trust: &Trust) -> Result<Opened, String> {
     // The address has a password in it, so it is never shown.
     let mut config: Config = url
         .parse()
-        .map_err(|_| "this is no valid Postgres address".to_string())?;
+        .map_err(|_| Why::Refused("this is no valid Postgres address".into()))?;
     config
         .connect_timeout(Duration::from_secs(5))
         .tcp_user_timeout(Duration::from_secs(15))
@@ -43,12 +43,15 @@ pub(super) fn open(url: &str, trust: &Trust) -> Result<Opened, String> {
     if config.get_application_name().is_none() {
         config.application_name("karta");
     }
-    let mut client = config.connect(tls(trust)?).map_err(|e| match why(&e) {
-        Why::Refused(s) | Why::Busy(s) | Why::Lost(s) => s,
+    let tls = tls(trust).map_err(Why::Refused)?;
+    let mut client = config.connect(tls).map_err(|e| match why(&e) {
+        // It is there, and waiting does not give it another certificate.
+        Why::Lost(s) if s.contains("UnknownIssuer") => Why::Refused(s),
+        why => why,
     })?;
     client
         .batch_execute("SET statement_timeout = '10s'; SET lock_timeout = '5s'")
-        .map_err(|e| why(&e).text().to_string())?;
+        .map_err(|e| why(&e))?;
     let session = Pg {
         client,
         ready: HashMap::new(),

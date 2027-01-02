@@ -9,7 +9,7 @@ use crate::trust::Trust;
 use crate::value::Type;
 
 /// Why something did not work.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Why {
     /// The database has said no.
     Refused(String),
@@ -23,6 +23,15 @@ impl Why {
     pub fn text(&self) -> &str {
         let (Why::Refused(s) | Why::Busy(s) | Why::Lost(s)) = self;
         s
+    }
+
+    /// The same in other words.
+    pub fn saying(self, words: impl FnOnce(&str) -> String) -> Why {
+        match self {
+            Why::Refused(s) => Why::Refused(words(&s)),
+            Why::Busy(s) => Why::Busy(words(&s)),
+            Why::Lost(s) => Why::Lost(words(&s)),
+        }
     }
 
     pub fn is_lost(&self) -> bool {
@@ -97,11 +106,11 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub fn open(address: &str, own: &Path, file: i64, trust: &Trust) -> Result<Link, String> {
+    pub fn open(address: &str, own: &Path, file: i64, trust: &Trust) -> Out<Link> {
         let Some(url) = url(address) else {
-            return Err(format!(
+            return Err(Why::Refused(format!(
                 "the environment variable {address} is not set. Give it an address such as postgres://user:password@host/name, or the path of a SQLite file"
-            ));
+            )));
         };
         let session = if postgres::is_address(&url) {
             postgres::open(&url, trust)?

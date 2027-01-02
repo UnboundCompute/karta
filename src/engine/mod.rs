@@ -282,7 +282,12 @@ impl Engine {
                 return Err(Refused::Program(shape::refusal(&lost)));
             }
             match self.outside.check(&program) {
-                Ok(()) => {}
+                Ok(reports) => {
+                    for text in reports {
+                        store::write_report(tx, desk.now, "", false, &text)
+                            .map_err(EngineError::from)?;
+                    }
+                }
                 Err(Fault::Error(why)) => return Err(Refused::Program(why)),
                 Err(Fault::Engine(e)) => return Err(Refused::Engine(e)),
             }

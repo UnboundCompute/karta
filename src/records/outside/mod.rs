@@ -11,6 +11,7 @@
 mod aside;
 mod away;
 mod dice;
+mod fit;
 mod line;
 mod link;
 mod lite;
@@ -28,11 +29,12 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 
 use super::table::Db;
-use crate::program::{DataDef, Program};
+use crate::program::DataDef;
 use crate::store::{EngineError, Fault, write_report};
 use crate::trust::Trust;
 use crate::value::{RowId, Value};
 use away::Away;
+use fit::Unseen;
 use line::{Known, Line};
 use steps::Steps;
 pub use steps::{Key, Whose};
@@ -60,6 +62,8 @@ pub struct Outsides {
     spent: Shared<Duration>,
     /// The newest program has such tables.
     used: Shared<bool>,
+    /// The databases whose tables were not seen to fit yet.
+    unseen: RefCell<BTreeMap<String, Unseen>>,
     /// Until when the time of this step is counted in `spent`, as far as it only repeats.
     mark: Shared<Option<Instant>>,
 }
@@ -166,7 +170,12 @@ impl Outsides {
     }
 
     /// The database of a table, for everything that reads and writes it.
-    pub fn db<'a>(&'a self, tx: &'a Connection, address: &str) -> Res<Box<dyn Db + 'a>> {
+    pub fn db<'a>(
+        &'a self,
+        tx: &'a Connection,
+        def: &DataDef,
+        address: &str,
+    ) -> Res<Box<dyn Db + 'a>> {
         // Changes that are still to be made again come before anything new.
         let whole = {
             let mut lines = self.lines.borrow_mut();
@@ -194,6 +203,9 @@ impl Outsides {
         let away = self.away(address);
         if !whole {
             away.line(|l| l.whole = true);
+        }
+        if self.unseen.borrow().contains_key(address) {
+            self.fit(def, &away)?;
         }
         Ok(Box::new(away))
     }
@@ -239,7 +251,8 @@ impl Outsides {
             .filter(|l| l.is_quiet())
             .filter_map(|l| l.down);
         let left = down.map(|t| REST.saturating_sub(t.elapsed()));
-        left.min().filter(|_| self.open.get())
+        let left = left.min().filter(|_| self.open.get());
+        left.into_iter().chain(self.next_look(&lines)).min()
     }
 
     /// Makes the changes again that did not get through to one database, and clears away the
@@ -273,44 +286,5 @@ impl Outsides {
                 Ok(false)
             }
         }
-    }
-
-    /// Are all tables and columns there that the program names?
-    pub fn check(&self, program: &Program) -> Res<()> {
-        let used = program.data.iter().any(|d| d.more.outside.is_some());
-        self.used.set(used);
-        for def in &program.data {
-            let Some(o) = &def.more.outside else { continue };
-            let Reply::Columns(columns) = self.call(&o.address, Ask::Columns(o.table.clone()))?
-            else {
-                continue;
-            };
-            let fields = (0..def.fields.len()).map(|i| def.column(i));
-            for name in fields.chain([o.id.clone()]) {
-                if !columns.contains_key(&name) {
-                    let mut there: Vec<&str> = columns.keys().map(String::as_str).collect();
-                    there.sort_unstable();
-                    return Err(Fault::Error(format!(
-                        "The table `{}` in {} has no column `{name}`, which `{}` needs. It has: {}",
-                        o.table,
-                        o.address,
-                        def.short(),
-                        there.join(", ")
-                    )));
-                }
-            }
-            let kind = columns[&o.id].to_lowercase();
-            if !o.text_id && ["char", "text", "uuid"].iter().any(|k| kind.contains(k)) {
-                return Err(Fault::Error(format!(
-                    "The records of the table `{}` in {} are told apart by `{}`, which holds {kind} and not a number. Add the field `{}: Text` to `{}`",
-                    o.table,
-                    o.address,
-                    o.id,
-                    o.id,
-                    def.short(),
-                )));
-            }
-        }
-        Ok(())
     }
 }
