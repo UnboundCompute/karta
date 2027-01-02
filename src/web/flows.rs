@@ -38,7 +38,7 @@ impl Site {
                 "SELECT a.key, q.shape FROM karta_asked s
                  JOIN karta_questions q ON q.id = s.question AND q.state = 'open'
                  JOIN karta_actions a ON a.id = s.action
-                 WHERE s.person = ?1 AND NOT s.lost AND q.items IS NULL
+                 WHERE s.person = ?1 AND NOT s.lost AND NOT q.talk AND q.items IS NULL
                  ORDER BY q.id DESC LIMIT ?2",
             )?;
             let asks = stmt.query_map(params![name, MOST], |r| Ok((r.get(0)?, r.get(1)?)))?;

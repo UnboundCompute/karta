@@ -36,7 +36,7 @@ fn what_was_just_asked_for_still_happens() {
         "just-asked",
         &agent(
             "  allow send(to, _) if to == person
-  case Message(m) if m.text == \"stop\" { send(person, \"first\") }
+  case Message(m) if m.text == \"stop\" { send(person, \"first\")  continue }
   case Message(m) if m.text == \"stop\" { send(person, \"bye\")  cancel all  do after()  handled }
   on Message(m) as reply { wait for 5.seconds  send(person, m.text)? }
   work after() { send(person, \"after\")? }",
@@ -87,7 +87,7 @@ fn cancel_name_stops_only_that_name_and_keeps_its_events() {
         &agent(
             "  allow send(to, _) if to == person
   case Message(m) if m.text == \"skip\" { cancel reply  handled }
-  case Message(m) if m.text == \"one\" { do side() }
+  case Message(m) if m.text == \"one\" { do side()  continue }
   work side() { wait for 1.seconds  send(person, \"side\")? }
   on Message(m) as reply {
     let a = think<Text>(Context(m.text))?
@@ -112,7 +112,7 @@ fn work_can_stop_itself_and_everything_else() {
         &agent(
             "  allow send(to, _) if to == person
   case Message(m) if m.text == \"first\" { do slow(m.text)  handled }
-  case Message(m) if m.text == \"all\" { do slow(m.text) }
+  case Message(m) if m.text == \"all\" { do slow(m.text)  continue }
   on Message(m) as reply {
     send(person, \"bye {m.text}\")
     if m.text == \"all\" { cancel all }

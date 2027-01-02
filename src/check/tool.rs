@@ -166,7 +166,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn tool_names(&mut self, list: &Expr) -> Vec<String> {
+    pub(super) fn tool_names(&mut self, list: &Expr) -> Vec<String> {
         let ExprKind::List(items) = &list.kind else {
             let text = "`tools` needs a list of tools, such as `[a, b]`";
             self.wrong(list.span, text);

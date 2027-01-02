@@ -60,7 +60,9 @@ fn drawn(conn: &Connection) -> Result<String, EngineError> {
             format!("    began {}", show_time(f.started)),
         ];
         lines.extend(f.error.iter().map(|why| format!("    error: {why}")));
-        for (q, people) in waiting_for(conn, f.id)? {
+        // An instruction for the AI waits for words, and not for an answer.
+        let asked = waiting_for(conn, f.id)?.into_iter();
+        for (q, people) in asked.filter(|(q, _)| q.talk == 0) {
             let people = match people.is_empty() {
                 true => "nobody yet".to_string(),
                 false => people.join(", "),

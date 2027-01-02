@@ -212,14 +212,16 @@ pub enum CaseKind {
     Exact(Vec<(String, Span)>),
     /// `case if COND`
     If,
-    /// `case "they want a refund" for customer`
-    Meaning { text: String, who: Option<Expr> },
+    /// `case "they want a refund"`
+    Meaning(String),
 }
 
 #[derive(Debug)]
 pub struct Case {
     pub how: CaseKind,
     pub pattern: EventPattern,
+    /// `for PERSON`, or a group or a list of people.
+    pub who: Option<Expr>,
     pub cond: Option<Expr>,
     pub body: Block,
     pub cleanup: Option<Block>,

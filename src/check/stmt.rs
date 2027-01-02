@@ -102,6 +102,10 @@ impl Checker<'_> {
                 self.op(Op::Wait);
             }
             StmtKind::Step(step) => self.step(step),
+            StmtKind::Remember(time) => self.remember(s.span, time),
+            StmtKind::Remind(times, text) => self.remind(s.span, times, text.as_ref()),
+            StmtKind::Instruct(i) => self.instruct(s.span, i),
+            StmtKind::Inner(c) => self.inner_case(c),
             StmtKind::TransactionOff => self.transaction_off(s.span),
             StmtKind::FailAsk(why, who) => {
                 self.fail_ask(s.span, why, who);
@@ -144,7 +148,7 @@ impl Checker<'_> {
                 if self.place != Place::Case {
                     self.wrong(s.span, "`handled` can only be used in a case");
                 }
-                self.op(Op::Handled);
+                // A case that matched takes the message anyway. Older programs still say it.
             }
             StmtKind::Do { name, args } => {
                 let works = self.agent.iter().flat_map(|a| &a.works);

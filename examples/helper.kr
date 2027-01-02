@@ -10,7 +10,7 @@ agent Helper(person: Person) uses model Main {
   allow send(to, _) if to == person
   forbid send if count(send, in: 1.hour) >= 20
 
-  case Message(m) if m.text.is("stop") { cancel all  handled }
+  case Message(m) if m.text.is("stop") { cancel all }
 
   on Message(m) as reply {
     Chat.add("Person: {m.text}")

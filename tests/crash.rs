@@ -44,6 +44,7 @@ agent Helper(person: Person) uses model Main {
     let before = match Seen.get(m.text) { Some(s) => s.times  None => 0 }
     Seen.set(m.text, before + 1)
     do aside(m.text)
+    continue
   }
   on Message(m) as reply {
     let answer = think<Text>(Context(role, Log.all, m.text))?

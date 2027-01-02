@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS karta_reports (
 ";
 
 /// What was added to tables that older files have already.
-const ADDED: [(&str, &str, &str); 16] = [
+const ADDED: [(&str, &str, &str); 23] = [
     ("karta_events", "frame", "TEXT"),
     // the agent that another one told this, in which turn, and how many questions led to it
     ("karta_events", "target", "TEXT"),
@@ -149,12 +149,27 @@ const ADDED: [(&str, &str, &str); 16] = [
     // The AI call that says what the message belongs to, and the questions it was given.
     ("karta_events", "think", "INTEGER"),
     ("karta_events", "choice", "TEXT"),
+    // The flow of the case around this one.
+    ("karta_flows", "outer", "INTEGER"),
+    // When something last happened in it, and when its next time comes.
+    ("karta_flows", "since", "INTEGER"),
+    ("karta_flows", "due", "INTEGER"),
+    // After how long it closes, how it reminds people, and how often it has done that.
+    ("karta_flows", "remember", "INTEGER"),
+    ("karta_flows", "remind", "TEXT"),
+    ("karta_flows", "reminded", "INTEGER NOT NULL DEFAULT 0"),
+    // Not a question: it waits for a message (1), or for a case inside the case (2).
+    ("karta_questions", "talk", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Indexes that use the added columns.
 const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS karta_work_moved ON karta_work(agent) WHERE state = 'moved';
 CREATE INDEX IF NOT EXISTS karta_events_moved ON karta_events(agent) WHERE stage = 'moved';
+CREATE INDEX IF NOT EXISTS karta_flows_due ON karta_flows(due)
+  WHERE state = 'open' AND due IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_flows_outer ON karta_flows(outer) WHERE outer IS NOT NULL;
+CREATE INDEX IF NOT EXISTS karta_flows_event ON karta_flows(event) WHERE outer IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_thinks_event ON karta_thinks(event);
 CREATE INDEX IF NOT EXISTS karta_work_over ON karta_work(over) WHERE over IS NOT NULL;
 CREATE INDEX IF NOT EXISTS karta_work_alone ON karta_work(id) WHERE event IS NULL AND over IS NULL;

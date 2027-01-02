@@ -26,7 +26,7 @@ fn an_error_in_a_forbid_forbids() {
         "  data Check(who: Person key, passed: Bool) writer Helper keep forever
   allow send(to, _) if to == person
   forbid send(to, _) if not Check.get(to).passed
-  case Message(m) if m.text == \"pass\" { Check.set(m.from, true) }
+  case Message(m) if m.text == \"pass\" { Check.set(m.from, true)  continue }
   on Message(m) as reply { send(person, m.text)? }",
     );
     let b = Bench::new("forbid-error", &text);

@@ -187,7 +187,7 @@ impl<'a> Turn<'a> {
                     false => Value::Person(settings.person_in(&first, last.trim())),
                 });
             }
-            _ => return error("The program is damaged: unknown instruction"),
+            other => return self.about_case(f, other),
         }
         Ok(())
     }

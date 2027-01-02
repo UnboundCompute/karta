@@ -254,6 +254,7 @@ impl Turn<'_> {
             tries,
             changes: f.changes,
             at: self.desk.now,
+            talk: 0,
         };
         let id = self.desk.save_question(&question)?;
         let mut why = None;

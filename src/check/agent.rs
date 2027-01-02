@@ -92,11 +92,10 @@ impl<'a> Checker<'a> {
         }
         for (key, c) in &w.cases {
             self.key_as(key);
-            let case = match c.how {
-                ast::CaseKind::Event => self.case(c),
-                _ => self.long_case(c, &def.cases),
-            };
-            def.cases.push(case);
+            match c.how {
+                ast::CaseKind::Event => def.cases.push(self.case(c)),
+                _ => self.long_case(c, &mut def.cases),
+            }
         }
         for (i, (key, o)) in w.ons.iter().enumerate() {
             self.key_as(key);
@@ -179,6 +178,7 @@ impl<'a> Checker<'a> {
         self.bind_event(&c.pattern, self.event_type(&c.pattern.event.text));
         self.condition(c.cond.as_ref());
         let skip = self.op(Op::JumpIfFalse(0));
+        self.op(Op::Handled);
         self.block(&c.body);
         self.patch(skip);
         self.op(Op::Return);

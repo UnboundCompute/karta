@@ -27,6 +27,7 @@ mod parallel;
 mod reach;
 mod records;
 mod rules;
+mod sight;
 mod signature;
 mod steps;
 mod stmt;
@@ -37,6 +38,7 @@ mod types;
 mod uses;
 mod whenever;
 mod whole;
+mod within;
 mod words;
 
 use std::collections::{BTreeMap, BTreeSet};

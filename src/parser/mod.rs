@@ -10,6 +10,7 @@ mod data;
 mod decl;
 mod expr;
 mod flow;
+mod lines;
 mod matching;
 mod outside;
 mod stmt;

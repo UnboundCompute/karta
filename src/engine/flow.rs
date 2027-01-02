@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use rusqlite::params;
 
 use super::{Engine, Res};
-use crate::program::{Case, Plan, Program};
+use crate::program::{Case, Plan, Program, Takes};
 use crate::store::{Fault, json, next_turn};
 use crate::turn::{End, Frame, Turn, Who};
 use crate::work::{Desk, Flow, LIVE, Programs};
@@ -123,8 +123,10 @@ impl Engine {
                 let state = if passed { "passed" } else { "done" };
                 desk.mark_flow(flow.id, state, "", None)?;
                 desk.clean_up(w.id)?;
-                if passed {
-                    pass_on(desk, flow.event, place + 1)?;
+                match (passed, &plan.when) {
+                    (true, _) => pass_on(desk, &flow, plan, place + 1)?,
+                    (false, Takes::Time) => {}
+                    (false, _) => desk.inner_done(&flow)?,
                 }
             } else {
                 desk.mark_flow(flow.id, "open", &step, None)?;
@@ -319,13 +321,28 @@ fn changed(was: Option<&Case>, now: Option<&Case>) -> Option<String> {
 }
 
 /// The message goes on as if the case had not matched.
-fn pass_on(desk: &Desk, event: i64, next: usize) -> Res<()> {
+fn pass_on(desk: &Desk, flow: &Flow, plan: &Plan, next: usize) -> Res<()> {
+    let event = flow.event;
+    let (think, step): (Option<i64>, usize) = desk
+        .tx
+        .prepare_cached("SELECT think, step FROM karta_events WHERE seq = ?1")?
+        .query_row([event], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // The AI has chosen only after all that needs no AI was looked at.
+    let stage = match think.is_some() || matches!(plan.when, Takes::Meaning(_)) {
+        true => "deliver",
+        false => "cases",
+    };
+    // A case inside one that was open already was looked at before all others. If this message
+    // has opened the outer one, those before it have had their turn.
+    let next = match desk.outer_of(flow.id)? {
+        Some(outer) if desk.flow(outer)?.is_none_or(|f| f.event != event) => step,
+        _ => next,
+    };
     desk.tx
         .prepare_cached(
-            "UPDATE karta_events SET stage = 'cases', outcome = NULL, handled = 0, step = ?2,
-                    tries = 0
+            "UPDATE karta_events SET stage = ?3, outcome = NULL, handled = 0, step = ?2, tries = 0
              WHERE seq = ?1",
         )?
-        .execute(params![event, next])?;
+        .execute(params![event, next, stage])?;
     Ok(())
 }

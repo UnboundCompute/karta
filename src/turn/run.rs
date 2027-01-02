@@ -290,6 +290,7 @@ impl<'a> Turn<'a> {
                     }
                 }
                 Op::AskPerson(a) => return self.ask_person(f, a),
+                Op::Hear(h) => return self.hear(f, h),
                 Op::Wait => return Ok(End::Wait(Some(time(f.pop()?)?))),
                 Op::WaitEvent { event, cond, timed } => {
                     return self.wait_event(f, event, cond.as_ref(), *timed);
@@ -339,6 +340,7 @@ impl<'a> Turn<'a> {
                 }
                 Op::FailAsk => return self.fail_ask(f),
                 Op::Pass => {
+                    self.handled = false;
                     if let Some(log) = &mut f.flow {
                         log.passed = true;
                     }

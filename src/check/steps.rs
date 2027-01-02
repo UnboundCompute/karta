@@ -9,18 +9,37 @@ use crate::value::{Type, Value};
 /// The steps of a case, while its body is checked.
 #[derive(Default)]
 pub(super) struct Steps {
-    plan: Vec<StepPlan>,
+    pub(super) plan: Vec<StepPlan>,
     /// Inside the code of a step.
     inside: bool,
     transaction: bool,
+    /// The values of its steps, with where each is written.
+    pub(super) values: Vec<Outer>,
+    /// What it stands in.
+    pub(super) within: Option<String>,
+}
+
+/// The value of a step, as a case further in can use it.
+#[derive(Clone)]
+pub(super) struct Outer {
+    pub name: Name,
+    pub ty: Type,
 }
 
 impl Checker<'_> {
-    pub(super) fn long_case(&mut self, c: &Case, others: &[program::Case]) -> program::Case {
-        let (when, name) = self.when(c);
-        let mut plans = others
-            .iter()
-            .filter_map(|o| Some((o.plan.as_ref()?, o.line)));
+    /// A case and the cases in it, each of which is a flow of its own.
+    pub(super) fn long_case(&mut self, c: &Case, all: &mut Vec<program::Case>) {
+        self.case_in(c, all, None);
+    }
+
+    pub(super) fn case_in(
+        &mut self,
+        c: &Case,
+        all: &mut Vec<program::Case>,
+        outer: Option<(&str, &[Outer])>,
+    ) {
+        let (when, name) = self.when(c, all, outer.map(|o| o.0));
+        let mut plans = all.iter().filter_map(|o| Some((o.plan.as_ref()?, o.line)));
         if let Some((_, line)) = plans.find(|(p, _)| p.name == name) {
             self.wrong_hint(
                 c.span,
@@ -29,21 +48,40 @@ impl Checker<'_> {
             );
         }
         let message = self.event_type("Message");
-        let cond = c.cond.as_ref().map(|cond| -> Code {
+        let known = outer.map_or(&[][..], |o| o.1);
+        let mut needs = Vec::new();
+        let cond = (c.cond.is_some() || c.who.is_some()).then(|| -> Code {
             self.begin(Place::Condition);
             self.bind_event(&c.pattern, message.clone());
-            self.condition(Some(cond));
+            let slots = self.outer_values(known);
+            self.holds_for(c);
+            self.used(&slots, &mut needs);
             self.finish()
         });
         self.begin(Place::Work);
-        let off = |s: &Stmt| matches!(s.kind, StmtKind::TransactionOff);
+        let has = |what: fn(&StmtKind) -> bool| c.body.stmts.iter().any(|s| what(&s.kind));
+        let inner = has(|s| matches!(s, StmtKind::Inner(_)));
+        let steps = has(|s| matches!(s, StmtKind::Step(_)));
+        let setting = |s: &Stmt| {
+            use StmtKind as K;
+            matches!(
+                s.kind,
+                K::Inner(_) | K::Remember(_) | K::Remind(..) | K::TransactionOff
+            )
+        };
         self.flow.case = Some(Steps {
-            transaction: !c.body.stmts.iter().any(off),
+            transaction: !has(|s| matches!(s, StmtKind::TransactionOff)),
+            within: outer.map(|o| o.0.to_string()),
             ..Steps::default()
         });
         self.bind_event(&c.pattern, message.clone());
+        let slots = self.outer_values(known);
         self.block(&c.body);
+        if inner && !steps {
+            self.wait_for_inner(&name);
+        }
         self.op(Op::Return);
+        self.used(&slots, &mut needs);
         let steps = self.flow.case.take().unwrap_or_default();
         let code = self.finish();
         let cleanup = c.cleanup.as_ref().map(|body| {
@@ -53,32 +91,32 @@ impl Checker<'_> {
             self.op(Op::Return);
             self.finish()
         });
-        program::Case {
+        all.push(program::Case {
             event: "Message".into(),
             code,
             text: self.source.text[c.span.start..c.span.end].to_string(),
             line: self.line(c.span.start),
             plan: Some(Plan {
-                name,
+                name: name.clone(),
                 text: self.in_words(c.whole),
                 when,
                 cond,
                 cleanup,
                 transaction: steps.transaction,
                 steps: steps.plan,
+                within: steps.within,
+                needs,
+                only_cases: inner && c.body.stmts.iter().all(setting),
             }),
-        }
+        });
+        self.within(c, all, &name, &steps.values);
     }
 
-    fn when(&mut self, c: &Case) -> (Takes, String) {
-        match &c.how {
-            CaseKind::Meaning { text, who } => {
-                let who = who.as_ref().map_or(c.span, |w| w.span);
-                self.wrong_hint(
-                    who,
-                    "Cases by meaning are not supported yet",
-                    "`case exact \"...\"` and `case if ...` work",
-                );
+    /// How the case matches, and the name of its flows.
+    fn when(&mut self, c: &Case, all: &[program::Case], outer: Option<&str>) -> (Takes, String) {
+        let (when, mut name) = match &c.how {
+            CaseKind::Meaning(text) => {
+                self.needs_model(c.span, "sort messages by what they mean");
                 (Takes::Meaning(text.clone()), text.clone())
             }
             CaseKind::Exact(words) => {
@@ -86,11 +124,26 @@ impl Checker<'_> {
                 let name = format!("exact \"{}\"", words.join("\", \""));
                 (Takes::Exact(words), name)
             }
-            _ => {
-                let cond = c.cond.as_ref().map(|c| self.as_written(c.span));
-                (Takes::If, format!("if {}", cond.unwrap_or_default()))
+            _ => (Takes::If, String::new()),
+        };
+        if let Some(outer) = outer {
+            name = format!("{outer} > {name}");
+        }
+        // The plain words are the name as long as they are enough, so that other people or
+        // another condition do not make another case of it.
+        let same = |o: &program::Case| o.plan.as_ref().is_some_and(|p| p.name == name);
+        if when == Takes::If || all.iter().any(same) {
+            if let Some(who) = &c.who {
+                name.push_str(&format!(" for {}", self.as_written(who.span)));
+            }
+            if let Some(cond) = &c.cond {
+                name.push_str(&format!(" if {}", self.as_written(cond.span)));
             }
         }
+        if when == Takes::If {
+            name = name.trim().replace("  ", " ");
+        }
+        (when, name)
     }
 
     /// The text of the program, where only what means something counts.
@@ -204,6 +257,12 @@ impl Checker<'_> {
         }
         self.draw(s, from);
         if let StepDoes::Value(_) = s.does {
+            if let Some(c) = &mut self.flow.case {
+                c.values.push(Outer {
+                    name: s.name.clone(),
+                    ty: ty.clone(),
+                });
+            }
             let n = self.declare(&s.name, ty, false);
             self.op(Op::Load(slot));
             self.op(Op::Store(n));
@@ -278,47 +337,6 @@ impl Checker<'_> {
             return false;
         }
         true
-    }
-
-    /// The variables from before the step that its code sets. A step that is jumped over must
-    /// still set them.
-    fn set_inside(&self, from: usize, slot: usize) -> Vec<(String, usize, Type)> {
-        let ops = &self.code.ops[from..];
-        let sets = |slot: usize| {
-            ops.iter().any(|op| match op {
-                Op::Store(s) | Op::Append(s) | Op::Put { slot: s, .. } => *s == slot,
-                _ => false,
-            })
-        };
-        let all = self.scopes.iter().flatten();
-        all.filter(|v| v.slot < slot && v.mutable && sets(v.slot))
-            .map(|v| (v.name.clone(), v.slot, v.ty.clone()))
-            .collect()
-    }
-
-    /// Keeps what can be shown of the step.
-    fn draw(&mut self, s: &StepDecl, from: usize) {
-        let mut asks = Vec::new();
-        let mut acts = Vec::new();
-        for op in &self.code.ops[from..] {
-            match op {
-                Op::Act { action, .. } if !acts.contains(action) => acts.push(action.clone()),
-                Op::AskPerson(a) if !asks.contains(&a.whom) => asks.push(a.whom.clone()),
-                _ => {}
-            }
-        }
-        let plan = StepPlan {
-            name: s.name.text.clone(),
-            text: self.as_written(s.head),
-            when: s.cond.as_ref().map(|c| self.as_written(c.span)),
-            other: s.other.is_some(),
-            except: s.except.is_some(),
-            asks,
-            acts,
-        };
-        if let Some(case) = &mut self.flow.case {
-            case.plan.push(plan);
-        }
     }
 
     pub(super) fn fail_ask(&mut self, span: Span, why: &Expr, who: &Expr) {

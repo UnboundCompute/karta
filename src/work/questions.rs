@@ -79,7 +79,7 @@ impl Desk<'_> {
                    JOIN karta_asked a ON a.question = q.id AND a.person = ?2
                    JOIN karta_answers w ON w.flow = q.flow AND w.step = q.step AND w.kind = 'ask'
                      AND w.n = q.n
-                   WHERE q.flow = ?1 AND q.state = 'answered'
+                   WHERE q.flow = ?1 AND q.state = 'answered' AND NOT q.talk
                      AND w.value LIKE '{"Variant":["Done"%' ORDER BY q.id DESC LIMIT 1"#,
             )?
             .query_row(params![flow, person], |r| {
@@ -161,8 +161,8 @@ impl Desk<'_> {
         self.tx
             .prepare_cached(
                 "INSERT INTO karta_questions (agent, work, flow, step, n, purpose, text, shape,
-                                              items, exact, send, tries, at, changes)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                                              items, exact, send, tries, at, changes, talk)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             )?
             .execute(params![
                 q.agent,
@@ -178,9 +178,14 @@ impl Desk<'_> {
                 q.send.as_ref().map(json),
                 q.tries,
                 self.now,
-                q.changes
+                q.changes,
+                q.talk
             ])?;
-        Ok(self.tx.last_insert_rowid())
+        let id = self.tx.last_insert_rowid();
+        if let Some(flow) = flow {
+            self.touch_flow(*flow)?;
+        }
+        Ok(id)
     }
 
     pub(crate) fn sent_question(&self, id: i64, person: &str, action: i64, lost: bool) -> Res<()> {
@@ -232,6 +237,7 @@ impl Desk<'_> {
             return Ok(());
         };
         if let Some((flow, step, n)) = &q.place {
+            self.touch_flow(*flow)?;
             // The case finds it under its step, whatever the case looks like by then.
             self.keep(
                 *flow,

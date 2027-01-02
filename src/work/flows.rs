@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS karta_flows (
   name TEXT NOT NULL,
   work INTEGER NOT NULL, event INTEGER NOT NULL, person TEXT NOT NULL,
   -- open, paused or gone (its case is not in the program), or ended: done, passed, reverted,
-  -- failed or cancelled
+  -- failed, cancelled, or closed because its time was over
   state TEXT NOT NULL,
   step TEXT NOT NULL DEFAULT '', error TEXT,
   started INTEGER NOT NULL, changed INTEGER NOT NULL);
@@ -144,14 +144,15 @@ impl Desk<'_> {
             .optional()?)
     }
 
-    /// Begins a case for a message. Gives the id of the flow.
+    /// Begins a case for a message, inside of another one if that is given with the person
+    /// whom it is about. Gives the id of the flow.
     pub fn begin_flow(
         &self,
         agent: i64,
         name: &str,
-        event: i64,
-        turn: i64,
+        (event, turn): (i64, i64),
         program: &str,
+        outer: Option<(i64, &str)>,
     ) -> Res<i64> {
         let (sender, payload): (String, String) = self
             .tx
@@ -168,7 +169,11 @@ impl Desk<'_> {
             )?
             .execute(params![agent, name, event, sender, self.now])?;
         let flow = self.tx.last_insert_rowid();
-        let frame = Frame::of_flow(flow, unjson(&key)?, unjson(&start)?, unjson(&payload)?);
+        if let Some((outer, person)) = outer {
+            self.put_inside(flow, outer, person)?;
+        }
+        let mut frame = Frame::of_flow(flow, unjson(&key)?, unjson(&start)?, unjson(&payload)?);
+        frame.outer = outer.map(|o| o.0);
         // Each has a name of its own, so no flow waits for another.
         let base = format!("case {name}");
         self.tx

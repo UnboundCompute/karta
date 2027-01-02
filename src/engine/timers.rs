@@ -21,7 +21,7 @@ fn ended(why: Fault) -> EngineError {
 impl Engine {
     pub(super) fn step_timers(&self) -> Res<bool> {
         let now = self.now();
-        let mut busy = self.step_outside()?;
+        let mut busy = self.step_outside()? | self.step_due()?;
         let due: Option<(i64, i64, String)> = self
             .conn
             .prepare_cached(
@@ -151,6 +151,7 @@ impl Engine {
         Ok(self.conn.query_row(
             "SELECT MIN(t) FROM (
                SELECT MIN(until) AS t FROM karta_work WHERE state = 'waiting'
+               UNION ALL SELECT MIN(due) FROM karta_flows WHERE state = 'open' AND due IS NOT NULL
                UNION ALL SELECT MIN(next) FROM karta_every
                UNION ALL SELECT MIN(next) FROM karta_actions WHERE state = 'recovering'
                UNION ALL SELECT MIN(undo_next) FROM karta_action_code WHERE undo = 'recovering'

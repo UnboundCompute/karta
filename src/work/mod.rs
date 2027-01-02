@@ -10,6 +10,7 @@ mod cleanup;
 mod control;
 pub mod every;
 mod flows;
+mod open;
 mod questions;
 mod undo;
 pub mod wait;
@@ -29,9 +30,11 @@ use crate::turn::{Frame, WorkRef};
 use crate::value::Value;
 
 pub use asked::{Asked, Before};
+pub(crate) use asked::{TALK_INNER, TALK_TEXT};
 pub use control::{Change, entries, flows as all_flows, waiting_for};
 pub(crate) use control::{forget as forget_flows, forget_asked};
 pub use flows::{Entry, Flow, LIVE, SCHEMA};
+pub(crate) use open::{Due, Reminders};
 pub(crate) use questions::QUOTES;
 pub use questions::SCHEMA as QUESTIONS;
 

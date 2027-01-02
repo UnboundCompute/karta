@@ -15,7 +15,7 @@ fn a_failing_case_is_tried_twice_and_keeps_the_event_from_the_ai() {
         &agent(&format!(
             "  data Log(line: Text) writer Helper keep 7.days
   case Message(m) if m.text == \"bad\" {{ Log.add(\"undone\")  Log.add(\"{{1 / 0}}\") }}
-  case Message(m) {{ Log.add(\"other {{m.text}}\") }}
+  case Message(m) {{ Log.add(\"other {{m.text}}\")  continue }}
 {REPLY}"
         )),
     );

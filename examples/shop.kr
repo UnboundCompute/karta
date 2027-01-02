@@ -14,10 +14,9 @@ agent Shop(customer: Person) uses model Main {
   forbid send if count(send, in: 1.hour) >= 30
 
   // Exact words do not need an AI.
-  case Message(m) if m.text.is("stop") { cancel all  handled }
+  case Message(m) if m.text.is("stop") { cancel all }
   case Message(m) if m.text.is("hours") {
     send(customer, "We are open every day from 10 in the morning to 8 in the evening.")
-    handled
   }
 
   on Message(m) as reply {

@@ -28,6 +28,7 @@ mod tell;
 mod time;
 mod undo;
 mod values;
+mod within;
 
 pub use frame::{Frame, WorkRef};
 pub use log::Log;

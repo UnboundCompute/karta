@@ -200,11 +200,19 @@ impl Engine {
         let (program, agent) = self.bound(e)?;
         let kind = self.kind(agent)?;
         let cases = program.agent(&kind).map_or(&[][..], |a| &a.cases);
+        if e.stage == "cases" && self.try_inner(e, (&program, &kind, agent))? {
+            return Ok(());
+        }
+        let first = |c: &crate::program::Case| {
+            c.plan
+                .as_ref()
+                .is_none_or(crate::program::Plan::needs_no_ai)
+        };
         let next = cases
             .iter()
             .enumerate()
             .skip(e.step)
-            .find(|(_, c)| c.event == e.kind);
+            .find(|(_, c)| c.event == e.kind && first(c));
         let Some((place, case)) = next else {
             return self.sort(e);
         };
@@ -250,6 +258,11 @@ impl Engine {
                 )?
                 .execute(params![e.seq, place + 1, turn.handled])?;
             self.settle_all(desk, agent, turn.touched)?;
+            if turn.handled {
+                // No other case or `on` sees it, and it answers no question.
+                let outcome = if e.failed { "failed" } else { "handled" };
+                end_event(desk, e.seq, outcome)?;
+            }
             Ok(())
         });
         let undo = |desk: &Desk| -> Res<()> {

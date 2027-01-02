@@ -39,6 +39,9 @@ pub struct Frame {
     /// The flow whose end its messages wait for, if it is only a branch of its work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) branch_of: Option<i64>,
+    /// The flow of the case that its case stands in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outer: Option<i64>,
 }
 
 /// One call, with its place in its own code.

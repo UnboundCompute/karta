@@ -204,7 +204,18 @@ impl<'a> Flow<'a> {
                 }
                 nodes
             }
-            StmtKind::Wait(_) | StmtKind::WaitEvent(_) => {
+            StmtKind::Inner(case) => {
+                let text = self.head(case.span) + &self.place(case.span.start);
+                let mut node = Node::new(text, self.block(&case.body));
+                if let Some(b) = &case.cleanup {
+                    node.kids.push(Node::new("cleanup", self.block(b)));
+                }
+                vec![node]
+            }
+            StmtKind::Remember(_)
+            | StmtKind::Remind(..)
+            | StmtKind::Wait(_)
+            | StmtKind::WaitEvent(_) => {
                 let text = self.whole(s.span);
                 let place = self.place(s.span.start);
                 let timer = format!("{text}, in {}{place}", self.home);
