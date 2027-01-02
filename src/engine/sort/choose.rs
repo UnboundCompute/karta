@@ -253,3 +253,16 @@ pub(super) fn choice(desk: &Desk, event: i64) -> Res<Choice> {
     }
     crate::store::unjson(&saved)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_calls_with_the_older_words_are_understood() {
+        let older = ["no", "none", "unsure", "unclear", "answer", "c2"];
+        let now = [OTHER, NOWHERE, ASK_WHICH, "unclear", "answer", "c2"];
+        assert_eq!(older.map(today), now);
+        assert_eq!(now.map(today), now);
+    }
+}

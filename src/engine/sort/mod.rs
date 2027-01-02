@@ -6,10 +6,10 @@
 //! 4. `sort`: one AI call about all that is left: open questions, and the offers of `offer.rs`.
 //!    It is built in `choose.rs`. There is never a
 //!    second one for the same message. Its number is saved with the event.
-//!    An agent without a model has `pick.rs` instead.
+//!    An agent without a model has `pick.rs` instead, and so has a message whose call failed.
 //! 5. `deliver` of the events: `on Message` and the work that it starts.
 //!
-//! An event comes back to `sort` with `think` set once the AI has answered, also after a crash.
+//! An event comes back to `sort` with `think` set once the call has ended, also after a crash.
 
 mod answer;
 mod choose;
@@ -19,6 +19,7 @@ mod which;
 
 use rusqlite::params;
 
+use self::choose::choice;
 use self::offer::{Found, On};
 use super::events::{Event, end_event};
 use super::{Engine, Res};
@@ -105,15 +106,17 @@ impl Engine {
             Some(_) => Vec::new(),
             None => self.write("the open questions", |desk| desk.open_questions(&e.sender))?,
         };
-        let (open, heard): (Vec<_>, Vec<_>) = all.into_iter().partition(|q| q.talk == 0);
+        let (mut open, heard): (Vec<_>, Vec<_>) = all.into_iter().partition(|q| q.talk == 0);
         if let Some(think) = e.think {
             let answer = self.write("a sorted message", |desk| desk.answer(think))?;
-            return match answer {
-                Some(Value::Variant(name, Some(chosen))) if name == "Answer" => {
-                    self.take_chosen(e, text, (&open, &heard), &chosen)
-                }
-                _ => self.belongs_nowhere(e),
-            };
+            if let Some(Value::Variant(name, Some(chosen))) = answer
+                && name == "Answer"
+            {
+                return self.take_chosen(e, text, (&open, &heard), &chosen);
+            }
+            // What was asked while the call ran is not what the message answers.
+            let choice = self.write("the choices of a message", |desk| choice(desk, e.seq))?;
+            open.retain(|q| choice.questions.contains(&q.id));
         }
         let named = self.write("a quoted question", |desk| quoted(desk, e, &open))?;
         let about = match named {
@@ -125,7 +128,11 @@ impl Engine {
         {
             return self.take_answer(e, text, &about[0], v);
         }
-        if let Some(agent) = self.thinker(e, about)? {
+        let thinker = match e.think {
+            Some(_) => None,
+            None => self.thinker(e, about)?,
+        };
+        if let Some(agent) = thinker {
             let offers = match named {
                 Some(_) => Vec::new(),
                 None => self.offers_for(e, &heard)?,
